@@ -65,6 +65,7 @@ export function deleteMovie(
   }
 
   removeSubtitleRows('movie', id);
+  db.prepare(`DELETE FROM profile_watch_state WHERE media_type = 'movie' AND media_id = ?`).run(id);
   db.prepare('DELETE FROM movies WHERE id = ?').run(id);
 
   let deletedFiles = false;
@@ -113,6 +114,7 @@ export function deleteSeries(
 
   for (const ep of episodes) {
     removeSubtitleRows('episode', ep.id);
+    db.prepare(`DELETE FROM profile_watch_state WHERE media_type = 'episode' AND media_id = ?`).run(ep.id);
   }
 
   let deletedFiles = false;

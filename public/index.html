@@ -24,6 +24,7 @@
           <button class="nav-item" data-panel="status">System Status</button>
         </nav>
         <a class="tv-preview-link" href="/tv/" target="_blank" rel="noreferrer">Open TV preview</a>
+        <button id="sidebar-update-pill" class="sidebar-update-pill" type="button" hidden>Update available</button>
         <div class="sidebar-foot" id="env-label">Loading…</div>
       </aside>
 
@@ -164,6 +165,48 @@
         </section>
 
         <section id="panel-settings" class="panel">
+          <div class="card">
+            <h2>App updates (GitHub)</h2>
+            <p class="muted">
+              Pulls the latest code from GitHub (<code>delloop-lab/newflix</code>) and restarts automatically. Works on both DEV and USB-installed PROD PCs — your database, <code>.env</code>, and folder settings are never overwritten.
+            </p>
+            <div id="update-info" class="list" style="margin-bottom: 12px;"></div>
+            <div class="queue-toolbar" style="margin-bottom: 12px;">
+              <button id="check-update-btn" type="button" class="btn-secondary">Check for Updates</button>
+              <button id="apply-update-btn" type="button">Update Now from GitHub</button>
+              <span id="update-status" class="muted"></span>
+            </div>
+            <div class="form-row" style="margin-bottom: 0;">
+              <label for="env-github-token">GitHub Token (only needed if repo is private) <span id="env-github-token-status" class="muted"></span></label>
+              <div class="input-action-row">
+                <input id="env-github-token" type="password" autocomplete="off" placeholder="Optional read-only GitHub PAT (ghp_… or github_pat_…)" />
+                <button id="save-github-token-btn" type="button" class="btn-secondary">Save Token</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>User profiles</h2>
+            <p class="muted">
+              Each person gets their own Continue Watching, resume points, and watched checkmarks — no passwords or logins required.
+            </p>
+            <div id="profiles-list" class="list" style="margin-bottom: 14px;"></div>
+            <form id="profile-add-form" class="inline-form" style="grid-template-columns: 1fr auto auto;">
+              <div class="form-field">
+                <label for="profile-new-name">New profile name</label>
+                <input id="profile-new-name" type="text" maxlength="32" placeholder="e.g. Sarah, Kids, Guest" required />
+              </div>
+              <div class="form-field">
+                <label>Tile color</label>
+                <div id="profile-color-swatches" class="swatch-row"></div>
+              </div>
+              <div class="form-field form-field-btn">
+                <button id="profile-add-btn" type="submit">Add Profile</button>
+              </div>
+            </form>
+            <div id="profile-status" class="muted form-hint"></div>
+          </div>
+
           <div class="card">
             <h2>Subtitles</h2>
             <p class="muted">Local Subs folders are preferred. If English is missing, Newflix can fetch from OpenSubtitles.</p>

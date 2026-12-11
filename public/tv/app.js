@@ -10,9 +10,23 @@ const splashHint = document.getElementById('splash-hint');
 const appRoot = document.getElementById('app');
 const soundToggle = document.getElementById('sound-toggle');
 const introAudioEl = document.getElementById('intro-audio');
+const profileBtn = document.getElementById('profile-btn');
+const profileBtnChip = document.getElementById('profile-btn-chip');
+const profileBtnName = document.getElementById('profile-btn-name');
+const profileGate = document.getElementById('profile-gate');
+const profileGateGrid = document.getElementById('profile-gate-grid');
+const profileGateAddForm = document.getElementById('profile-gate-add-form');
+const profileGateAddInput = document.getElementById('profile-gate-add-input');
+const profileGateAddCancel = document.getElementById('profile-gate-add-cancel');
+const profileGateAddError = document.getElementById('profile-gate-add-error');
+const profileGateBack = document.getElementById('profile-gate-back');
 
 const SOUND_PREF_KEY = 'newflix.introSoundEnabled';
 const SUBS_PREF_KEY = 'newflix.subtitlesEnabled';
+const PROFILE_PREF_KEY = 'newflix.activeProfileId';
+let activeProfile = null;
+let profilesList = [];
+let profileGateAllowCancel = false;
 let preferredSubtitleIndex = 0;
 const INTRO_SOUND_URL = '/sounds/newflix_sound.mp3';
 const UNLOCK_EVENTS = ['pointerdown', 'keydown', 'touchstart', 'click', 'mousedown'];
@@ -657,10 +671,150 @@ function setActiveNav(name) {
   });
 }
 
+function tvHeaders(extra = {}) {
+  const headers = { ...extra };
+  if (activeProfile && activeProfile.id) {
+    headers['X-Profile-Id'] = String(activeProfile.id);
+  }
+  return headers;
+}
+
 async function fetchJson(url) {
-  const response = await fetch(url);
+  const response = await fetch(url, { headers: tvHeaders() });
   if (!response.ok) throw new Error(`Request failed (${response.status})`);
   return response.json();
+}
+
+function isProfileGateOpen() {
+  return Boolean(profileGate && !profileGate.classList.contains('hidden'));
+}
+
+function updateProfileNavButton() {
+  if (!profileBtn) return;
+  if (!activeProfile) {
+    profileBtn.hidden = true;
+    return;
+  }
+  const initial = String(activeProfile.name || '?').trim().charAt(0).toUpperCase() || '?';
+  if (profileBtnChip) {
+    profileBtnChip.textContent = initial;
+    profileBtnChip.style.background = activeProfile.color || '#e50914';
+  }
+  if (profileBtnName) {
+    profileBtnName.textContent = activeProfile.name;
+  }
+  profileBtn.hidden = false;
+}
+
+async function loadProfiles() {
+  const res = await fetch('/api/tv/profiles');
+  if (!res.ok) throw new Error(`Could not load profiles (${res.status})`);
+  const data = await res.json();
+  profilesList = Array.isArray(data.items) ? data.items : [];
+  return profilesList;
+}
+
+async function selectProfile(profile, { loadHome = true } = {}) {
+  activeProfile = profile;
+  try {
+    localStorage.setItem(PROFILE_PREF_KEY, String(profile.id));
+  } catch {
+    /* ignore storage restrictions */
+  }
+  updateProfileNavButton();
+  closeProfileGate();
+  // Notify server so native Fire TV ExoPlayer also reports watch progress under this profile.
+  void fetch('/api/tv/profiles/active', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ profileId: profile.id }),
+  }).catch(() => {});
+
+  if (loadHome) {
+    await showHome();
+  }
+}
+
+function closeProfileGate() {
+  if (!profileGate) return;
+  profileGate.classList.add('hidden');
+  profileGate.setAttribute('aria-hidden', 'true');
+  if (profileGateAddForm) profileGateAddForm.hidden = true;
+  if (profileGateAddError) profileGateAddError.textContent = '';
+}
+
+function renderProfileGateTiles() {
+  if (!profileGateGrid) return;
+  const savedId = Number(activeProfile?.id || localStorage.getItem(PROFILE_PREF_KEY) || 0);
+  const tiles = profilesList
+    .map((p) => {
+      const initial = String(p.name || '?').trim().charAt(0).toUpperCase() || '?';
+      const isCurrent = p.id === savedId;
+      return `
+        <button
+          type="button"
+          class="profile-tile ${isCurrent ? 'is-current' : ''}"
+          data-profile-id="${p.id}"
+          tabindex="0"
+        >
+          <span class="profile-tile-box" style="background:${escapeHtml(p.color || '#e50914')}">${escapeHtml(initial)}</span>
+          <span class="profile-tile-label">${escapeHtml(p.name)}</span>
+        </button>
+      `;
+    })
+    .join('');
+
+  profileGateGrid.innerHTML =
+    tiles +
+    `
+      <button type="button" class="profile-tile profile-tile-add" data-add-profile="true" tabindex="0">
+        <span class="profile-tile-box">+</span>
+        <span class="profile-tile-label">Add Profile</span>
+      </button>
+    `;
+
+  profileGateGrid.querySelectorAll('[data-profile-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = Number(btn.dataset.profileId);
+      const picked = profilesList.find((p) => p.id === id);
+      if (picked) void selectProfile(picked, { loadHome: true });
+    });
+  });
+
+  profileGateGrid.querySelector('[data-add-profile]')?.addEventListener('click', () => {
+    if (profileGateAddForm) {
+      profileGateAddForm.hidden = false;
+      if (profileGateAddError) profileGateAddError.textContent = '';
+      if (profileGateAddInput) {
+        profileGateAddInput.value = '';
+        profileGateAddInput.focus();
+      }
+    }
+  });
+
+  const preferred =
+    profileGateGrid.querySelector(`.profile-tile[data-profile-id="${savedId}"]`) ||
+    profileGateGrid.querySelector('.profile-tile');
+  if (preferred) {
+    window.setTimeout(() => preferred.focus(), 40);
+  }
+}
+
+async function openProfileGate({ allowCancel = false } = {}) {
+  if (!profileGate) return;
+  stopDownloadRefresh();
+  profileGateAllowCancel = allowCancel;
+  try {
+    await loadProfiles();
+  } catch {
+    /* keep cached list if offline */
+  }
+  if (profileGateAddForm) profileGateAddForm.hidden = true;
+  if (profileGateAddError) profileGateAddError.textContent = '';
+  if (profileGateBack) profileGateBack.hidden = !allowCancel;
+  profileGate.classList.remove('hidden');
+  profileGate.setAttribute('aria-hidden', 'false');
+  renderProfileGateTiles();
 }
 
 function bindPosterClicks(root) {
@@ -819,6 +973,7 @@ function updateDownloadCardsInPlace(downloading = []) {
 }
 
 async function showHome() {
+  if (isProfileGateOpen()) return;
   setActiveNav('home');
   stopDownloadRefresh();
   const data = await fetchJson('/api/tv/home');
@@ -1007,7 +1162,7 @@ async function setWatched(kind, id, watched) {
   const path = kind === 'episode' ? `/api/tv/episodes/${id}/watched` : `/api/tv/movies/${id}/watched`;
   await fetch(path, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: tvHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ watched }),
   });
 }
@@ -1440,7 +1595,7 @@ function openPlayer(title, src, options = {}) {
       if (player.paused || Number.isNaN(player.currentTime)) return;
       void fetch(progressUrl, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: tvHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           positionSeconds: Math.floor(player.currentTime),
           durationSeconds: Math.floor(player.duration || 0),
@@ -1501,12 +1656,18 @@ playerCc?.addEventListener('click', () => {
 });
 
 function listFocusables() {
+  if (isProfileGateOpen() && profileGate) {
+    return [...profileGate.querySelectorAll('button, input, [tabindex="0"]')].filter(
+      (node) => !node.disabled && node.offsetParent !== null,
+    );
+  }
   return [...document.querySelectorAll('button, input, select, [tabindex="0"]')].filter(
     (node) =>
       !node.disabled &&
       node.offsetParent !== null &&
       !playerShell.contains(node) &&
-      !node.closest('.splash'),
+      !node.closest('.splash') &&
+      !node.closest('.profile-gate'),
   );
 }
 
@@ -1603,6 +1764,12 @@ document.addEventListener('keydown', (event) => {
     return;
   }
 
+  if (event.key === 'Escape' && isProfileGateOpen() && profileGateAllowCancel) {
+    event.preventDefault();
+    closeProfileGate();
+    return;
+  }
+
   if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
   if (!playerShell.classList.contains('hidden')) return;
 
@@ -1639,6 +1806,42 @@ soundToggle?.addEventListener('click', () => {
 });
 syncSoundToggle();
 
+profileBtn?.addEventListener('click', () => {
+  void openProfileGate({ allowCancel: true });
+});
+
+profileGateBack?.addEventListener('click', () => {
+  if (profileGateAllowCancel) closeProfileGate();
+});
+
+profileGateAddCancel?.addEventListener('click', () => {
+  if (profileGateAddForm) profileGateAddForm.hidden = true;
+  if (profileGateAddError) profileGateAddError.textContent = '';
+  profileGateGrid?.querySelector('.profile-tile')?.focus();
+});
+
+profileGateAddForm?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const name = profileGateAddInput?.value?.trim() || '';
+  if (!name) return;
+  if (profileGateAddError) profileGateAddError.textContent = '';
+  try {
+    const res = await fetch('/api/profiles', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Could not add profile');
+    await loadProfiles();
+    await selectProfile(data.profile, { loadHome: true });
+  } catch (error) {
+    if (profileGateAddError) {
+      profileGateAddError.textContent = error instanceof Error ? error.message : String(error);
+    }
+  }
+});
+
 async function boot() {
   if (window.NewflixNative) {
     document.documentElement.classList.add('firetv');
@@ -1663,7 +1866,14 @@ async function boot() {
   }
 
   try {
-    await showHome();
+    await loadProfiles();
+    if (profilesList.length > 1) {
+      await openProfileGate({ allowCancel: false });
+    } else if (profilesList.length === 1) {
+      await selectProfile(profilesList[0], { loadHome: true });
+    } else {
+      await showHome();
+    }
   } catch (error) {
     screen.innerHTML = `<div class="empty">Could not load TV preview: ${escapeHtml(error.message)}</div>`;
   }

@@ -36,6 +36,7 @@ const EDITABLE_ENV_KEYS = [
   'OPENSUBTITLES_API_KEY',
   'OPENSUBTITLES_USERNAME',
   'OPENSUBTITLES_PASSWORD',
+  'GITHUB_TOKEN',
 ] as const;
 
 export type EditableEnvKey = (typeof EDITABLE_ENV_KEYS)[number];

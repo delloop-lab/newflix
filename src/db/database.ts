@@ -53,6 +53,35 @@ function seedDefaults(database: Database.Database, paths: AppPaths): void {
     for (const [key, value] of Object.entries(defaults)) {
       upsert.run({ key, value });
     }
+
+    // Ensure at least one default user profile exists and migrate legacy watch progress once.
+    const profileCount = (
+      database.prepare('SELECT COUNT(*) AS count FROM profiles').get() as { count: number }
+    ).count;
+    if (profileCount === 0) {
+      const info = database
+        .prepare(`INSERT INTO profiles (name, color) VALUES ('Main', '#e50914')`)
+        .run();
+      const defaultProfileId = Number(info.lastInsertRowid);
+
+      database
+        .prepare(
+          `INSERT OR IGNORE INTO profile_watch_state (profile_id, media_type, media_id, watched, resume_position_seconds)
+           SELECT ?, 'movie', id, watched, resume_position_seconds
+           FROM movies
+           WHERE watched = 1 OR resume_position_seconds > 0`,
+        )
+        .run(defaultProfileId);
+
+      database
+        .prepare(
+          `INSERT OR IGNORE INTO profile_watch_state (profile_id, media_type, media_id, watched, resume_position_seconds)
+           SELECT ?, 'episode', id, watched, resume_position_seconds
+           FROM episodes
+           WHERE watched = 1 OR resume_position_seconds > 0`,
+        )
+        .run(defaultProfileId);
+    }
   });
   tx();
 }

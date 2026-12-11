@@ -897,10 +897,260 @@ function renderEnvSettings(envData) {
   if (el('env-os-pass-status')) {
     el('env-os-pass-status').textContent = keys.OPENSUBTITLES_PASSWORD?.configured ? '(set)' : '';
   }
+  if (el('env-github-token-status')) {
+    el('env-github-token-status').textContent = keys.GITHUB_TOKEN?.configured
+      ? `(set: ${keys.GITHUB_TOKEN.preview})`
+      : '(not set)';
+  }
   const userInput = el('env-os-user');
   if (userInput && (!envFormLoaded || !envFormDirty)) {
     userInput.value = keys.OPENSUBTITLES_USERNAME?.value || '';
     envFormLoaded = true;
+  }
+}
+
+let selectedProfileColor = '#2563eb';
+let lastUpdateCheck = null;
+
+function renderProfilesAdmin(profilesData) {
+  const listMount = el('profiles-list');
+  const swatchMount = el('profile-color-swatches');
+  if (!listMount) return;
+
+  const items = profilesData?.items || [];
+  const palette = profilesData?.palette || [
+    '#e50914',
+    '#2563eb',
+    '#10b981',
+    '#f59e0b',
+    '#8b5cf6',
+    '#ec4899',
+    '#06b6d4',
+    '#f97316',
+  ];
+
+  if (swatchMount && !swatchMount.dataset.ready) {
+    swatchMount.dataset.ready = '1';
+    selectedProfileColor = palette[items.length % palette.length] || palette[0];
+    swatchMount.innerHTML = palette
+      .map(
+        (hex) =>
+          `<button type="button" class="color-swatch ${hex === selectedProfileColor ? 'is-selected' : ''}" data-color="${escapeHtml(hex)}" style="background:${escapeHtml(hex)}" title="${escapeHtml(hex)}"></button>`,
+      )
+      .join('');
+    swatchMount.querySelectorAll('.color-swatch').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        selectedProfileColor = btn.dataset.color || palette[0];
+        swatchMount.querySelectorAll('.color-swatch').forEach((b) => {
+          b.classList.toggle('is-selected', b === btn);
+        });
+      });
+    });
+  }
+
+  if (!items.length) {
+    listMount.innerHTML = '<div class="empty">No profiles yet.</div>';
+    return;
+  }
+
+  listMount.innerHTML = items
+    .map((p) => {
+      const initial = String(p.name || '?').trim().charAt(0).toUpperCase() || '?';
+      const stats = [
+        `${p.watchedCount ?? 0} watched`,
+        `${p.inProgressCount ?? 0} in progress`,
+      ].join(' · ');
+      return `
+        <div class="row profile-admin-row">
+          <div class="profile-chip" style="background:${escapeHtml(p.color || '#e50914')}">${escapeHtml(initial)}</div>
+          <div>
+            <strong>${escapeHtml(p.name)}</strong>
+            <div class="meta">${escapeHtml(stats)}</div>
+          </div>
+          <div class="queue-actions" style="margin-top:0;">
+            <button type="button" class="btn-tiny profile-rename-btn" data-id="${p.id}" data-name="${escapeHtml(p.name)}">Rename</button>
+            ${
+              items.length > 1
+                ? `<button type="button" class="btn-tiny btn-tiny-danger profile-delete-btn" data-id="${p.id}" data-name="${escapeHtml(p.name)}">Delete</button>`
+                : ''
+            }
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  listMount.querySelectorAll('.profile-rename-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = Number(btn.dataset.id);
+      const currentName = btn.dataset.name || '';
+      const nextName = window.prompt('Rename profile:', currentName);
+      if (!nextName || nextName.trim() === currentName) return;
+      const status = el('profile-status');
+      try {
+        const res = await fetch(`/api/profiles/${id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: nextName.trim() }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Could not rename profile');
+        if (status) status.textContent = `Renamed to "${data.profile.name}".`;
+        await refresh();
+      } catch (error) {
+        if (status) status.textContent = error instanceof Error ? error.message : String(error);
+      }
+    });
+  });
+
+  listMount.querySelectorAll('.profile-delete-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = Number(btn.dataset.id);
+      const name = btn.dataset.name || 'this profile';
+      if (!window.confirm(`Delete profile "${name}" and its watch history? (Media files are NOT touched.)`)) {
+        return;
+      }
+      const status = el('profile-status');
+      try {
+        const res = await fetch(`/api/profiles/${id}`, { method: 'DELETE' });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Could not delete profile');
+        if (status) status.textContent = `Deleted profile "${name}".`;
+        await refresh();
+      } catch (error) {
+        if (status) status.textContent = error instanceof Error ? error.message : String(error);
+      }
+    });
+  });
+}
+
+function renderUpdateInfo(info) {
+  const mount = el('update-info');
+  const pill = el('sidebar-update-pill');
+  const applyBtn = el('apply-update-btn');
+  if (!mount) return;
+  if (!info) {
+    mount.innerHTML = '<div class="empty">Click "Check for Updates" to compare with GitHub.</div>';
+    return;
+  }
+
+  lastUpdateCheck = info;
+  if (pill) {
+    pill.hidden = !info.updateAvailable;
+    if (info.updateAvailable && info.latestShortSha) {
+      pill.textContent = `Update available (${info.latestShortSha})`;
+    }
+  }
+  if (applyBtn) {
+    applyBtn.textContent = info.updateAvailable
+      ? `Update Now → ${info.latestShortSha || 'latest'}`
+      : 'Re-pull Latest from GitHub';
+  }
+
+  const modeText = info.hasGit ? 'Git repository (git pull)' : 'Standalone PROD install (GitHub ZIP)';
+  const rows = [
+    `
+      <div class="row">
+        <div>
+          <strong>Installed version</strong>
+          <div class="meta">${escapeHtml(info.currentMessage || modeText)}</div>
+        </div>
+        ${badge(info.currentShortSha || 'unknown')}
+      </div>
+    `,
+    info.error
+      ? `
+      <div class="row">
+        <div>
+          <strong>GitHub status</strong>
+          <div class="meta">${escapeHtml(info.error)}</div>
+        </div>
+        ${badge('Offline / Error', 'warn')}
+      </div>
+    `
+      : `
+      <div class="row">
+        <div>
+          <strong>Latest on GitHub (${escapeHtml(info.repo)} · ${escapeHtml(info.branch)})</strong>
+          <div class="meta">${escapeHtml(info.latestMessage || 'Ready')}</div>
+        </div>
+        ${badge(
+          info.updateAvailable
+            ? `New: ${info.latestShortSha}`
+            : `Up to date (${info.latestShortSha})`,
+          info.updateAvailable ? 'warn' : 'ok',
+        )}
+      </div>
+    `,
+  ];
+  mount.innerHTML = rows.join('');
+}
+
+async function checkForUpdates(silent = false) {
+  const status = el('update-status');
+  const btn = el('check-update-btn');
+  if (btn && !silent) btn.disabled = true;
+  if (status && !silent) status.textContent = 'Checking GitHub…';
+  try {
+    const res = await fetch('/api/system/update/check');
+    const data = await res.json();
+    renderUpdateInfo(data);
+    if (status && !silent) {
+      if (data.error) status.textContent = data.error;
+      else if (data.updateAvailable) status.textContent = `Update available: ${data.latestShortSha} — ${data.latestMessage || ''}`;
+      else status.textContent = 'Already up to date!';
+    }
+  } catch (error) {
+    if (status && !silent) status.textContent = error instanceof Error ? error.message : String(error);
+  } finally {
+    if (btn && !silent) btn.disabled = false;
+  }
+}
+
+async function applyGitHubUpdateNow() {
+  const status = el('update-status');
+  const checkBtn = el('check-update-btn');
+  const applyBtn = el('apply-update-btn');
+  if (!window.confirm('Download the latest Newflix update from GitHub and restart the server now?')) {
+    return;
+  }
+  if (checkBtn) checkBtn.disabled = true;
+  if (applyBtn) applyBtn.disabled = true;
+  if (status) status.textContent = 'Downloading update from GitHub…';
+
+  try {
+    const res = await fetch('/api/system/update/apply', { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Update failed');
+
+    if (status) {
+      status.textContent = `Updated to ${data.shortSha} (${data.method})! Restarting Newflix…`;
+    }
+
+    // Wait briefly for shutdown then poll /api/health until the restarted server comes back.
+    await new Promise((r) => setTimeout(r, 1800));
+    const started = Date.now();
+    while (Date.now() - started < 45_000) {
+      try {
+        const health = await fetch('/api/health', { cache: 'no-store' });
+        if (health.ok) {
+          if (status) status.textContent = `Newflix restarted on ${data.shortSha}! Reloading…`;
+          window.location.reload();
+          return;
+        }
+      } catch {
+        /* still restarting */
+      }
+      await new Promise((r) => setTimeout(r, 1200));
+    }
+    if (status) {
+      status.textContent = 'Update applied, but automatic reload timed out. Please refresh or click Start Newflix.';
+    }
+  } catch (error) {
+    if (status) status.textContent = error instanceof Error ? error.message : String(error);
+  } finally {
+    if (checkBtn) checkBtn.disabled = false;
+    if (applyBtn) applyBtn.disabled = false;
   }
 }
 
@@ -914,18 +1164,20 @@ function renderAll(data) {
   renderLibraryScanProgress(data.libraryScan);
   renderDownloads(data);
   renderFireTv(data.firetv);
+  renderProfilesAdmin(data.profiles);
   renderSettings(data);
   renderEnvSettings(data.envSettings);
   renderStatus(data);
 }
 
 async function refresh() {
-  const [overviewResponse, downloadsResponse, pathsResponse, firetvResponse, envResponse] = await Promise.all([
+  const [overviewResponse, downloadsResponse, pathsResponse, firetvResponse, envResponse, profilesResponse] = await Promise.all([
     fetch('/api/overview'),
     fetch('/api/tv/downloads'),
     fetch('/api/paths'),
     fetch('/api/firetv'),
     fetch('/api/settings/env'),
+    fetch('/api/profiles'),
   ]);
   if (!overviewResponse.ok) {
     throw new Error(`Overview request failed (${overviewResponse.status})`);
@@ -939,7 +1191,8 @@ async function refresh() {
   const pathsConfig = pathsResponse.ok ? await pathsResponse.json() : null;
   const firetv = firetvResponse.ok ? await firetvResponse.json() : null;
   const envSettings = envResponse.ok ? await envResponse.json() : null;
-  renderAll({ ...data, activeDownloads, pathsConfig, firetv, envSettings });
+  const profiles = profilesResponse.ok ? await profilesResponse.json() : null;
+  renderAll({ ...data, activeDownloads, pathsConfig, firetv, envSettings, profiles });
 }
 
 document.querySelectorAll('.nav-item').forEach((button) => {
@@ -966,6 +1219,75 @@ el('series-search')?.addEventListener('input', () => {
 
 el('fetch-subs-btn')?.addEventListener('click', () => {
   void fetchEnglishSubtitles();
+});
+
+el('check-update-btn')?.addEventListener('click', () => {
+  void checkForUpdates(false);
+});
+
+el('apply-update-btn')?.addEventListener('click', () => {
+  void applyGitHubUpdateNow();
+});
+
+el('save-github-token-btn')?.addEventListener('click', async () => {
+  const input = el('env-github-token');
+  const status = el('update-status');
+  const btn = el('save-github-token-btn');
+  const token = input?.value?.trim() || '';
+  if (!token) {
+    if (status) status.textContent = 'Enter a GitHub token first.';
+    return;
+  }
+  if (btn) btn.disabled = true;
+  if (status) status.textContent = 'Saving GitHub token…';
+  try {
+    const res = await fetch('/api/settings/env', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ GITHUB_TOKEN: token }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Could not save GitHub token');
+    if (input) input.value = '';
+    if (status) status.textContent = 'Saved GitHub token to .env! Checking GitHub…';
+    await refresh();
+    await checkForUpdates(false);
+  } catch (error) {
+    if (status) status.textContent = error instanceof Error ? error.message : String(error);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
+el('sidebar-update-pill')?.addEventListener('click', () => {
+  setActivePanel('settings');
+});
+
+el('profile-add-form')?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const nameInput = el('profile-new-name');
+  const status = el('profile-status');
+  const btn = el('profile-add-btn');
+  const name = nameInput?.value?.trim() || '';
+  if (!name) return;
+  if (btn) btn.disabled = true;
+  if (status) status.textContent = 'Adding profile…';
+  try {
+    const res = await fetch('/api/profiles', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, color: selectedProfileColor }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to add profile');
+    if (nameInput) nameInput.value = '';
+    if (status) status.textContent = `Added profile "${data.profile.name}".`;
+    await refresh();
+  } catch (error) {
+    if (status) status.textContent = error instanceof Error ? error.message : String(error);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 });
 
 el('modal-close-btn')?.addEventListener('click', closeAdminModal);
@@ -1160,6 +1482,8 @@ async function fetchEnglishSubtitles() {
 refresh().catch((error) => {
   el('stat-grid').innerHTML = `<div class="empty">Could not load dashboard: ${escapeHtml(error.message)}</div>`;
 });
+
+void checkForUpdates(true);
 
 setInterval(() => {
   refresh().catch(() => {

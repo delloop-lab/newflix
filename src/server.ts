@@ -1,10 +1,21 @@
-import Fastify from 'fastify';
+import Fastify, { type FastifyRequest } from 'fastify';
 import cors from '@fastify/cors';
 import fastifyStatic from '@fastify/static';
+import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { loadEnv, getEnvSummary, saveEnvKeys } from './config/loadEnv.js';
 import { loadPaths, saveLocalPaths, getProjectRoot, getLocalConfigFile } from './config/loadPaths.js';
 import { initDatabase, logActivity, setSetting } from './db/database.js';
+import {
+  PROFILE_PALETTE,
+  createProfile,
+  deleteProfile,
+  listProfiles,
+  rememberActiveProfileForIp,
+  resolveProfileId,
+  updateProfile,
+} from './services/profiles.js';
+import { applyGitHubUpdate, checkForGitHubUpdate } from './services/selfUpdate.js';
 import {
   deleteMovie,
   deleteSeries,
@@ -196,6 +207,7 @@ async function main(): Promise<void> {
       OPENSUBTITLES_API_KEY?: string;
       OPENSUBTITLES_USERNAME?: string;
       OPENSUBTITLES_PASSWORD?: string;
+      GITHUB_TOKEN?: string;
     };
   }>('/api/settings/env', async (request, reply) => {
     try {
@@ -419,14 +431,117 @@ async function main(): Promise<void> {
     return reply.send(createReadStream(apkPath));
   });
 
-  // TV / Fire TV preview API (also used later by Android + Samsung browser)
-  app.get('/api/tv/home', async () => getTvHome(paths));
+  const reqProfileId = (request: FastifyRequest): number => {
+    const headerVal = request.headers['x-profile-id'];
+    const headerId = Array.isArray(headerVal) ? headerVal[0] : headerVal;
+    const queryObj = (request.query ?? {}) as Record<string, unknown>;
+    const queryId = typeof queryObj.profileId === 'string' ? queryObj.profileId : undefined;
+    return resolveProfileId(headerId ?? queryId, request.ip);
+  };
+
+  // Profiles CRUD (Admin + TV "Who's watching?" screen)
+  app.get('/api/profiles', async () => ({
+    items: listProfiles(),
+    palette: PROFILE_PALETTE,
+  }));
+
+  app.post<{ Body: { name?: string; color?: string } }>('/api/profiles', async (request, reply) => {
+    try {
+      const profile = createProfile(request.body?.name ?? '', request.body?.color);
+      return { ok: true, profile };
+    } catch (error) {
+      return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+
+  app.put<{ Params: { id: string }; Body: { name?: string; color?: string } }>(
+    '/api/profiles/:id',
+    async (request, reply) => {
+      const id = Number(request.params.id);
+      if (!Number.isFinite(id)) return reply.code(400).send({ error: 'Invalid profile id' });
+      try {
+        const profile = updateProfile(id, {
+          name: request.body?.name,
+          color: request.body?.color,
+        });
+        return { ok: true, profile };
+      } catch (error) {
+        return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
+      }
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>('/api/profiles/:id', async (request, reply) => {
+    const id = Number(request.params.id);
+    if (!Number.isFinite(id)) return reply.code(400).send({ error: 'Invalid profile id' });
+    try {
+      return deleteProfile(id);
+    } catch (error) {
+      return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+
+  // One-click GitHub Update (works via git pull on DEV or GitHub ZIP on offline-installed PROD PCs)
+  app.get('/api/system/update/check', async () => checkForGitHubUpdate());
+
+  app.post('/api/system/update/apply', async (_request, reply) => {
+    try {
+      const result = await applyGitHubUpdate();
+      // Give Fastify a moment to flush the JSON response, then cleanly restart so updated code loads.
+      setTimeout(() => {
+        void (async () => {
+          try {
+            monitor.stop();
+            autoLibrary.stop();
+            await app.close();
+          } catch {
+            /* ignore close errors */
+          }
+          if (process.env.NEWFLIX_SUPERVISED === '1') {
+            process.exit(42);
+          } else {
+            const child = spawn(process.execPath, process.argv.slice(1), {
+              cwd: getProjectRoot(),
+              detached: true,
+              stdio: 'ignore',
+              windowsHide: true,
+            });
+            child.unref();
+            process.exit(0);
+          }
+        })();
+      }, 700);
+      return result;
+    } catch (error) {
+      return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+
+  // TV / Fire TV preview API (per-profile watch history & continue watching)
+  app.get('/api/tv/profiles', async () => ({
+    items: listProfiles(),
+    palette: PROFILE_PALETTE,
+  }));
+  app.post<{ Body: { profileId?: number } }>('/api/tv/profiles/active', async (request, reply) => {
+    const pid = Number(request.body?.profileId);
+    if (!Number.isFinite(pid) || pid <= 0) {
+      return reply.code(400).send({ error: 'Invalid profileId' });
+    }
+    try {
+      const profile = rememberActiveProfileForIp(request.ip, pid);
+      return { ok: true, profile };
+    } catch (error) {
+      return reply.code(404).send({ error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+
+  app.get('/api/tv/home', async (request) => getTvHome(paths, reqProfileId(request)));
   app.get('/api/tv/downloads', async () => ({ items: await getActiveDownloads(paths) }));
   app.get<{ Querystring: { sort?: string } }>('/api/tv/movies', async (request) =>
-    getTvMovies(request.query.sort === 'recent' ? 'recent' : 'alpha', paths),
+    getTvMovies(request.query.sort === 'recent' ? 'recent' : 'alpha', paths, reqProfileId(request)),
   );
   app.get<{ Params: { id: string } }>('/api/tv/movies/:id', async (request, reply) => {
-    const movie = getTvMovie(Number(request.params.id));
+    const movie = getTvMovie(Number(request.params.id), reqProfileId(request));
     if (!movie) return reply.code(404).send({ error: 'Movie not found' });
     return movie;
   });
@@ -434,9 +549,10 @@ async function main(): Promise<void> {
     '/api/tv/movies/:id/progress',
     async (request, reply) => {
       const id = Number(request.params.id);
+      const pid = reqProfileId(request);
       const position = Number(request.body?.positionSeconds ?? 0);
-      if (!getTvMovie(id)) return reply.code(404).send({ error: 'Movie not found' });
-      updateMovieProgress(id, position, request.body?.durationSeconds);
+      if (!getTvMovie(id, pid)) return reply.code(404).send({ error: 'Movie not found' });
+      updateMovieProgress(id, position, request.body?.durationSeconds, pid);
       return { ok: true };
     },
   );
@@ -444,21 +560,23 @@ async function main(): Promise<void> {
     '/api/tv/movies/:id/watched',
     async (request, reply) => {
       const id = Number(request.params.id);
-      if (!getTvMovie(id)) return reply.code(404).send({ error: 'Movie not found' });
-      setMovieWatched(id, Boolean(request.body?.watched));
+      const pid = reqProfileId(request);
+      if (!getTvMovie(id, pid)) return reply.code(404).send({ error: 'Movie not found' });
+      setMovieWatched(id, Boolean(request.body?.watched), pid);
       return { ok: true, watched: Boolean(request.body?.watched) };
     },
   );
   app.get('/api/tv/series', async () => getTvSeriesList(paths));
   app.get<{ Params: { id: string } }>('/api/tv/series/:id', async (request, reply) => {
-    const series = getTvSeries(Number(request.params.id));
+    const series = getTvSeries(Number(request.params.id), reqProfileId(request));
     if (!series) return reply.code(404).send({ error: 'Series not found' });
     return series;
   });
   app.get<{ Params: { id: string } }>('/api/tv/episodes/:id', async (request, reply) => {
-    const episode = getEpisode(Number(request.params.id));
+    const pid = reqProfileId(request);
+    const episode = getEpisode(Number(request.params.id), pid);
     if (!episode) return reply.code(404).send({ error: 'Episode not found' });
-    const series = getTvSeries(episode.seriesId);
+    const series = getTvSeries(episode.seriesId, pid);
     return {
       ...episode,
       seriesTitle: series?.title ?? null,
@@ -467,9 +585,10 @@ async function main(): Promise<void> {
   });
 
   app.get<{ Params: { id: string } }>('/api/tv/episodes/:id/next', async (request, reply) => {
-    const episode = getEpisode(Number(request.params.id));
+    const pid = reqProfileId(request);
+    const episode = getEpisode(Number(request.params.id), pid);
     if (!episode) return reply.code(404).send({ error: 'Episode not found' });
-    const series = getTvSeries(episode.seriesId);
+    const series = getTvSeries(episode.seriesId, pid);
     if (!series) return { next: null };
     const idx = series.episodes.findIndex((e) => e.id === episode.id);
     const nextEp = idx >= 0 && idx + 1 < series.episodes.length ? series.episodes[idx + 1] : null;
@@ -490,8 +609,14 @@ async function main(): Promise<void> {
     '/api/tv/episodes/:id/progress',
     async (request, reply) => {
       const id = Number(request.params.id);
-      if (!getEpisode(id)) return reply.code(404).send({ error: 'Episode not found' });
-      updateEpisodeProgress(id, Number(request.body?.positionSeconds ?? 0), request.body?.durationSeconds);
+      const pid = reqProfileId(request);
+      if (!getEpisode(id, pid)) return reply.code(404).send({ error: 'Episode not found' });
+      updateEpisodeProgress(
+        id,
+        Number(request.body?.positionSeconds ?? 0),
+        request.body?.durationSeconds,
+        pid,
+      );
       return { ok: true };
     },
   );
@@ -499,13 +624,14 @@ async function main(): Promise<void> {
     '/api/tv/episodes/:id/watched',
     async (request, reply) => {
       const id = Number(request.params.id);
-      if (!getEpisode(id)) return reply.code(404).send({ error: 'Episode not found' });
-      setEpisodeWatched(id, Boolean(request.body?.watched));
+      const pid = reqProfileId(request);
+      if (!getEpisode(id, pid)) return reply.code(404).send({ error: 'Episode not found' });
+      setEpisodeWatched(id, Boolean(request.body?.watched), pid);
       return { ok: true, watched: Boolean(request.body?.watched) };
     },
   );
   app.get<{ Querystring: { q?: string } }>('/api/tv/search', async (request) =>
-    searchTvCatalog(request.query.q ?? ''),
+    searchTvCatalog(request.query.q ?? '', reqProfileId(request)),
   );
 
   app.get<{ Params: { id: string } }>('/api/tv/movies/:id/subtitles', async (request, reply) => {

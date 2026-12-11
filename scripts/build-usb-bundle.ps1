@@ -48,6 +48,26 @@ $prodDefaultPaths = @'
 '@
 Set-Content -Path (Join-Path $AppDest "config\paths.json") -Value $prodDefaultPaths -Encoding UTF8
 
+# Write config\version.json with current git commit so PROD Admin can check GitHub for updates
+try {
+  $gitSha = (git -C $Root rev-parse HEAD 2>$null).Trim()
+  $gitMsg = (git -C $Root log -1 --pretty=%s 2>$null).Trim()
+  $gitDate = (git -C $Root log -1 --pretty=%cI 2>$null).Trim()
+  if ($gitSha) {
+    $verObj = [ordered]@{
+      sha       = $gitSha
+      shortSha  = $gitSha.Substring(0, [Math]::Min(7, $gitSha.Length))
+      message   = $gitMsg
+      date      = $gitDate
+      updatedAt = (Get-Date).ToUniversalTime().ToString("o")
+      repo      = "delloop-lab/newflix"
+      branch    = "main"
+    } | ConvertTo-Json -Depth 3
+    Set-Content -Path (Join-Path $AppDest "config\version.json") -Value $verObj -Encoding UTF8
+    Write-Host "  Recorded version.json ($($gitSha.Substring(0,7)))"
+  }
+} catch {}
+
 # Optionally copy .env (TMDB / OpenSubtitles keys)
 if ($IncludeEnv -and (Test-Path (Join-Path $Root ".env"))) {
   Copy-Item -Force (Join-Path $Root ".env") (Join-Path $AppDest ".env")
@@ -110,17 +130,25 @@ if ($ffmpegExe -or $ffprobeExe) {
   Write-Warning "ffmpeg/ffprobe not found on PATH."
 }
 
-# 6. Write START-NEWFLIX.bat inside app folder
+# 6. Write START-NEWFLIX.bat inside app folder (with auto-restart support for Admin Update button)
 $startBat = @'
 @echo off
 setlocal
 cd /d "%~dp0"
 set "PATH=%~dp0tools\node;%~dp0tools\ffmpeg;%~dp0tools\platform-tools;%PATH%"
+set "NEWFLIX_SUPERVISED=1"
 echo Starting Newflix Media Manager...
 echo Admin Dashboard: http://localhost:8787
 echo TV Preview:      http://localhost:8787/tv/
 start "" http://localhost:8787
+:loop
 "%~dp0tools\node\node.exe" "%~dp0node_modules\tsx\dist\cli.mjs" "%~dp0src\server.ts"
+if "%ERRORLEVEL%"=="42" (
+  echo.
+  echo Restarting Newflix after update...
+  timeout /t 2 /nobreak >nul
+  goto loop
+)
 pause
 '@
 Set-Content -Path (Join-Path $AppDest "START-NEWFLIX.bat") -Value $startBat -Encoding ASCII

@@ -2,6 +2,7 @@ import path from 'node:path';
 import type { AppPaths } from '../config/loadPaths.js';
 import { getDb } from '../db/database.js';
 import { getActiveDownloads } from './activeDownloads.js';
+import { getDefaultProfileId } from './profiles.js';
 import {
   ensureBrowserRemux,
   isBrowserPlayableCodecs,
@@ -22,6 +23,7 @@ type MovieRow = {
   date_added: string;
   watched: number;
   resume_position_seconds: number;
+  watch_updated_at?: string | null;
   file_path: string;
   duration_seconds: number | null;
   container?: string | null;
@@ -38,6 +40,12 @@ type SeriesRow = {
   date_added: string;
   watched: number;
 };
+
+function effectiveProfileId(profileId?: number): number {
+  return profileId && Number.isFinite(profileId) && profileId > 0
+    ? profileId
+    : getDefaultProfileId();
+}
 
 function artworkUrl(artworkPath: string | null | undefined): string | null {
   if (!artworkPath) return null;
@@ -84,6 +92,7 @@ function mapMovie(movie: MovieRow) {
     posterUrl: artworkUrl(movie.poster_path),
     backdropUrl: artworkUrl(movie.backdrop_path),
     dateAdded: movie.date_added,
+    watchUpdatedAt: movie.watch_updated_at ?? movie.date_added,
     watched: Boolean(movie.watched),
     resumePositionSeconds: movie.resume_position_seconds ?? 0,
     durationSeconds: movie.duration_seconds,
@@ -122,49 +131,63 @@ function pickDailyFeatured<T extends { id: number }>(items: T[]): T | null {
   return items[hash % items.length] ?? null;
 }
 
-export async function getTvHome(paths?: AppPaths) {
+export async function getTvHome(paths?: AppPaths, profileId?: number) {
   const db = getDb();
+  const pid = effectiveProfileId(profileId);
 
   const unwatchedMovies = (
     db
       .prepare(
-        `SELECT id, title, year, overview, genres, runtime_minutes, rating, poster_path, backdrop_path,
-                date_added, watched, resume_position_seconds, file_path, duration_seconds
-         FROM movies
-         WHERE watched = 0
-         ORDER BY datetime(date_added) DESC, id DESC`,
+        `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
+                m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds,
+                COALESCE(w.watched, 0) AS watched,
+                COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds
+         FROM movies m
+         LEFT JOIN profile_watch_state w
+           ON w.profile_id = ? AND w.media_type = 'movie' AND w.media_id = m.id
+         WHERE COALESCE(w.watched, 0) = 0
+         ORDER BY datetime(m.date_added) DESC, m.id DESC`,
       )
-      .all() as MovieRow[]
+      .all(pid) as MovieRow[]
   ).map(mapMovie);
 
   const continueMovies = (
     db
       .prepare(
-        `SELECT id, title, year, overview, genres, runtime_minutes, rating, poster_path, backdrop_path,
-                date_added, watched, resume_position_seconds, file_path, duration_seconds, container
-         FROM movies
-         WHERE resume_position_seconds > 0 AND watched = 0
-         ORDER BY datetime(date_added) DESC
+        `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
+                m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds, m.container,
+                w.watched AS watched,
+                w.resume_position_seconds AS resume_position_seconds,
+                w.updated_at AS watch_updated_at
+         FROM movies m
+         JOIN profile_watch_state w
+           ON w.profile_id = ? AND w.media_type = 'movie' AND w.media_id = m.id
+         WHERE w.resume_position_seconds > 0 AND w.watched = 0
+         ORDER BY datetime(w.updated_at) DESC
          LIMIT 20`,
       )
-      .all() as MovieRow[]
+      .all(pid) as MovieRow[]
   ).map(mapMovie);
 
   const continueEpisodes = (
     db
       .prepare(
         `SELECT e.id AS episode_id, e.season_number, e.episode_number, e.title AS episode_title,
-                e.overview AS episode_overview, e.runtime_minutes, e.watched, e.resume_position_seconds,
+                e.overview AS episode_overview, e.runtime_minutes,
+                w.watched AS watched, w.resume_position_seconds AS resume_position_seconds,
+                w.updated_at AS watch_updated_at,
                 e.file_path, e.date_added,
                 s.id AS series_id, s.title AS series_title, s.year, s.genres,
                 s.poster_path, s.backdrop_path
          FROM episodes e
          JOIN series s ON s.id = e.series_id
-         WHERE e.resume_position_seconds > 0 AND e.watched = 0
-         ORDER BY datetime(e.date_added) DESC
+         JOIN profile_watch_state w
+           ON w.profile_id = ? AND w.media_type = 'episode' AND w.media_id = e.id
+         WHERE w.resume_position_seconds > 0 AND w.watched = 0
+         ORDER BY datetime(w.updated_at) DESC
          LIMIT 20`,
       )
-      .all() as Array<{
+      .all(pid) as Array<{
         episode_id: number;
         season_number: number;
         episode_number: number;
@@ -173,6 +196,7 @@ export async function getTvHome(paths?: AppPaths) {
         runtime_minutes: number | null;
         watched: number;
         resume_position_seconds: number;
+        watch_updated_at: string | null;
         file_path: string;
         date_added: string;
         series_id: number;
@@ -200,6 +224,7 @@ export async function getTvHome(paths?: AppPaths) {
       posterUrl: artworkUrl(row.poster_path),
       backdropUrl: artworkUrl(row.backdrop_path),
       dateAdded: row.date_added,
+      watchUpdatedAt: row.watch_updated_at ?? row.date_added,
       watched: Boolean(row.watched),
       resumePositionSeconds: row.resume_position_seconds ?? 0,
       container,
@@ -211,8 +236,8 @@ export async function getTvHome(paths?: AppPaths) {
 
   const continueWatching = [...continueMovies, ...continueEpisodes]
     .sort((a, b) => {
-      const aTime = Date.parse(String(a.dateAdded).replace(' ', 'T') + 'Z') || 0;
-      const bTime = Date.parse(String(b.dateAdded).replace(' ', 'T') + 'Z') || 0;
+      const aTime = Date.parse(String(a.watchUpdatedAt || a.dateAdded).replace(' ', 'T') + 'Z') || 0;
+      const bTime = Date.parse(String(b.watchUpdatedAt || b.dateAdded).replace(' ', 'T') + 'Z') || 0;
       return bTime - aTime;
     })
     .slice(0, 20);
@@ -220,13 +245,17 @@ export async function getTvHome(paths?: AppPaths) {
   const recentMovies = (
     db
       .prepare(
-        `SELECT id, title, year, overview, genres, runtime_minutes, rating, poster_path, backdrop_path,
-                date_added, watched, resume_position_seconds, file_path, duration_seconds
-         FROM movies
-         ORDER BY datetime(date_added) DESC
+        `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
+                m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds,
+                COALESCE(w.watched, 0) AS watched,
+                COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds
+         FROM movies m
+         LEFT JOIN profile_watch_state w
+           ON w.profile_id = ? AND w.media_type = 'movie' AND w.media_id = m.id
+         ORDER BY datetime(m.date_added) DESC
          LIMIT 24`,
       )
-      .all() as MovieRow[]
+      .all(pid) as MovieRow[]
   ).map(mapMovie);
 
   // Series ordered by newest episode arrival (falls back to series date_added)
@@ -260,13 +289,17 @@ export async function getTvHome(paths?: AppPaths) {
   const movies = (
     db
       .prepare(
-        `SELECT id, title, year, overview, genres, runtime_minutes, rating, poster_path, backdrop_path,
-                date_added, watched, resume_position_seconds, file_path, duration_seconds
-         FROM movies
-         ORDER BY sort_title COLLATE NOCASE ASC, title COLLATE NOCASE ASC
+        `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
+                m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds,
+                COALESCE(w.watched, 0) AS watched,
+                COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds
+         FROM movies m
+         LEFT JOIN profile_watch_state w
+           ON w.profile_id = ? AND w.media_type = 'movie' AND w.media_id = m.id
+         ORDER BY m.sort_title COLLATE NOCASE ASC, m.title COLLATE NOCASE ASC
          LIMIT 48`,
       )
-      .all() as MovieRow[]
+      .all(pid) as MovieRow[]
   ).map(mapMovie);
 
   // Newest episode first so just-finished downloads land at the front of this row.
@@ -288,7 +321,7 @@ export async function getTvHome(paths?: AppPaths) {
       .all() as SeriesRow[]
   ).map(mapSeries);
 
-  // Featured: any unwatched movie, rotated once per day (prefer titles with a wide backdrop)
+  // Featured: any unwatched movie for this profile, rotated once per day (prefer titles with a wide backdrop)
   const unwatchedWithArt = unwatchedMovies.filter((movie) => movie.backdropUrl);
   const hero =
     pickDailyFeatured(unwatchedWithArt.length ? unwatchedWithArt : unwatchedMovies) ??
@@ -296,7 +329,7 @@ export async function getTvHome(paths?: AppPaths) {
     newReleases[0] ??
     null;
 
-  // Landscape "Your Next Watch": newest unwatched movies ready to play (exclude today's featured)
+  // Landscape "Your Next Watch": newest unwatched movies for this profile (exclude today's featured)
   const yourNextWatch = unwatchedMovies
     .filter((movie) => !hero || movie.id !== hero.id)
     .slice(0, 16)
@@ -309,6 +342,7 @@ export async function getTvHome(paths?: AppPaths) {
   const downloading = paths ? await getActiveDownloads(paths) : [];
 
   return {
+    profileId: pid,
     hero,
     downloading,
     rows: [
@@ -332,21 +366,30 @@ export async function getTvHome(paths?: AppPaths) {
   };
 }
 
-export async function getTvMovies(sort: 'recent' | 'alpha' = 'alpha', paths?: AppPaths) {
+export async function getTvMovies(
+  sort: 'recent' | 'alpha' = 'alpha',
+  paths?: AppPaths,
+  profileId?: number,
+) {
   const db = getDb();
+  const pid = effectiveProfileId(profileId);
   const order =
     sort === 'recent'
-      ? 'datetime(date_added) DESC'
-      : 'sort_title COLLATE NOCASE ASC, title COLLATE NOCASE ASC';
+      ? 'datetime(m.date_added) DESC'
+      : 'm.sort_title COLLATE NOCASE ASC, m.title COLLATE NOCASE ASC';
   const movies = (
     db
       .prepare(
-        `SELECT id, title, year, overview, genres, runtime_minutes, rating, poster_path, backdrop_path,
-                date_added, watched, resume_position_seconds, file_path, duration_seconds
-         FROM movies
+        `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
+                m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds,
+                COALESCE(w.watched, 0) AS watched,
+                COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds
+         FROM movies m
+         LEFT JOIN profile_watch_state w
+           ON w.profile_id = ? AND w.media_type = 'movie' AND w.media_id = m.id
          ORDER BY ${order}`,
       )
-      .all() as MovieRow[]
+      .all(pid) as MovieRow[]
   ).map(mapMovie);
   const downloading = paths
     ? (await getActiveDownloads(paths)).filter((item) => item.type === 'movie')
@@ -354,15 +397,21 @@ export async function getTvMovies(sort: 'recent' | 'alpha' = 'alpha', paths?: Ap
   return { items: movies, downloading };
 }
 
-export function getTvMovie(id: number) {
+export function getTvMovie(id: number, profileId?: number) {
   const db = getDb();
+  const pid = effectiveProfileId(profileId);
   const movie = db
     .prepare(
-      `SELECT id, title, year, overview, genres, runtime_minutes, rating, poster_path, backdrop_path,
-              date_added, watched, resume_position_seconds, file_path, duration_seconds
-       FROM movies WHERE id = ?`,
+      `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
+              m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds,
+              COALESCE(w.watched, 0) AS watched,
+              COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds
+       FROM movies m
+       LEFT JOIN profile_watch_state w
+         ON w.profile_id = ? AND w.media_type = 'movie' AND w.media_id = m.id
+       WHERE m.id = ?`,
     )
-    .get(id) as MovieRow | undefined;
+    .get(pid, id) as MovieRow | undefined;
   if (!movie) return null;
   return mapMovie(movie);
 }
@@ -384,8 +433,9 @@ export async function getTvSeriesList(paths?: AppPaths) {
   return { items: series, downloading };
 }
 
-export function getTvSeries(id: number) {
+export function getTvSeries(id: number, profileId?: number) {
   const db = getDb();
+  const pid = effectiveProfileId(profileId);
   const series = db
     .prepare(
       `SELECT id, title, year, overview, genres, poster_path, backdrop_path, date_added, watched
@@ -396,12 +446,17 @@ export function getTvSeries(id: number) {
 
   const episodes = db
     .prepare(
-      `SELECT id, season_number, episode_number, title, overview, runtime_minutes, watched, resume_position_seconds, file_path
-       FROM episodes
-       WHERE series_id = ?
-       ORDER BY season_number ASC, episode_number ASC`,
+      `SELECT e.id, e.season_number, e.episode_number, e.title, e.overview, e.runtime_minutes,
+              COALESCE(w.watched, 0) AS watched,
+              COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds,
+              e.file_path
+       FROM episodes e
+       LEFT JOIN profile_watch_state w
+         ON w.profile_id = ? AND w.media_type = 'episode' AND w.media_id = e.id
+       WHERE e.series_id = ?
+       ORDER BY e.season_number ASC, e.episode_number ASC`,
     )
-    .all(id) as Array<Record<string, unknown>>;
+    .all(pid, id) as Array<Record<string, unknown>>;
 
   return {
     ...mapSeries(series),
@@ -425,20 +480,25 @@ export function getTvSeries(id: number) {
   };
 }
 
-export function searchTvCatalog(query: string) {
+export function searchTvCatalog(query: string, profileId?: number) {
   const q = `%${query.trim()}%`;
   const db = getDb();
+  const pid = effectiveProfileId(profileId);
   const movies = (
     db
       .prepare(
-        `SELECT id, title, year, overview, genres, runtime_minutes, rating, poster_path, backdrop_path,
-                date_added, watched, resume_position_seconds, file_path, duration_seconds
-         FROM movies
-         WHERE title LIKE ? OR genres LIKE ? OR overview LIKE ?
-         ORDER BY title COLLATE NOCASE ASC
+        `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
+                m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds,
+                COALESCE(w.watched, 0) AS watched,
+                COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds
+         FROM movies m
+         LEFT JOIN profile_watch_state w
+           ON w.profile_id = ? AND w.media_type = 'movie' AND w.media_id = m.id
+         WHERE m.title LIKE ? OR m.genres LIKE ? OR m.overview LIKE ?
+         ORDER BY m.title COLLATE NOCASE ASC
          LIMIT 40`,
       )
-      .all(q, q, q) as MovieRow[]
+      .all(pid, q, q, q) as MovieRow[]
   ).map(mapMovie);
 
   const series = (
@@ -489,56 +549,85 @@ function normalizeProgress(
   return { position: pos, watched: 0 };
 }
 
-export function updateMovieProgress(id: number, positionSeconds: number, durationSeconds?: number) {
+function upsertWatchProgress(
+  profileId: number,
+  mediaType: 'movie' | 'episode',
+  mediaId: number,
+  positionSeconds: number,
+  durationSeconds?: number,
+) {
   const { position, watched } = normalizeProgress(positionSeconds, durationSeconds);
   getDb()
     .prepare(
-      `UPDATE movies
-       SET resume_position_seconds = ?, watched = CASE WHEN ? = 1 THEN 1 ELSE watched END
-       WHERE id = ?`,
+      `INSERT INTO profile_watch_state (profile_id, media_type, media_id, watched, resume_position_seconds, updated_at)
+       VALUES (?, ?, ?, ?, ?, datetime('now'))
+       ON CONFLICT(profile_id, media_type, media_id) DO UPDATE SET
+         resume_position_seconds = excluded.resume_position_seconds,
+         watched = CASE WHEN excluded.watched = 1 THEN 1 ELSE profile_watch_state.watched END,
+         updated_at = datetime('now')`,
     )
-    .run(position, watched, id);
+    .run(profileId, mediaType, mediaId, watched, position);
 }
 
-export function updateEpisodeProgress(id: number, positionSeconds: number, durationSeconds?: number) {
-  const { position, watched } = normalizeProgress(positionSeconds, durationSeconds);
+function upsertWatchedFlag(
+  profileId: number,
+  mediaType: 'movie' | 'episode',
+  mediaId: number,
+  watched: boolean,
+) {
+  const flag = watched ? 1 : 0;
   getDb()
     .prepare(
-      `UPDATE episodes
-       SET resume_position_seconds = ?, watched = CASE WHEN ? = 1 THEN 1 ELSE watched END
-       WHERE id = ?`,
+      `INSERT INTO profile_watch_state (profile_id, media_type, media_id, watched, resume_position_seconds, updated_at)
+       VALUES (?, ?, ?, ?, 0, datetime('now'))
+       ON CONFLICT(profile_id, media_type, media_id) DO UPDATE SET
+         watched = excluded.watched,
+         resume_position_seconds = CASE WHEN excluded.watched = 1 THEN 0 ELSE profile_watch_state.resume_position_seconds END,
+         updated_at = datetime('now')`,
     )
-    .run(position, watched, id);
+    .run(profileId, mediaType, mediaId, flag);
 }
 
-export function setMovieWatched(id: number, watched: boolean) {
-  getDb()
-    .prepare(
-      `UPDATE movies
-       SET watched = ?, resume_position_seconds = CASE WHEN ? = 1 THEN 0 ELSE resume_position_seconds END
-       WHERE id = ?`,
-    )
-    .run(watched ? 1 : 0, watched ? 1 : 0, id);
+export function updateMovieProgress(
+  id: number,
+  positionSeconds: number,
+  durationSeconds?: number,
+  profileId?: number,
+) {
+  upsertWatchProgress(effectiveProfileId(profileId), 'movie', id, positionSeconds, durationSeconds);
 }
 
-export function setEpisodeWatched(id: number, watched: boolean) {
-  getDb()
-    .prepare(
-      `UPDATE episodes
-       SET watched = ?, resume_position_seconds = CASE WHEN ? = 1 THEN 0 ELSE resume_position_seconds END
-       WHERE id = ?`,
-    )
-    .run(watched ? 1 : 0, watched ? 1 : 0, id);
+export function updateEpisodeProgress(
+  id: number,
+  positionSeconds: number,
+  durationSeconds?: number,
+  profileId?: number,
+) {
+  upsertWatchProgress(effectiveProfileId(profileId), 'episode', id, positionSeconds, durationSeconds);
 }
 
-export function getEpisode(id: number) {
+export function setMovieWatched(id: number, watched: boolean, profileId?: number) {
+  upsertWatchedFlag(effectiveProfileId(profileId), 'movie', id, watched);
+}
+
+export function setEpisodeWatched(id: number, watched: boolean, profileId?: number) {
+  upsertWatchedFlag(effectiveProfileId(profileId), 'episode', id, watched);
+}
+
+export function getEpisode(id: number, profileId?: number) {
+  const pid = effectiveProfileId(profileId);
   const row = getDb()
     .prepare(
-      `SELECT id, series_id, season_number, episode_number, title, overview, runtime_minutes,
-              watched, resume_position_seconds, file_path
-       FROM episodes WHERE id = ?`,
+      `SELECT e.id, e.series_id, e.season_number, e.episode_number, e.title, e.overview, e.runtime_minutes,
+              COALESCE(w.watched, 0) AS watched,
+              COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds,
+              e.file_path
+       FROM episodes e
+       LEFT JOIN profile_watch_state w
+         ON w.profile_id = ? AND w.media_type = 'episode' AND w.media_id = e.id
+       WHERE e.id = ?`,
     )
-    .get(id) as
+    .get(pid, id) as
     | {
         id: number;
         series_id: number;

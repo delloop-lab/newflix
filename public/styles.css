@@ -418,6 +418,63 @@ main {
   background: linear-gradient(90deg, var(--accent-dim), var(--accent));
 }
 
+.sidebar-update-pill {
+  margin-top: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(56, 209, 134, 0.45);
+  background: rgba(56, 209, 134, 0.14);
+  color: #7df2b8;
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.sidebar-update-pill:hover {
+  background: rgba(56, 209, 134, 0.24);
+}
+
+.profile-admin-row {
+  display: grid;
+  grid-template-columns: 40px 1fr auto;
+  gap: 12px;
+  align-items: center;
+}
+
+.profile-chip {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-weight: 800;
+  font-size: 1.05rem;
+  letter-spacing: 0.02em;
+}
+
+.swatch-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  height: 38px;
+}
+
+.color-swatch {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  border: 2px solid transparent;
+  cursor: pointer;
+}
+
+.color-swatch.is-selected {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.25);
+}
+
 .download-progress-label {
   font-size: 0.82rem;
   color: var(--muted);

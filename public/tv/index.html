@@ -50,11 +50,43 @@
             <svg class="icon-sound-on" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4zm11.5 3a3.5 3.5 0 0 0-1.5-2.9v5.8A3.5 3.5 0 0 0 15.5 12z"/></svg>
             <svg class="icon-sound-off" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4zm12.5 3l2.1-2.1 1.4 1.4L18 13.4l2 2-1.4 1.4-2.1-2.1-2.1 2.1-1.4-1.4 2.1-2 2.1-2.1-1.4-1.4z"/></svg>
           </button>
+          <button
+            id="profile-btn"
+            class="profile-nav-btn"
+            type="button"
+            tabindex="0"
+            title="Switch profile"
+            hidden
+          >
+            <span id="profile-btn-chip" class="profile-nav-chip">M</span>
+            <span id="profile-btn-name" class="profile-nav-name">Main</span>
+          </button>
           <div class="preview-tag">TV preview</div>
         </div>
       </header>
 
       <main id="screen" class="screen"></main>
+    </div>
+
+    <div id="profile-gate" class="profile-gate hidden" aria-hidden="true">
+      <img class="profile-gate-logo" src="/newflix_logo.png" alt="Newflix" />
+      <h1 class="profile-gate-title">Who&apos;s watching?</h1>
+      <div id="profile-gate-grid" class="profile-gate-grid"></div>
+      <form id="profile-gate-add-form" class="profile-gate-add-form" hidden>
+        <input
+          id="profile-gate-add-input"
+          type="text"
+          maxlength="32"
+          placeholder="Enter name (e.g. Sarah, Kids)"
+          autocomplete="off"
+        />
+        <div class="profile-gate-add-actions">
+          <button id="profile-gate-add-save" class="btn btn-primary" type="submit">Add Profile</button>
+          <button id="profile-gate-add-cancel" class="btn btn-secondary" type="button">Cancel</button>
+        </div>
+        <div id="profile-gate-add-error" class="profile-gate-error"></div>
+      </form>
+      <button id="profile-gate-back" class="profile-gate-cancel" type="button" hidden>Back</button>
     </div>
 
     <div id="player-shell" class="player-shell hidden" aria-hidden="true">
