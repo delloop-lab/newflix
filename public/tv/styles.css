@@ -1795,6 +1795,7 @@ html.firetv .trailer-modal-clip {
 }
 
 .trailer-card {
+  display: block;
   border: 0;
   padding: 0;
   background: transparent;
@@ -1802,16 +1803,19 @@ html.firetv .trailer-modal-clip {
   cursor: pointer;
   outline: none;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   flex: 0 0 auto;
 }
 
-.rail-trailers {
+.rail.rail-trailers {
   grid-auto-columns: 280px;
   gap: 16px;
 }
 
 .rail .trailer-card {
   width: 100%;
+  min-width: 0;
   scroll-snap-align: start;
 }
 
@@ -1913,7 +1917,7 @@ html.firetv .trailer-modal-clip {
   background: #e50914;
 }
 
-html.firetv .rail-trailers {
+html.firetv .rail.rail-trailers {
   grid-auto-columns: 220px;
   gap: 12px;
 }
