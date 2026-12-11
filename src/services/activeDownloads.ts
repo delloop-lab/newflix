@@ -20,7 +20,7 @@ export type ActiveDownloadItem = {
   allocatedBytes: number;
   expectedBytes: number | null;
   growing: boolean;
-  status: 'downloading' | 'finalizing';
+  status: 'downloading' | 'stopped' | 'finalizing';
   progressPercent: number;
   posterUrl: string | null;
   isDownloading: true;
@@ -29,6 +29,7 @@ export type ActiveDownloadItem = {
 type SizeSample = {
   sizeBytes: number;
   allocatedBytes: number;
+  mtimeMs: number;
   seenAt: number;
   stableTicks: number;
   peakBytes: number;
@@ -160,13 +161,19 @@ function expectedBytesFromTorrent(videoPath: string): number | null {
   return null;
 }
 
-function updateSample(filePath: string, sizeBytes: number, allocatedBytes: number): SizeSample {
+function updateSample(
+  filePath: string,
+  sizeBytes: number,
+  allocatedBytes: number,
+  mtimeMs: number,
+): SizeSample {
   const now = Date.now();
   const existing = sizeHistory.get(filePath);
   if (!existing) {
     const created: SizeSample = {
       sizeBytes,
       allocatedBytes,
+      mtimeMs,
       seenAt: now,
       stableTicks: 0,
       peakBytes: sizeBytes,
@@ -185,13 +192,15 @@ function updateSample(filePath: string, sizeBytes: number, allocatedBytes: numbe
 
   const allocatedGrew = allocatedBytes > existing.allocatedBytes + 64 * 1024; // ignore tiny NTFS noise
   const sizeGrew = sizeBytes > existing.sizeBytes;
+  const mtimeMoved = mtimeMs > existing.mtimeMs + 1000;
 
   existing.sizeBytes = sizeBytes;
   existing.allocatedBytes = allocatedBytes;
+  existing.mtimeMs = mtimeMs;
   existing.peakBytes = Math.max(existing.peakBytes, sizeBytes);
   existing.peakAllocatedBytes = Math.max(existing.peakAllocatedBytes, allocatedBytes);
 
-  if (allocatedGrew || sizeGrew) {
+  if (allocatedGrew || sizeGrew || mtimeMoved) {
     existing.seenAt = now;
     existing.stableTicks = 0;
   } else {
@@ -259,7 +268,12 @@ async function resolvePoster(
   return sample.posterUrl;
 }
 
-function mapDownload(filePath: string, sample: SizeSample, growing: boolean): ActiveDownloadItem {
+function mapDownload(
+  filePath: string,
+  sample: SizeSample,
+  growing: boolean,
+  nearlyComplete: boolean,
+): ActiveDownloadItem {
   const episode = parseEpisodeFilename(filePath);
   const movie = parseMovieFilename(filePath);
   const type: 'movie' | 'series' = episode ? 'series' : 'movie';
@@ -274,6 +288,11 @@ function mapDownload(filePath: string, sample: SizeSample, growing: boolean): Ac
     : year
       ? `${year} · ${sizeLabel}`
       : sizeLabel;
+  const status: 'downloading' | 'stopped' | 'finalizing' = nearlyComplete
+    ? 'finalizing'
+    : growing
+      ? 'downloading'
+      : 'stopped';
 
   return {
     id: downloadIdFor(filePath),
@@ -286,7 +305,7 @@ function mapDownload(filePath: string, sample: SizeSample, growing: boolean): Ac
     allocatedBytes: sample.allocatedBytes,
     expectedBytes: sample.expectedBytes,
     growing,
-    status: growing ? 'downloading' : 'finalizing',
+    status,
     progressPercent: percent,
     posterUrl: sample.posterUrl,
     isDownloading: true,
@@ -317,15 +336,18 @@ export async function getActiveDownloads(paths: AppPaths): Promise<ActiveDownloa
       seen.add(key);
 
       let sizeBytes = 0;
+      let mtimeMs = 0;
       try {
-        sizeBytes = statSync(filePath).size;
+        const st = statSync(filePath);
+        sizeBytes = st.size;
+        mtimeMs = st.mtimeMs;
       } catch {
         continue;
       }
       if (sizeBytes <= 0) continue;
 
       const allocatedBytes = getAllocatedBytes(filePath, sizeBytes);
-      const sample = updateSample(filePath, sizeBytes, allocatedBytes);
+      const sample = updateSample(filePath, sizeBytes, allocatedBytes, mtimeMs);
       const episode = parseEpisodeFilename(filePath);
       const movie = parseMovieFilename(filePath);
       pendingEnrich.push({
@@ -360,9 +382,11 @@ export async function getActiveDownloads(paths: AppPaths): Promise<ActiveDownloa
         sample.allocatedBytes,
         sample.expectedBytes || sample.sizeBytes,
       );
+      const recentlyModified = now - sample.mtimeMs < STABLE_MS;
       const growing =
-        !nearlyComplete && (now - sample.seenAt < STABLE_MS || sample.stableTicks < 2);
-      return { item: mapDownload(filePath, sample, growing), nearlyComplete, growing };
+        !nearlyComplete &&
+        (recentlyModified || (now - sample.seenAt < STABLE_MS && sample.stableTicks < 2));
+      return { item: mapDownload(filePath, sample, growing, nearlyComplete), nearlyComplete, growing };
     })
     // Once the file is fully on disk, drop it from Home "Downloading".
     .filter(({ nearlyComplete, growing }) => growing || !nearlyComplete)
@@ -398,6 +422,12 @@ function collapseDownloadsByShow(items: ActiveDownloadItem[]): ActiveDownloadIte
       0,
     );
     const growing = group.some((item) => item.growing);
+    const anyStopped = group.some((item) => item.status === 'stopped');
+    const status: 'downloading' | 'stopped' | 'finalizing' = growing
+      ? 'downloading'
+      : anyStopped
+        ? 'stopped'
+        : 'finalizing';
     const progressPercent = expectedBytes > 0 ? Math.round((allocatedBytes / expectedBytes) * 100) : 0;
     const haveMb = Math.round(allocatedBytes / (1024 * 1024));
     const totalMb = Math.round(expectedBytes / (1024 * 1024));
@@ -416,7 +446,7 @@ function collapseDownloadsByShow(items: ActiveDownloadItem[]): ActiveDownloadIte
       allocatedBytes,
       expectedBytes,
       growing,
-      status: growing ? 'downloading' : 'finalizing',
+      status,
       progressPercent: Math.max(1, Math.min(growing ? 99 : 100, progressPercent)),
       posterUrl: group.find((item) => item.posterUrl)?.posterUrl ?? primary.posterUrl,
     };

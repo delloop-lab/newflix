@@ -433,7 +433,14 @@ function renderActiveDownloads(items = []) {
     .map((item) => {
       const percent = Math.max(0, Math.min(100, Math.round(Number(item.progressPercent) || 0)));
       const title = displayTitle(item.title) || 'Downloading';
-      const statusText = item.status === 'finalizing' ? 'Finalizing' : 'Downloading';
+      const statusText =
+        item.status === 'stopped'
+          ? 'STOPPED'
+          : item.status === 'finalizing'
+            ? 'Finalizing'
+            : 'Downloading';
+      const statusTone =
+        item.status === 'stopped' ? 'danger' : item.growing ? 'warn' : 'ok';
       const poster = item.posterUrl
         ? `<img class="download-thumb" src="${escapeHtml(item.posterUrl)}" alt="" loading="lazy" />`
         : `<div class="download-thumb download-thumb-fallback">${escapeHtml(title.slice(0, 1))}</div>`;
@@ -451,7 +458,7 @@ function renderActiveDownloads(items = []) {
               <span class="download-progress-label">${percent}%</span>
             </div>
           </div>
-          ${badge(statusText, item.growing ? 'warn' : 'ok')}
+          ${badge(statusText, statusTone)}
         </div>`;
     })
     .join('');

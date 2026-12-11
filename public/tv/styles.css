@@ -952,6 +952,10 @@ body.firetv .genre-select {
   border-color: rgba(46, 196, 162, 0.35);
 }
 
+.poster.is-downloading.is-stopped .poster-frame {
+  border-color: rgba(239, 68, 68, 0.65);
+}
+
 .poster-download-badge {
   position: absolute;
   left: 8px;
@@ -967,6 +971,17 @@ body.firetv .genre-select {
   letter-spacing: 0.04em;
   text-transform: uppercase;
   backdrop-filter: blur(6px);
+}
+
+.poster-download-badge.is-stopped {
+  background: rgba(220, 38, 38, 0.92);
+  border-color: rgba(255, 180, 180, 0.55);
+  color: #fff;
+}
+
+.poster.is-downloading.is-stopped .poster-download-bar-fill {
+  background: linear-gradient(90deg, #b91c1c, #ef4444);
+  box-shadow: 0 0 10px rgba(239, 68, 68, 0.45);
 }
 
 .poster-download-bar {

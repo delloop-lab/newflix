@@ -591,8 +591,9 @@ function posterButton(item, { showNewBadge = false, layout = 'poster' } = {}) {
 
   const title = displayTitle(item.title);
   const downloading = Boolean(item.isDownloading);
+  const isStopped = downloading && item.status === 'stopped';
   const subtitle = downloading
-    ? item.subtitle || (item.status === 'finalizing' ? 'Almost ready' : 'Downloading')
+    ? item.subtitle || (isStopped ? 'Stopped' : item.status === 'finalizing' ? 'Almost ready' : 'Downloading')
     : item.type === 'series'
       ? (item.year ? `Series · ${item.year}` : 'Series')
       : item.type === 'episode'
@@ -604,25 +605,26 @@ function posterButton(item, { showNewBadge = false, layout = 'poster' } = {}) {
     ? subtitle
     : [subtitle, resume].filter(Boolean).join(' · ');
   const percent = Math.max(0, Math.min(100, Math.round(Number(item.progressPercent) || 0)));
+  const badgeText = isStopped ? 'STOPPED' : item.status === 'finalizing' ? 'Almost ready' : 'Downloading';
   const badge = downloading
-    ? `<span class="poster-download-badge">${item.status === 'finalizing' ? 'Almost ready' : 'Downloading'}</span>`
+    ? `<span class="poster-download-badge ${isStopped ? 'is-stopped' : ''}">${badgeText}</span>`
     : item.watched
       ? `<span class="poster-watched-badge">Watched</span>`
       : showNewBadge || item.isNew
         ? `<span class="poster-new-badge">${item.type === 'series' ? 'New episode' : 'New'}</span>`
         : '';
   const progress = downloading
-    ? `<div class="poster-download-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}" aria-label="Download ${percent} percent">
+    ? `<div class="poster-download-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}" aria-label="${isStopped ? `Download stopped at ${percent} percent` : `Download ${percent} percent`}">
          <div class="poster-download-bar-track">
            <div class="poster-download-bar-fill" style="width:${percent}%"></div>
          </div>
-         <div class="poster-download-bar-label">${percent}%</div>
+         <div class="poster-download-bar-label">${isStopped ? `STOPPED · ${percent}%` : `${percent}%`}</div>
        </div>`
     : '';
 
   if (downloading) {
     return `
-      <button class="poster is-downloading" type="button" data-download-id="${escapeHtml(String(item.id))}" tabindex="0" title="Downloading ${percent}%">
+      <button class="poster is-downloading ${isStopped ? 'is-stopped' : ''}" type="button" data-download-id="${escapeHtml(String(item.id))}" tabindex="0" title="${isStopped ? `STOPPED (${percent}%)` : `Downloading ${percent}%`}">
         <div class="poster-frame">
           ${badge}
           ${posterMarkup(item)}
@@ -951,25 +953,66 @@ function renderRows(rows) {
 function updateDownloadCardsInPlace(downloading = []) {
   const byId = new Map(downloading.map((item) => [String(item.id), item]));
   const cards = [...screen.querySelectorAll('[data-download-id]')];
-  let allMatched = cards.length === downloading.length;
+  let focusWasRemoved = false;
 
   for (const card of cards) {
     const id = card.getAttribute('data-download-id');
     const item = id ? byId.get(id) : null;
     if (!item) {
-      allMatched = false;
+      // Download was removed/cancelled before finishing (or finished) — remove its card immediately.
+      if (document.activeElement === card || card.contains(document.activeElement)) {
+        focusWasRemoved = true;
+      }
+      card.remove();
       continue;
     }
+
     const percent = Math.max(0, Math.min(100, Math.round(Number(item.progressPercent) || 0)));
-    card.title = `Downloading ${percent}%`;
-    const badge = card.querySelector('.badge');
-    if (badge) badge.textContent = `Downloading ${percent}%`;
-    const fill = card.querySelector('.download-bar-fill');
+    const isStopped = item.status === 'stopped';
+    const badgeText = isStopped
+      ? 'STOPPED'
+      : item.status === 'finalizing'
+        ? 'Almost ready'
+        : 'Downloading';
+
+    card.classList.toggle('is-stopped', isStopped);
+    card.title = isStopped ? `STOPPED (${percent}%)` : `Downloading ${percent}%`;
+
+    const badge = card.querySelector('.poster-download-badge');
+    if (badge) {
+      badge.textContent = badgeText;
+      badge.classList.toggle('is-stopped', isStopped);
+    }
+
+    const bar = card.querySelector('.poster-download-bar');
+    if (bar) {
+      bar.setAttribute('aria-valuenow', String(percent));
+    }
+
+    const fill = card.querySelector('.poster-download-bar-fill');
     if (fill) fill.style.width = `${percent}%`;
+
+    const label = card.querySelector('.poster-download-bar-label');
+    if (label) label.textContent = isStopped ? `STOPPED · ${percent}%` : `${percent}%`;
+
     const sub = card.querySelector('.poster-caption span');
-    if (sub) sub.textContent = item.subtitle || `${percent}% complete`;
+    if (sub) sub.textContent = item.subtitle || (isStopped ? 'Stopped' : `${percent}% complete`);
   }
-  return allMatched;
+
+  // If the Downloading row has zero cards left, remove the whole row cleanly.
+  const dlRow = screen.querySelector('.row-downloading');
+  if (dlRow && dlRow.querySelectorAll('[data-download-id]').length === 0) {
+    dlRow.remove();
+  }
+
+  // Only adjust focus if the focused card itself was removed.
+  if (focusWasRemoved) {
+    const fallback =
+      screen.querySelector('.row-downloading [data-download-id]') ||
+      screen.querySelector('.hero .btn-primary') ||
+      screen.querySelector('.poster');
+    if (fallback) fallback.focus({ preventScroll: true });
+  }
 }
 
 async function showHome() {
@@ -998,13 +1041,12 @@ async function showHome() {
       try {
         const next = await fetchJson('/api/tv/downloads');
         const items = next.items || [];
-        // Update progress bars in-place without moving focus or scroll!
+        // Update progress bars & remove cancelled/vanished cards in-place without stealing focus!
+        updateDownloadCardsInPlace(items);
         if (!items.length) {
           stopDownloadRefresh();
-          screen.querySelector('.row-downloading')?.remove();
           return;
         }
-        updateDownloadCardsInPlace(items);
       } catch {
         /* ignore transient refresh errors */
       }
@@ -1028,11 +1070,11 @@ async function showMovies() {
       try {
         const next = await fetchJson('/api/tv/downloads');
         const movieDownloads = (next.items || []).filter((i) => i.type === 'movie');
+        updateDownloadCardsInPlace(movieDownloads);
         if (!movieDownloads.length) {
           stopDownloadRefresh();
           return;
         }
-        updateDownloadCardsInPlace(movieDownloads);
       } catch {
         /* ignore transient refresh errors */
       }
@@ -1072,11 +1114,11 @@ async function showSeriesList() {
       try {
         const next = await fetchJson('/api/tv/downloads');
         const showDownloads = (next.items || []).filter((i) => i.type === 'series');
+        updateDownloadCardsInPlace(showDownloads);
         if (!showDownloads.length) {
           stopDownloadRefresh();
           return;
         }
-        updateDownloadCardsInPlace(showDownloads);
       } catch {
         /* ignore transient refresh errors */
       }
