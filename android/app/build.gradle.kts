@@ -11,8 +11,8 @@ android {
         applicationId = "com.newflix.tv"
         minSdk = 28
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.1.7"
+        versionCode = 9
+        versionName = "0.1.8"
         buildConfigField("String", "DEFAULT_BASE_URL", "\"http://10.245.222.7:8787\"")
     }
 

@@ -1,4 +1,4 @@
-"""Build Fire TV 16:9 launcher banner + icon from public/newflix_logo_16_9.png."""
+"""Build Fire TV 16:9 launcher banner + full mipmap & Adaptive Icon set from public/newflix_logo_16_9.png."""
 from pathlib import Path
 
 from PIL import Image
@@ -38,7 +38,6 @@ def remove_black_bg(src_img: Image.Image) -> Image.Image:
             if m <= 12:
                 opx[x, y] = (0, 0, 0, 0)
             elif m < 64:
-                # Smooth edge ramp + un-premultiply so dark anti-aliased edges don't fringe
                 alpha = int(round((m - 12) / (64 - 12) * 255))
                 scale = 255.0 / max(m, 1)
                 nr = min(255, int(round(r * scale * (m / 64.0) + r * (1.0 - m / 64.0))))
@@ -50,71 +49,86 @@ def remove_black_bg(src_img: Image.Image) -> Image.Image:
     return out
 
 
-def make_transparent_square_icon(src_img: Image.Image, size: int) -> Image.Image:
-    keyed = remove_black_bg(src_img)
-    bbox = keyed.getbbox()
-    cropped = keyed.crop(bbox) if bbox else keyed
-    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    max_w = int(size * 0.94)
-    max_h = int(size * 0.88)
+def make_square_icon(
+    cropped: Image.Image,
+    size: int,
+    *,
+    fill_ratio: float = 0.88,
+    opaque_bg: bool = True,
+) -> Image.Image:
+    canvas = Image.new("RGBA", (size, size), bg if opaque_bg else (0, 0, 0, 0))
+    max_w = int(size * fill_ratio)
+    max_h = int(size * fill_ratio)
     scale = min(max_w / cropped.width, max_h / cropped.height)
     nw = max(1, int(round(cropped.width * scale)))
     nh = max(1, int(round(cropped.height * scale)))
     resized = cropped.resize((nw, nh), Image.Resampling.LANCZOS)
     canvas.alpha_composite(resized, ((size - nw) // 2, (size - nh) // 2))
-    return canvas
+    return canvas.convert("RGB") if opaque_bg else canvas
 
 
-if logo_16_9.exists():
-    src = Image.open(logo_16_9).convert("RGBA")
-    # 16:9 app_banner.png for standard Android TV / custom launchers
-    for folder, banner_size, icon_size in [
-        ("drawable-xhdpi", (320, 180), 192),
-        ("drawable-xxhdpi", (640, 360), 288),
-        ("drawable-nodpi", (1280, 720), 512),
-    ]:
-        d = res_dir / folder
-        d.mkdir(parents=True, exist_ok=True)
-        fit_16_9(src, banner_size).save(d / "app_banner.png", optimize=True)
-        make_transparent_square_icon(src, icon_size).save(d / "app_icon.png", optimize=True)
-    fit_16_9(src, (1280, 720)).save(out_dir / "newflix_logo.png", optimize=True)
-    print(f"wrote 16:9 banner + transparent 1:1 icons from {logo_16_9.name}")
-else:
-    src = Image.open(logo_fallback).convert("RGBA")
-    px = src.load()
-    w, h = src.size
+src_path = logo_16_9 if logo_16_9.exists() else logo_fallback
+src = Image.open(src_path).convert("RGBA")
+keyed = remove_black_bg(src)
+bbox = keyed.getbbox()
+cropped = keyed.crop(bbox) if bbox else keyed
 
-    def is_content(x, y):
-        r, g, b, a = px[x, y]
-        if a < 8:
-            return False
-        return not (r < 18 and g < 18 and b < 18)
+# 1. 16:9 Android TV / Fire TV banners + drawable app_icon fallbacks
+for folder, banner_size, icon_size in [
+    ("drawable-mdpi", (160, 90), 96),
+    ("drawable-hdpi", (240, 135), 144),
+    ("drawable-xhdpi", (320, 180), 192),
+    ("drawable-xxhdpi", (640, 360), 288),
+    ("drawable-nodpi", (1280, 720), 512),
+]:
+    d = res_dir / folder
+    d.mkdir(parents=True, exist_ok=True)
+    fit_16_9(src, banner_size).save(d / "app_banner.png", optimize=True)
+    make_square_icon(cropped, icon_size, fill_ratio=0.88, opaque_bg=True).save(
+        d / "app_icon.png", optimize=True
+    )
 
-    xs, ys = [], []
-    for y in range(h):
-        for x in range(w):
-            if is_content(x, y):
-                xs.append(x)
-                ys.append(y)
+# 2. Full mipmap-* densities (legacy square ic_launcher + adaptive ic_launcher_foreground)
+for folder, legacy_px, fg_px in [
+    ("mipmap-mdpi", 48, 108),
+    ("mipmap-hdpi", 72, 162),
+    ("mipmap-xhdpi", 96, 216),
+    ("mipmap-xxhdpi", 144, 324),
+    ("mipmap-xxxhdpi", 192, 432),
+]:
+    d = res_dir / folder
+    d.mkdir(parents=True, exist_ok=True)
+    make_square_icon(cropped, legacy_px, fill_ratio=0.88, opaque_bg=True).save(
+        d / "ic_launcher.png", optimize=True
+    )
+    # Adaptive icon foreground keeps artwork inside the 66% inner safe zone
+    make_square_icon(cropped, fg_px, fill_ratio=0.62, opaque_bg=False).save(
+        d / "ic_launcher_foreground.png", optimize=True
+    )
 
-    cropped = src.crop((min(xs), min(ys), max(xs) + 1, max(ys) + 1))
+# 3. Android 8+/9 (Fire OS 7) Adaptive Icon XML
+anydpi = res_dir / "mipmap-anydpi-v26"
+anydpi.mkdir(parents=True, exist_ok=True)
+(anydpi / "ic_launcher.xml").write_text(
+    """<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background" />
+    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+</adaptive-icon>
+""",
+    encoding="utf-8",
+)
 
-    def place_wordmark(size, width_fill=0.80, max_h_ratio=0.55):
-        canvas = Image.new("RGBA", size, bg)
-        lw, lh = cropped.size
-        max_w = int(size[0] * width_fill)
-        max_h = int(size[1] * max_h_ratio)
-        scale = min(max_w / lw, max_h / lh)
-        nw, nh = max(1, int(lw * scale)), max(1, int(lh * scale))
-        resized = cropped.resize((nw, nh), Image.Resampling.LANCZOS)
-        canvas.alpha_composite(resized, ((size[0] - nw) // 2, (size[1] - nh) // 2))
-        return canvas.convert("RGB")
+values_dir = res_dir / "values"
+values_dir.mkdir(parents=True, exist_ok=True)
+(values_dir / "ic_launcher_background.xml").write_text(
+    """<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#000000</color>
+</resources>
+""",
+    encoding="utf-8",
+)
 
-    tile = place_wordmark((1280, 720), width_fill=0.80, max_h_ratio=0.52)
-    tile.save(out_dir / "app_icon.png", optimize=True)
-    tile.save(out_dir / "app_banner.png", optimize=True)
-
-    tight = Image.new("RGBA", cropped.size, bg)
-    tight.alpha_composite(cropped)
-    tight.convert("RGB").save(out_dir / "newflix_logo.png", optimize=True)
-    print("wrote 16:9 assets from fallback logo")
+fit_16_9(src, (1280, 720)).save(out_dir / "newflix_logo.png", optimize=True)
+print(f"Built banners, mipmap-* icons, and Adaptive Icon from {src_path.name}")
