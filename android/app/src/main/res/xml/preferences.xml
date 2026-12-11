@@ -1,10 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
-    <EditTextPreference
-        android:key="server_base_url"
-        android:title="@string/server_url"
-        android:summary="@string/server_url_summary"
-        android:dialogTitle="@string/server_url"
-        app:useSimpleSummaryProvider="true" />
+
+    <PreferenceCategory android:title="App Controls">
+        <Preference
+            android:key="action_refresh"
+            android:title="Refresh App"
+            android:summary="Reload library and latest UI updates right away" />
+
+        <Preference
+            android:key="action_restart"
+            android:title="Restart App"
+            android:summary="Cold-restart Newflix from the start" />
+
+        <Preference
+            android:key="action_stop"
+            android:title="Stop App"
+            android:summary="Close and completely stop Newflix" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="Connection">
+        <EditTextPreference
+            android:key="server_base_url"
+            android:title="@string/server_url"
+            android:summary="@string/server_url_summary"
+            android:dialogTitle="@string/server_url"
+            app:useSimpleSummaryProvider="true" />
+    </PreferenceCategory>
 </PreferenceScreen>

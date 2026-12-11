@@ -27,6 +27,7 @@ const profileBtnChip = document.getElementById('profile-btn-chip');
 const profileBtnName = document.getElementById('profile-btn-name');
 const navDownloadsAlert = document.getElementById('nav-downloads-alert');
 const navDownloadsLabel = document.getElementById('nav-downloads-label');
+const navMenuBtn = document.getElementById('nav-menu-btn');
 const profileGate = document.getElementById('profile-gate');
 const profileGateGrid = document.getElementById('profile-gate-grid');
 const profileGateAddForm = document.getElementById('profile-gate-add-form');
@@ -2291,6 +2292,14 @@ profileBtn?.addEventListener('click', () => {
 
 navDownloadsAlert?.addEventListener('click', () => {
   jumpToDownloadingRow();
+});
+
+navMenuBtn?.addEventListener('click', () => {
+  if (window.NewflixNative && typeof window.NewflixNative.openMenu === 'function') {
+    window.NewflixNative.openMenu();
+  } else {
+    window.location.reload();
+  }
 });
 
 // Keep the top-menu download alert pill fresh across every page without interrupting focus.

@@ -27,6 +27,11 @@ import androidx.fragment.app.FragmentActivity
  * Play requests are handed to ExoPlayer via [NewflixBridge].
  */
 class MainActivity : FragmentActivity() {
+    companion object {
+        @Volatile
+        var pendingRefresh: Boolean = false
+    }
+
     private lateinit var web: WebView
     private lateinit var loading: ProgressBar
     private lateinit var errorView: TextView
@@ -99,11 +104,18 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Only reload when the server base URL changed (e.g. after Settings).
         if (!pageLoadedOnce) return
+        if (pendingRefresh) {
+            pendingRefresh = false
+            web.clearCache(true)
+            loadTvUi()
+            return
+        }
+        // Reload if the server base URL changed in Settings.
         val base = Prefs.baseUrl(this)
         val current = web.url.orEmpty()
         if (current.isNotBlank() && !current.startsWith(base)) {
+            web.clearCache(true)
             loadTvUi()
         }
     }
@@ -206,6 +218,13 @@ class MainActivity : FragmentActivity() {
     }
 
     inner class NewflixBridge {
+        @JavascriptInterface
+        fun openMenu() {
+            runOnUiThread {
+                startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
+            }
+        }
+
         @JavascriptInterface
         fun play(title: String, src: String, kind: String, id: String, startAt: Double) {
             runOnUiThread {
