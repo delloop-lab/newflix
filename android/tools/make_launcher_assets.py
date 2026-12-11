@@ -1,7 +1,7 @@
-"""Build Fire TV 16:9 launcher banner + full mipmap & Adaptive Icon set from public/newflix_logo_16_9.png."""
+"""Build Fire TV 16:9 banner + transparent 1:1 mipmap icons from public/newflix_logo_16_9.png."""
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageFilter
 
 logo_16_9 = Path(r"C:\projects\newflix\public\newflix_logo_16_9.png")
 logo_fallback = Path(r"C:\projects\newflix\public\newflix_logo.png")
@@ -35,36 +35,50 @@ def remove_black_bg(src_img: Image.Image) -> Image.Image:
             if a == 0:
                 continue
             m = max(r, g, b)
-            if m <= 12:
+            if m <= 14:
                 opx[x, y] = (0, 0, 0, 0)
-            elif m < 64:
-                alpha = int(round((m - 12) / (64 - 12) * 255))
+            elif m < 68:
+                alpha = int(round((m - 14) / (68 - 14) * 255))
                 scale = 255.0 / max(m, 1)
-                nr = min(255, int(round(r * scale * (m / 64.0) + r * (1.0 - m / 64.0))))
-                ng = min(255, int(round(g * scale * (m / 64.0) + g * (1.0 - m / 64.0))))
-                nb = min(255, int(round(b * scale * (m / 64.0) + b * (1.0 - m / 64.0))))
+                nr = min(255, int(round(r * scale * (m / 68.0) + r * (1.0 - m / 68.0))))
+                ng = min(255, int(round(g * scale * (m / 68.0) + g * (1.0 - m / 68.0))))
+                nb = min(255, int(round(b * scale * (m / 68.0) + b * (1.0 - m / 68.0))))
                 opx[x, y] = (nr, ng, nb, alpha)
             else:
                 opx[x, y] = (r, g, b, 255)
     return out
 
 
-def make_square_icon(
+def make_transparent_square_icon(
     cropped: Image.Image,
     size: int,
     *,
-    fill_ratio: float = 0.88,
-    opaque_bg: bool = True,
+    fill_ratio: float = 0.94,
 ) -> Image.Image:
-    canvas = Image.new("RGBA", (size, size), bg if opaque_bg else (0, 0, 0, 0))
+    """1:1 transparent PNG with subtle dark drop-shadow so it blends seamlessly on Fire TV tiles."""
+    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     max_w = int(size * fill_ratio)
     max_h = int(size * fill_ratio)
     scale = min(max_w / cropped.width, max_h / cropped.height)
     nw = max(1, int(round(cropped.width * scale)))
     nh = max(1, int(round(cropped.height * scale)))
     resized = cropped.resize((nw, nh), Image.Resampling.LANCZOS)
-    canvas.alpha_composite(resized, ((size - nw) // 2, (size - nh) // 2))
-    return canvas.convert("RGB") if opaque_bg else canvas
+    x = (size - nw) // 2
+    y = (size - nh) // 2
+
+    # Soft drop shadow for crisp readability on Fire TV's dark charcoal tile
+    alpha = resized.getchannel("A")
+    shadow_layer = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    shadow_alpha = alpha.point(lambda a: int(a * 0.55))
+    shadow_box = Image.new("RGBA", (nw, nh), (0, 0, 0, 255))
+    shadow_box.putalpha(shadow_alpha)
+    offset = max(1, size // 64)
+    shadow_layer.alpha_composite(shadow_box, (x, y + offset))
+    shadow_layer = shadow_layer.filter(ImageFilter.GaussianBlur(radius=max(1.0, size / 48.0)))
+
+    canvas.alpha_composite(shadow_layer)
+    canvas.alpha_composite(resized, (x, y))
+    return canvas
 
 
 src_path = logo_16_9 if logo_16_9.exists() else logo_fallback
@@ -73,7 +87,7 @@ keyed = remove_black_bg(src)
 bbox = keyed.getbbox()
 cropped = keyed.crop(bbox) if bbox else keyed
 
-# 1. 16:9 Android TV / Fire TV banners + drawable app_icon fallbacks
+# 1. 16:9 Android TV / Leanback banners + transparent square app_icon
 for folder, banner_size, icon_size in [
     ("drawable-mdpi", (160, 90), 96),
     ("drawable-hdpi", (240, 135), 144),
@@ -84,51 +98,34 @@ for folder, banner_size, icon_size in [
     d = res_dir / folder
     d.mkdir(parents=True, exist_ok=True)
     fit_16_9(src, banner_size).save(d / "app_banner.png", optimize=True)
-    make_square_icon(cropped, icon_size, fill_ratio=0.88, opaque_bg=True).save(
+    make_transparent_square_icon(cropped, icon_size, fill_ratio=0.94).save(
         d / "app_icon.png", optimize=True
     )
 
-# 2. Full mipmap-* densities (legacy square ic_launcher + adaptive ic_launcher_foreground)
-for folder, legacy_px, fg_px in [
-    ("mipmap-mdpi", 48, 108),
-    ("mipmap-hdpi", 72, 162),
-    ("mipmap-xhdpi", 96, 216),
-    ("mipmap-xxhdpi", 144, 324),
-    ("mipmap-xxxhdpi", 192, 432),
+# 2. Full mipmap-* densities: transparent 1:1 ic_launcher (avoids grey pillarbox seams on Fire OS 7)
+for folder, legacy_px in [
+    ("mipmap-mdpi", 96),
+    ("mipmap-hdpi", 144),
+    ("mipmap-xhdpi", 192),
+    ("mipmap-xxhdpi", 288),
+    ("mipmap-xxxhdpi", 512),
 ]:
     d = res_dir / folder
     d.mkdir(parents=True, exist_ok=True)
-    make_square_icon(cropped, legacy_px, fill_ratio=0.88, opaque_bg=True).save(
+    make_transparent_square_icon(cropped, legacy_px, fill_ratio=0.94).save(
         d / "ic_launcher.png", optimize=True
     )
-    # Adaptive icon foreground keeps artwork inside the 66% inner safe zone
-    make_square_icon(cropped, fg_px, fill_ratio=0.62, opaque_bg=False).save(
-        d / "ic_launcher_foreground.png", optimize=True
-    )
+    fg = d / "ic_launcher_foreground.png"
+    if fg.exists():
+        fg.unlink()
 
-# 3. Android 8+/9 (Fire OS 7) Adaptive Icon XML
-anydpi = res_dir / "mipmap-anydpi-v26"
-anydpi.mkdir(parents=True, exist_ok=True)
-(anydpi / "ic_launcher.xml").write_text(
-    """<?xml version="1.0" encoding="utf-8"?>
-<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@color/ic_launcher_background" />
-    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
-</adaptive-icon>
-""",
-    encoding="utf-8",
-)
-
-values_dir = res_dir / "values"
-values_dir.mkdir(parents=True, exist_ok=True)
-(values_dir / "ic_launcher_background.xml").write_text(
-    """<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <color name="ic_launcher_background">#000000</color>
-</resources>
-""",
-    encoding="utf-8",
-)
+# Remove adaptive-icon XML so Fire OS 7 renders the transparent PNG directly without a black square box
+anydpi_xml = res_dir / "mipmap-anydpi-v26" / "ic_launcher.xml"
+if anydpi_xml.exists():
+    anydpi_xml.unlink()
+bg_xml = res_dir / "values" / "ic_launcher_background.xml"
+if bg_xml.exists():
+    bg_xml.unlink()
 
 fit_16_9(src, (1280, 720)).save(out_dir / "newflix_logo.png", optimize=True)
-print(f"Built banners, mipmap-* icons, and Adaptive Icon from {src_path.name}")
+print(f"Built 16:9 banners + transparent 1:1 mipmap icons from {src_path.name}")
