@@ -28,9 +28,25 @@ foreach ($item in $itemsToCopy) {
   }
 }
 
-# Copy config\paths.json only (NOT paths.local.json so PROD starts clean)
+# Write PROD-safe default config\paths.json (all local caches + SQLite on C:\Newflix\data so it boots on ANY laptop with no D: drive)
 New-Item -ItemType Directory -Force -Path (Join-Path $AppDest "config") | Out-Null
-Copy-Item -Force (Join-Path $Root "config\paths.json") (Join-Path $AppDest "config\paths.json")
+$prodDefaultPaths = @'
+{
+  "environment": "production",
+  "mediaRoot": "C:\\Newflix\\data\\media",
+  "movies": "C:\\Newflix\\data\\media\\movies",
+  "tv": "C:\\Newflix\\data\\media\\tv",
+  "downloadWatchFolders": [
+    "C:\\Newflix\\data\\media\\downloads\\incoming",
+    "C:\\Newflix\\data\\media\\downloads\\completed"
+  ],
+  "artworkCache": "C:\\Newflix\\data\\artwork",
+  "subtitlesCache": "C:\\Newflix\\data\\subtitles",
+  "temp": "C:\\Newflix\\data\\temp",
+  "database": "C:\\Newflix\\data\\library.sqlite"
+}
+'@
+Set-Content -Path (Join-Path $AppDest "config\paths.json") -Value $prodDefaultPaths -Encoding UTF8
 
 # Optionally copy .env (TMDB / OpenSubtitles keys)
 if ($IncludeEnv -and (Test-Path (Join-Path $Root ".env"))) {
