@@ -1280,7 +1280,7 @@ async function appendLatestTrailersRowToHome() {
         <h2 class="row-title">Latest Trailers</h2>
         <span class="row-pill">Top ${items.length} from TMDB</span>
       </div>
-      <div class="rail">
+      <div class="rail rail-trailers">
         ${items.map((item, idx) => trailerCardHtml(item, idx)).join('')}
       </div>
     `;

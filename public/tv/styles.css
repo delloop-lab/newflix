@@ -1805,8 +1805,14 @@ html.firetv .trailer-modal-clip {
   flex: 0 0 auto;
 }
 
+.rail-trailers {
+  grid-auto-columns: 280px;
+  gap: 16px;
+}
+
 .rail .trailer-card {
-  width: 280px;
+  width: 100%;
+  scroll-snap-align: start;
 }
 
 .trailer-card-frame {
@@ -1907,8 +1913,13 @@ html.firetv .trailer-modal-clip {
   background: #e50914;
 }
 
+html.firetv .rail-trailers {
+  grid-auto-columns: 220px;
+  gap: 12px;
+}
+
 html.firetv .rail .trailer-card {
-  width: 220px;
+  width: 100%;
 }
 
 html.firetv .trailer-grid {
