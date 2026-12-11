@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Newflix Admin</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <aside class="sidebar">
+        <div class="brand">
+          <img class="brand-logo" src="/newflix_logo.png" alt="Newflix" />
+        </div>
+        <p class="brand-sub">Home Media Manager</p>
+        <nav>
+          <button class="nav-item active" data-panel="overview">Overview</button>
+          <button class="nav-item" data-panel="library">Movie Library</button>
+          <button class="nav-item" data-panel="tv-library">TV Library</button>
+          <button class="nav-item" data-panel="queue">Processing Queue</button>
+          <button class="nav-item" data-panel="downloads">Download Monitoring</button>
+          <button class="nav-item" data-panel="firetv">Fire TV</button>
+          <button class="nav-item" data-panel="settings">Settings</button>
+          <button class="nav-item" data-panel="status">System Status</button>
+        </nav>
+        <a class="tv-preview-link" href="/tv/" target="_blank" rel="noreferrer">Open TV preview</a>
+        <div class="sidebar-foot" id="env-label">Loading…</div>
+      </aside>
+
+      <main>
+        <header class="topbar">
+          <div>
+            <h1 id="panel-title">Overview</h1>
+            <p id="panel-subtitle">Library health and recent activity</p>
+          </div>
+          <button id="refresh-btn" type="button">Refresh</button>
+        </header>
+
+        <section id="panel-overview" class="panel active">
+          <div class="stat-grid" id="stat-grid"></div>
+          <div class="card">
+            <h2>Recently added</h2>
+            <div id="recent-movies" class="poster-grid"></div>
+          </div>
+          <div class="card">
+            <h2>Activity</h2>
+            <div id="recent-activity" class="list"></div>
+          </div>
+        </section>
+
+        <section id="panel-library" class="panel">
+          <div class="card">
+            <h2>Movies in catalogue</h2>
+            <p class="muted">Poster cards from the catalogue. Real artwork arrives with Phase 2 metadata.</p>
+            <div id="movie-table" class="poster-grid poster-grid-roomy"></div>
+          </div>
+        </section>
+
+        <section id="panel-tv-library" class="panel">
+          <div class="card">
+            <h2>Series in catalogue</h2>
+            <p class="muted">One card per show. Episode counts and watch progress come from the library database.</p>
+            <div id="series-table" class="poster-grid poster-grid-roomy"></div>
+          </div>
+        </section>
+
+        <section id="panel-queue" class="panel">
+          <div class="card">
+            <h2>Review queue</h2>
+            <p class="muted">Approve retries imports, Retry requeues failures, Dismiss hides the item. Library scan picks up files already under movies/tv.</p>
+            <div class="queue-toolbar">
+              <button id="scan-library-btn" type="button" class="btn-secondary">Scan library folders</button>
+              <span id="scan-library-status" class="muted"></span>
+            </div>
+            <div id="queue-table" class="list"></div>
+          </div>
+        </section>
+
+        <section id="panel-downloads" class="panel">
+          <div class="card">
+            <h2>Active downloads</h2>
+            <p class="muted">In-progress video files under the watched download folders, with live progress.</p>
+            <div id="active-downloads" class="list"></div>
+          </div>
+          <div class="card">
+            <h2>Watched folders</h2>
+            <div id="download-folders" class="list"></div>
+          </div>
+          <div class="card">
+            <h2>Safety rules</h2>
+            <ul class="rules">
+              <li>Never move a file while it is still downloading</li>
+              <li>Never delete original media automatically</li>
+              <li>Never overwrite an existing movie</li>
+              <li>Never seed torrents</li>
+              <li>Destructive actions always need confirmation</li>
+            </ul>
+          </div>
+        </section>
+
+        <section id="panel-firetv" class="panel">
+          <div class="card">
+            <h2>Server &amp; APK readiness</h2>
+            <p class="muted">
+              One pre-built APK works in both DEV and PROD. Clicking <strong>Install &amp; Configure</strong> pushes the APK via ADB and automatically points the Fire Stick at this PC&apos;s URL below.
+            </p>
+            <div class="form-row">
+              <label for="firetv-server-url">Server URL sent to Fire Sticks</label>
+              <div class="input-action-row">
+                <input id="firetv-server-url" type="text" placeholder="http://192.168.1.100:8787" />
+                <button id="firetv-save-url-btn" type="button" class="btn-secondary">Save URL</button>
+              </div>
+              <div id="firetv-lan-hints" class="muted form-hint"></div>
+            </div>
+            <div id="firetv-status-list" class="list"></div>
+          </div>
+
+          <div class="card">
+            <h2>Add Fire Stick</h2>
+            <p class="muted">Find your Fire Stick IP under <strong>Settings → My Fire TV → About → Network</strong>.</p>
+            <form id="firetv-add-form" class="inline-form">
+              <div class="form-field">
+                <label for="firetv-name">Name</label>
+                <input id="firetv-name" type="text" placeholder="Living Room Stick" required />
+              </div>
+              <div class="form-field">
+                <label for="firetv-host">IP Address</label>
+                <input id="firetv-host" type="text" placeholder="192.168.1.45" required />
+              </div>
+              <div class="form-field form-field-small">
+                <label for="firetv-port">Port</label>
+                <input id="firetv-port" type="number" value="5555" min="1" max="65535" />
+              </div>
+              <div class="form-field form-field-btn">
+                <button type="submit">Add Fire Stick</button>
+              </div>
+            </form>
+            <div id="firetv-add-status" class="muted form-hint"></div>
+          </div>
+
+          <div class="card">
+            <h2>Fire Sticks</h2>
+            <div id="firetv-devices" class="list"></div>
+          </div>
+
+          <div class="card">
+            <h2>First-time setup on a new prod Fire Stick</h2>
+            <ul class="rules">
+              <li>On the Fire Stick: <strong>Settings → My Fire TV → About</strong> → click the device name <strong>7 times</strong> to unlock Developer Options.</li>
+              <li>Open <strong>Developer Options</strong> → turn ON <strong>ADB debugging</strong> (and <strong>Apps from Unknown Sources</strong> if installing via Downloader).</li>
+              <li>Add the Fire Stick IP above and click <strong>Test</strong> or <strong>Install &amp; Configure</strong>. The very first time, tick <em>Always allow from this computer</em> and click <strong>Allow</strong> on the TV screen.</li>
+              <li>No ADB? Open the Fire Stick <strong>Downloader</strong> app and enter the Direct APK URL shown above.</li>
+            </ul>
+          </div>
+        </section>
+
+        <section id="panel-settings" class="panel">
+          <div class="card">
+            <h2>Subtitles</h2>
+            <p class="muted">Local Subs folders are preferred. If English is missing, Newflix can fetch from OpenSubtitles.</p>
+            <div id="opensubtitles-status" class="list"></div>
+            <div class="queue-toolbar">
+              <button id="fetch-subs-btn" type="button" class="btn-secondary">Fetch English subtitles</button>
+              <span id="fetch-subs-status" class="muted"></span>
+            </div>
+          </div>
+          <div class="card">
+            <h2>Folder paths (DEV / PROD setup)</h2>
+            <p class="muted">
+              Select your <strong>Incoming</strong>, <strong>Completed</strong>, <strong>Movies</strong>, and <strong>TV</strong> folders here.
+              Changes are saved to <code>config/paths.local.json</code> and take effect immediately — no manual JSON editing needed when moving to PROD.
+            </p>
+            <form id="paths-form" class="paths-form">
+              <div class="form-row">
+                <label for="path-incoming">Incoming downloads folder</label>
+                <div class="input-action-row">
+                  <input id="path-incoming" type="text" placeholder="D:\newflix-media\downloads\incoming" required />
+                  <button type="button" class="btn-secondary browse-folder-btn" data-target="path-incoming">Browse…</button>
+                </div>
+              </div>
+              <div class="form-row">
+                <label for="path-completed">Completed downloads folder</label>
+                <div class="input-action-row">
+                  <input id="path-completed" type="text" placeholder="D:\newflix-media\downloads\completed" required />
+                  <button type="button" class="btn-secondary browse-folder-btn" data-target="path-completed">Browse…</button>
+                </div>
+              </div>
+              <div class="form-row">
+                <label for="path-movies">Movies library folder</label>
+                <div class="input-action-row">
+                  <input id="path-movies" type="text" placeholder="D:\newflix-media\movies" required />
+                  <button type="button" class="btn-secondary browse-folder-btn" data-target="path-movies">Browse…</button>
+                </div>
+              </div>
+              <div class="form-row">
+                <label for="path-tv">TV library folder</label>
+                <div class="input-action-row">
+                  <input id="path-tv" type="text" placeholder="D:\newflix-media\tv" required />
+                  <button type="button" class="btn-secondary browse-folder-btn" data-target="path-tv">Browse…</button>
+                </div>
+              </div>
+              <div class="form-row form-row-inline">
+                <div class="form-field">
+                  <label for="path-environment">Environment</label>
+                  <select id="path-environment">
+                    <option value="development">development</option>
+                    <option value="production">production</option>
+                  </select>
+                </div>
+                <div class="form-field form-field-btn">
+                  <button id="save-paths-btn" type="submit">Save &amp; Apply Folders</button>
+                </div>
+              </div>
+              <div id="save-paths-status" class="muted form-hint"></div>
+            </form>
+            <div id="settings-paths" class="list" style="margin-top: 16px;"></div>
+          </div>
+          <div class="card">
+            <h2>API keys &amp; subtitle account</h2>
+            <p class="muted">
+              Stored in <code>.env</code> and applied live. Leave a key blank to keep its existing value.
+              Adding a free OpenSubtitles account raises the daily quota from 5 to 20 downloads/day.
+            </p>
+            <form id="env-form" class="paths-form">
+              <div class="form-row">
+                <label for="env-tmdb">TMDB API Key <span id="env-tmdb-status" class="muted"></span></label>
+                <input id="env-tmdb" type="password" autocomplete="off" placeholder="Enter new TMDB API key (leave blank to keep current)" />
+              </div>
+              <div class="form-row">
+                <label for="env-os-key">OpenSubtitles API Key <span id="env-os-key-status" class="muted"></span></label>
+                <input id="env-os-key" type="password" autocomplete="off" placeholder="Enter new OpenSubtitles API key (leave blank to keep current)" />
+              </div>
+              <div class="form-row form-row-inline">
+                <div class="form-field">
+                  <label for="env-os-user">OpenSubtitles Username</label>
+                  <input id="env-os-user" type="text" autocomplete="off" placeholder="Optional username" />
+                </div>
+                <div class="form-field">
+                  <label for="env-os-pass">OpenSubtitles Password <span id="env-os-pass-status" class="muted"></span></label>
+                  <input id="env-os-pass" type="password" autocomplete="off" placeholder="Optional password" />
+                </div>
+              </div>
+              <div class="queue-toolbar" style="margin-bottom: 0;">
+                <button id="save-env-btn" type="submit">Save API Keys</button>
+                <span id="save-env-status" class="muted"></span>
+              </div>
+            </form>
+          </div>
+        </section>
+
+        <section id="panel-status" class="panel">
+          <div class="card">
+            <h2>Tools and database</h2>
+            <div id="system-tools" class="list"></div>
+          </div>
+          <div class="card">
+            <h2>Folder health</h2>
+            <div id="folder-health" class="list"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+    <div id="admin-modal" class="modal-backdrop" hidden>
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+        <div class="modal-head">
+          <h2 id="modal-title">Manage item</h2>
+          <button id="modal-close-btn" type="button" class="btn-secondary">Close</button>
+        </div>
+        <div id="modal-body"></div>
+      </div>
+    </div>
+    <script src="/app.js"></script>
+  </body>
+</html>

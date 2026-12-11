@@ -1,0 +1,226 @@
+import { watch, type FSWatcher } from 'chokidar';
+import { statSync, existsSync, readdirSync } from 'node:fs';
+import path from 'node:path';
+import type { AppPaths } from '../config/loadPaths.js';
+import { getDb, logActivity } from '../db/database.js';
+import { getAllocatedBytes, isEffectivelyComplete } from './sparseFile.js';
+
+const VIDEO_EXTENSIONS = new Set([
+  '.mkv',
+  '.mp4',
+  '.avi',
+  '.m4v',
+  '.mov',
+  '.wmv',
+  '.ts',
+  '.m2ts',
+]);
+
+const PARTIAL_HINTS = ['.part', '.!ut', '.crdownload', '.tmp', '.bc!', '.download'];
+
+type TrackedFile = {
+  path: string;
+  lastSize: number;
+  lastAllocated: number;
+  stableChecks: number;
+};
+
+type StableHandler = (filePath: string, size: number) => void | Promise<void>;
+
+export class DownloadMonitor {
+  private watcher: FSWatcher | null = null;
+  private tracked = new Map<string, TrackedFile>();
+  private timer: NodeJS.Timeout | null = null;
+  private readonly paths: AppPaths;
+  private readonly onStable: StableHandler | null;
+
+  constructor(paths: AppPaths, onStable?: StableHandler) {
+    this.paths = paths;
+    this.onStable = onStable ?? null;
+  }
+
+  start(): void {
+    const folders = this.paths.downloadWatchFolders.filter((folder) => existsSync(folder));
+    if (folders.length === 0) {
+      logActivity('warn', 'downloads', 'No download watch folders exist yet');
+      return;
+    }
+
+    // ignoreInitial: only notice NEW files after startup for queueing.
+    // Progress UI still discovers in-progress files via activeDownloads scans.
+    this.watcher = watch(folders, {
+      persistent: true,
+      ignoreInitial: true,
+      awaitWriteFinish: {
+        stabilityThreshold: 5000,
+        pollInterval: 1000,
+      },
+      depth: 4,
+    });
+
+    this.watcher.on('add', (filePath) => this.onMaybeVideo(filePath, 'add'));
+    this.watcher.on('change', (filePath) => this.onMaybeVideo(filePath, 'change'));
+    this.watcher.on('unlink', (filePath) => this.onRemoved(filePath));
+
+    this.timer = setInterval(() => this.checkStability(), 10_000);
+    this.seedExistingVideos(folders);
+    logActivity('info', 'downloads', 'Download monitor started', { folders });
+  }
+
+  /** Track videos already present so stability/import still works after restart. */
+  private seedExistingVideos(folders: string[]): void {
+    const walk = (dir: string, depth: number) => {
+      if (depth > 4 || !existsSync(dir)) return;
+      let entries;
+      try {
+        entries = readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full, depth + 1);
+        else if (entry.isFile()) this.onMaybeVideo(full, 'add');
+      }
+    };
+    for (const folder of folders) walk(folder, 0);
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    void this.watcher?.close();
+    this.watcher = null;
+  }
+
+  private isVideoCandidate(filePath: string): boolean {
+    const lower = filePath.toLowerCase();
+    if (PARTIAL_HINTS.some((hint) => lower.endsWith(hint) || lower.includes(hint))) {
+      return false;
+    }
+    return VIDEO_EXTENSIONS.has(path.extname(lower));
+  }
+
+  private onMaybeVideo(filePath: string, eventType: 'add' | 'change'): void {
+    if (!this.isVideoCandidate(filePath)) return;
+
+    let size = 0;
+    try {
+      size = statSync(filePath).size;
+    } catch {
+      return;
+    }
+
+    const allocated = getAllocatedBytes(filePath, size);
+    const existing = this.tracked.get(filePath);
+    if (!existing) {
+      this.tracked.set(filePath, {
+        path: filePath,
+        lastSize: size,
+        lastAllocated: allocated,
+        stableChecks: 0,
+      });
+      this.recordEvent(filePath, eventType, false, allocated, 'Detected potential media file');
+      return;
+    }
+
+    if (existing.lastSize !== size || existing.lastAllocated !== allocated) {
+      existing.lastSize = size;
+      existing.lastAllocated = allocated;
+      existing.stableChecks = 0;
+      this.recordEvent(filePath, eventType, false, allocated, 'Download still writing data');
+    }
+  }
+
+  private onRemoved(filePath: string): void {
+    if (this.tracked.delete(filePath)) {
+      this.recordEvent(filePath, 'unlink', false, null, 'File disappeared from watch folder');
+    }
+  }
+
+  private checkStability(): void {
+    for (const tracked of this.tracked.values()) {
+      if (!existsSync(tracked.path)) {
+        this.tracked.delete(tracked.path);
+        continue;
+      }
+
+      let size = 0;
+      try {
+        size = statSync(tracked.path).size;
+      } catch {
+        continue;
+      }
+      const allocated = getAllocatedBytes(tracked.path, size);
+
+      if (size === tracked.lastSize && allocated === tracked.lastAllocated && size > 0) {
+        tracked.stableChecks += 1;
+      } else {
+        tracked.lastSize = size;
+        tracked.lastAllocated = allocated;
+        tracked.stableChecks = 0;
+        continue;
+      }
+
+      // Sparse torrents keep a fixed logical size while still downloading.
+      // Only import when allocated data is ~complete AND stable for ~30s.
+      if (tracked.stableChecks === 3 && isEffectivelyComplete(allocated, size)) {
+        this.enqueueForReview(tracked.path, size);
+        this.recordEvent(
+          tracked.path,
+          'stable',
+          true,
+          allocated,
+          'Download allocated data stable — queued for library import',
+        );
+        if (this.onStable) {
+          void Promise.resolve(this.onStable(tracked.path, size)).catch((error: unknown) => {
+            logActivity('error', 'downloads', 'Stable-download handler failed', {
+              path: tracked.path,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          });
+        }
+      }
+    }
+  }
+
+  private enqueueForReview(filePath: string, size: number): void {
+    const db = getDb();
+    const existing = db
+      .prepare(
+        `SELECT id FROM processing_queue
+         WHERE source_path = ? AND status IN ('pending', 'review', 'processing')`,
+      )
+      .get(filePath) as { id: number } | undefined;
+
+    if (existing) return;
+
+    const titleGuess = path.basename(filePath, path.extname(filePath));
+    db.prepare(
+      `INSERT INTO processing_queue
+        (source_path, status, media_guess, title_guess, requires_confirmation)
+       VALUES (?, 'pending', 'unknown', ?, 0)`,
+    ).run(filePath, titleGuess);
+
+    logActivity('info', 'queue', 'New completed download queued for automatic import', {
+      filePath,
+      size,
+      titleGuess,
+    });
+  }
+
+  private recordEvent(
+    filePath: string,
+    eventType: string,
+    stable: boolean,
+    size: number | null,
+    notes: string,
+  ): void {
+    getDb()
+      .prepare(
+        `INSERT INTO download_events (path, event_type, stable, size_bytes, notes)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(filePath, eventType, stable ? 1 : 0, size, notes);
+  }
+}

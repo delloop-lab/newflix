@@ -1,0 +1,3 @@
+## Copy to local.properties and point at your SDK.
+## Recommended on this machine (C: is low on space):
+sdk.dir=D\:\\Android\\Sdk

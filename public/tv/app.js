@@ -1,0 +1,1618 @@
+const screen = document.getElementById('screen');
+const playerShell = document.getElementById('player-shell');
+const player = document.getElementById('player');
+const playerTitle = document.getElementById('player-title');
+const playerBack = document.getElementById('player-back');
+const playerCc = document.getElementById('player-cc');
+const playerError = document.getElementById('player-error');
+const splash = document.getElementById('splash');
+const splashHint = document.getElementById('splash-hint');
+const appRoot = document.getElementById('app');
+const soundToggle = document.getElementById('sound-toggle');
+const introAudioEl = document.getElementById('intro-audio');
+
+const SOUND_PREF_KEY = 'newflix.introSoundEnabled';
+const SUBS_PREF_KEY = 'newflix.subtitlesEnabled';
+let preferredSubtitleIndex = 0;
+const INTRO_SOUND_URL = '/sounds/newflix_sound.mp3';
+const UNLOCK_EVENTS = ['pointerdown', 'keydown', 'touchstart', 'click', 'mousedown'];
+
+let currentNav = 'home';
+let lastFocus = null;
+let progressTimer = null;
+let introStartedThisLoad = false;
+let introSoundPlayedThisLoad = false;
+let introAudioCtx = null;
+let decodeAudioCtx = null;
+let reversedIntroBuffer = null;
+let introSourceNode = null;
+let introUnlockCleanup = null;
+
+function wait(ms) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function isIntroSoundEnabled() {
+  const saved = localStorage.getItem(SOUND_PREF_KEY);
+  if (saved === null) return true;
+  return saved === 'true';
+}
+
+function setIntroSoundEnabled(enabled) {
+  localStorage.setItem(SOUND_PREF_KEY, enabled ? 'true' : 'false');
+  syncSoundToggle();
+  if (!enabled) stopIntroSound();
+}
+
+function syncSoundToggle() {
+  const enabled = isIntroSoundEnabled();
+  document.querySelectorAll('#sound-toggle, .hero-mute').forEach((button) => {
+    button.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+    button.title = enabled ? 'Mute sound' : 'Unmute sound';
+  });
+}
+
+function stopIntroSound() {
+  try {
+    introSourceNode?.stop();
+  } catch {
+    /* already stopped */
+  }
+  introSourceNode = null;
+  if (introAudioEl) {
+    try {
+      introAudioEl.pause();
+      introAudioEl.currentTime = 0;
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+function getAudioContextCtor() {
+  return window.AudioContext || window.webkitAudioContext || null;
+}
+
+function reverseAudioBuffer(ctx, buffer) {
+  const reversed = ctx.createBuffer(
+    buffer.numberOfChannels,
+    buffer.length,
+    buffer.sampleRate,
+  );
+  for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
+    const input = buffer.getChannelData(channel);
+    const output = reversed.getChannelData(channel);
+    for (let i = 0; i < input.length; i += 1) {
+      output[i] = input[input.length - 1 - i];
+    }
+  }
+  return reversed;
+}
+
+const FALLBACK_INTRO_SECONDS = 4.06;
+
+async function ensureReversedIntroBuffer() {
+  if (reversedIntroBuffer) return reversedIntroBuffer;
+
+  const AudioCtx = getAudioContextCtor();
+  if (!AudioCtx) throw new Error('Web Audio unavailable');
+
+  // Decode with a dedicated context so we can reverse before any user gesture.
+  if (!decodeAudioCtx) {
+    decodeAudioCtx = new AudioCtx();
+  }
+
+  const response = await fetch(INTRO_SOUND_URL);
+  if (!response.ok) throw new Error(`Could not load ${INTRO_SOUND_URL}`);
+  const arrayBuffer = await response.arrayBuffer();
+  const decoded = await decodeAudioCtx.decodeAudioData(arrayBuffer.slice(0));
+  reversedIntroBuffer = reverseAudioBuffer(decodeAudioCtx, decoded);
+  return reversedIntroBuffer;
+}
+
+async function ensurePlaybackAudioContext({ forceNew = false } = {}) {
+  const AudioCtx = getAudioContextCtor();
+  if (!AudioCtx) return null;
+
+  if (forceNew || !introAudioCtx || introAudioCtx.state === 'closed') {
+    try {
+      introAudioCtx?.close?.();
+    } catch {
+      /* ignore */
+    }
+    introAudioCtx = new AudioCtx();
+  }
+  return introAudioCtx;
+}
+
+async function resumeIntroAudioContext({ attempts = 10, delayMs = 40 } = {}) {
+  const ctx = await ensurePlaybackAudioContext();
+  if (!ctx) return false;
+
+  for (let i = 0; i < attempts; i += 1) {
+    if (ctx.state === 'running') return true;
+    try {
+      await Promise.race([ctx.resume(), wait(250)]);
+    } catch {
+      /* keep trying */
+    }
+    if (ctx.state === 'running') return true;
+    await wait(delayMs);
+  }
+  return ctx.state === 'running';
+}
+
+async function playIntroSoundViaHtmlAudio() {
+  if (!introAudioEl) return false;
+  try {
+    introAudioEl.loop = false;
+    introAudioEl.muted = false;
+    introAudioEl.volume = 1;
+    introAudioEl.currentTime = 0;
+    await introAudioEl.play();
+    introSoundPlayedThisLoad = true;
+    const duration = Number.isFinite(introAudioEl.duration) && introAudioEl.duration > 0
+      ? introAudioEl.duration
+      : FALLBACK_INTRO_SECONDS;
+    return duration;
+  } catch {
+    return false;
+  }
+}
+
+/** Always prefer newflix_sound.mp3 played backwards. */
+async function playIntroSound({ fromGesture = false } = {}) {
+  if (!isIntroSoundEnabled() || introSoundPlayedThisLoad) return false;
+
+  try {
+    const buffer = await ensureReversedIntroBuffer();
+
+    // Creating / resuming AudioContext inside a user gesture is the reliable path.
+    if (fromGesture) {
+      await ensurePlaybackAudioContext({ forceNew: !introAudioCtx || introAudioCtx.state !== 'running' });
+    } else {
+      await ensurePlaybackAudioContext();
+    }
+
+    const running = await resumeIntroAudioContext();
+    if (!running) {
+      // Last resort so *some* sound still plays when Web Audio stays locked.
+      if (fromGesture) return playIntroSoundViaHtmlAudio();
+      return false;
+    }
+
+    stopIntroSound();
+    const source = introAudioCtx.createBufferSource();
+    const gain = introAudioCtx.createGain();
+    gain.gain.value = 1;
+    source.buffer = buffer;
+    source.connect(gain);
+    gain.connect(introAudioCtx.destination);
+    source.start(0);
+    introSourceNode = source;
+    introSoundPlayedThisLoad = true;
+    return buffer.duration;
+  } catch {
+    if (fromGesture) return playIntroSoundViaHtmlAudio();
+    return false;
+  }
+}
+
+async function getIntroSoundDurationSeconds() {
+  try {
+    const buffer = await Promise.race([
+      ensureReversedIntroBuffer(),
+      wait(1500).then(() => null),
+    ]);
+    if (buffer && buffer.duration) return buffer.duration;
+  } catch {
+    /* fall through */
+  }
+  return FALLBACK_INTRO_SECONDS;
+}
+
+function setSplashWaiting(waiting) {
+  if (!splash) return;
+  splash.classList.toggle('is-waiting', waiting);
+  if (splashHint) splashHint.hidden = !waiting;
+}
+
+function clearIntroUnlockListeners() {
+  try {
+    introUnlockCleanup?.();
+  } catch {
+    /* ignore */
+  }
+  introUnlockCleanup = null;
+}
+
+function startSplashAnimation(durationSec) {
+  if (!splash) return;
+  splash.style.setProperty('--splash-duration', `${durationSec}s`);
+  setSplashWaiting(false);
+  splash.classList.remove('is-playing', 'is-done');
+  void splash.offsetWidth;
+  splash.classList.add('is-playing');
+}
+
+/** Hold until sound unlocks via a real user gesture (browser autoplay policy). */
+function waitForIntroGestureAndPlay(durationSec) {
+  return new Promise((resolve) => {
+    if (!isIntroSoundEnabled() || introSoundPlayedThisLoad) {
+      resolve(false);
+      return;
+    }
+
+    let settled = false;
+    let starting = false;
+
+    const cleanup = () => {
+      UNLOCK_EVENTS.forEach((eventName) => {
+        window.removeEventListener(eventName, onGesture, true);
+      });
+      if (introUnlockCleanup === cleanup) introUnlockCleanup = null;
+    };
+
+    const finish = (duration) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(duration);
+    };
+
+    const onGesture = () => {
+      if (settled || starting) return;
+      starting = true;
+      void playIntroSound({ fromGesture: true }).then((duration) => {
+        if (duration) {
+          startSplashAnimation(duration);
+          finish(duration);
+          return;
+        }
+        if (!isIntroSoundEnabled()) {
+          startSplashAnimation(durationSec);
+          finish(false);
+          return;
+        }
+        // Gesture did not unlock audio yet — allow another try.
+        starting = false;
+      });
+    };
+
+    introUnlockCleanup = cleanup;
+    UNLOCK_EVENTS.forEach((eventName) => {
+      window.addEventListener(eventName, onGesture, true);
+    });
+  });
+}
+
+function finishSplash() {
+  clearIntroUnlockListeners();
+  setSplashWaiting(false);
+  splash?.classList.add('is-done');
+  splash?.setAttribute('aria-hidden', 'true');
+}
+
+async function playSplashWithSound(durationSec) {
+  // Try autoplay first (works when the browser already allows sound).
+  const autoplayDuration = await playIntroSound({ fromGesture: false });
+  if (autoplayDuration) {
+    startSplashAnimation(autoplayDuration);
+    await wait(Math.round(autoplayDuration * 1000));
+    finishSplash();
+    return;
+  }
+
+  if (!isIntroSoundEnabled()) {
+    startSplashAnimation(durationSec);
+    await wait(Math.round(durationSec * 1000));
+    finishSplash();
+    return;
+  }
+
+  // Keep splash up until click/key — required by browser autoplay policy.
+  setSplashWaiting(true);
+  const playedDuration = await waitForIntroGestureAndPlay(durationSec);
+  const animDuration = playedDuration || durationSec;
+  if (!splash?.classList.contains('is-playing')) {
+    startSplashAnimation(animDuration);
+  }
+  await wait(Math.round(animDuration * 1000));
+  finishSplash();
+}
+
+async function runSplashSequence() {
+  if (!splash) return;
+
+  // Only once per application load — never again while navigating screens.
+  if (introStartedThisLoad) {
+    finishSplash();
+    return;
+  }
+  introStartedThisLoad = true;
+
+  // Fire TV WebView: never block on a click/key unlock — remote focus is unreliable
+  // during splash and was leaving home (hero + rows) empty after the opener.
+  if (window.NewflixNative) {
+    const fallback = 2.4;
+    let durationSec = fallback;
+    try {
+      const played = await Promise.race([
+        playIntroSound({ fromGesture: false }),
+        wait(900).then(() => false),
+      ]);
+      if (played) durationSec = played;
+    } catch {
+      /* ignore */
+    }
+    startSplashAnimation(durationSec);
+    await wait(Math.round(durationSec * 1000));
+    finishSplash();
+    return;
+  }
+
+  const durationSec = await getIntroSoundDurationSeconds();
+  await playSplashWithSound(durationSec);
+}
+
+async function runSplashIntro() {
+  if (!splash) return;
+
+  try {
+    await runSplashSequence();
+  } catch (error) {
+    console.error('Splash failed', error);
+    finishSplash();
+  }
+}
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+}
+
+/** Clean title for UI: movie name only — no years, dots, or release tags. */
+function displayTitle(raw) {
+  let title = String(raw ?? '').trim();
+  if (!title) return '';
+  title = title.replace(/[._]+/g, ' ');
+  title = title.replace(/\(\s*((?:19|20)\d{2})\s*\)/g, ' ');
+  title = title.replace(/\[(?:19|20)\d{2}\]/g, ' ');
+  title = title.replace(/(?:^|[\s\-])((?:19|20)\d{2})(?=$|[\s\-])/g, ' ');
+  title = title.replace(
+    /\b(720p|1080p|2160p|480p|bluray|blu-ray|webrip|web-dl|webdl|hdtv|x264|x265|h264|h265|hevc|yify|rarbg|proper|repack)\b/gi,
+    ' ',
+  );
+  title = title.replace(/\s+/g, ' ').trim();
+  return title || String(raw ?? '').trim();
+}
+
+function posterMarkup(item) {
+  const title = displayTitle(item.title);
+  if (item.posterUrl) {
+    return `<img src="${escapeHtml(item.posterUrl)}" alt="${escapeHtml(title)} poster" loading="lazy" />`;
+  }
+  return `<div class="poster-fallback">${escapeHtml(title)}</div>`;
+}
+
+function primaryGenre(item) {
+  return String(item.genres || '')
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean)[0] || null;
+}
+
+function collectGenres(items) {
+  const set = new Set();
+  for (const item of items) {
+    String(item.genres || '')
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .forEach((genre) => set.add(genre));
+  }
+  return [...set].sort((a, b) => a.localeCompare(b));
+}
+
+function filterByGenre(items, genre) {
+  if (!genre || genre === 'all') return items;
+  return items.filter((item) =>
+    String(item.genres || '')
+      .split(',')
+      .map((part) => part.trim().toLowerCase())
+      .includes(genre.toLowerCase()),
+  );
+}
+
+function heroMetaLine(item) {
+  const kind = item.type === 'series' ? 'TV Series' : 'Movie';
+  const bits = [
+    primaryGenre(item),
+    item.year,
+    kind,
+    item.runtimeMinutes ? `${item.runtimeMinutes} min` : null,
+    item.rating != null ? `★ ${item.rating}` : null,
+  ].filter(Boolean);
+  return bits.join(' • ');
+}
+
+function heroTagsMarkup(item) {
+  const tags = [];
+  if ((item.resumePositionSeconds || 0) > 0 && !item.watched) {
+    tags.push('Continue watching');
+  } else if (item.isNew) {
+    tags.push('New on Newflix');
+  } else {
+    tags.push("We think you'll love this!");
+  }
+  const blurb = String(item.overview || '')
+    .split(/[.!?]/)[0]
+    .trim();
+  if (blurb && blurb.length > 12 && blurb.length < 64) {
+    tags.push(blurb);
+  } else if (primaryGenre(item)) {
+    tags.push(primaryGenre(item));
+  }
+  return tags
+    .slice(0, 2)
+    .map((text) => `<span class="hero-tag"><span class="hero-tag-dot"></span>${escapeHtml(text)}</span>`)
+    .join('');
+}
+
+function renderHero(item, { showOverview = true } = {}) {
+  if (!item) return '';
+  const heroArtUrl = item.backdropUrl || null;
+  const soundOn = isIntroSoundEnabled();
+  return `
+    <section class="hero ${heroArtUrl ? 'has-backdrop' : 'poster-only'}">
+      ${
+        heroArtUrl
+          ? `<div class="hero-art" style="background-image:url('${escapeHtml(heroArtUrl)}')"></div>`
+          : `<div class="hero-art hero-art-fallback"></div>
+             <div class="hero-side-poster">${posterMarkup(item)}</div>`
+      }
+      <img class="hero-brand-badge" src="/newflix_n.png" alt="" />
+      <button
+        class="hero-mute"
+        type="button"
+        tabindex="0"
+        aria-pressed="${soundOn ? 'true' : 'false'}"
+        title="${soundOn ? 'Mute sound' : 'Unmute sound'}"
+      >
+        <svg class="icon-sound-on" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4zm11.5 3a3.5 3.5 0 0 0-1.5-2.9v5.8A3.5 3.5 0 0 0 15.5 12z"/></svg>
+        <svg class="icon-sound-off" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4zm12.5 3l2.1-2.1 1.4 1.4L18 13.4l2 2-1.4 1.4-2.1-2.1-2.1 2.1-1.4-1.4 2.1-2 2.1-2.1-1.4-1.4z"/></svg>
+      </button>
+      <div class="hero-copy">
+        <h1>${escapeHtml(displayTitle(item.title))}</h1>
+        <div class="hero-meta">${escapeHtml(heroMetaLine(item))}</div>
+        ${
+          showOverview
+            ? `<p>${escapeHtml(item.overview || 'No plot summary available yet.')}</p>`
+            : ''
+        }
+        <div class="hero-actions">
+          <button class="btn btn-primary" type="button" data-play-type="${escapeHtml(item.type)}" data-play-id="${item.id}" tabindex="0">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
+            ${escapeHtml(resumeLabel(item) || 'Play')}
+          </button>
+          ${
+            canRestartFromStart(item)
+              ? playFromStartButton(
+                  `data-play-type="${escapeHtml(item.type)}" data-play-id="${item.id}" data-play-from-start="1"`,
+                )
+              : ''
+          }
+          <button class="btn btn-secondary" type="button" data-open-type="${escapeHtml(item.type)}" data-open-id="${item.id}" tabindex="0">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
+            More Info
+          </button>
+        </div>
+      </div>
+      <div class="hero-tags">${heroTagsMarkup(item)}</div>
+    </section>`;
+}
+
+function formatClock(seconds) {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function resumeLabel(item) {
+  const pos = effectiveStartAt(item);
+  if (pos <= 0) return '';
+  return `Resume ${formatClock(pos)}`;
+}
+
+function canRestartFromStart(item) {
+  return effectiveStartAt(item) > 0;
+}
+
+function playFromStartButton(attrs = '') {
+  return `
+    <button class="btn btn-secondary" type="button" ${attrs} tabindex="0">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 6h2v12H6V6zm3.5 6 8.5 6V6l-8.5 6z"/></svg>
+      Play from start
+    </button>`;
+}
+
+function landscapeCard(item, { showNewBadge = false } = {}) {
+  const title = displayTitle(item.title);
+  const artUrl = item.backdropUrl || item.posterUrl || '';
+  const showRecent = showNewBadge || item.isNew;
+  const resume = resumeLabel(item);
+  return `
+    <button
+      class="billboard ${item.watched ? 'is-watched' : ''}"
+      type="button"
+      data-open-type="${escapeHtml(item.type || 'movie')}"
+      data-open-id="${item.id}"
+      tabindex="0"
+    >
+      <div class="billboard-frame">
+        ${
+          artUrl
+            ? `<img class="billboard-art" src="${escapeHtml(artUrl)}" alt="" loading="lazy" />`
+            : `<div class="billboard-art billboard-art-fallback"></div>`
+        }
+        <div class="billboard-shade"></div>
+        ${item.watched ? '<span class="billboard-watched">Watched</span>' : ''}
+        ${showRecent && !item.watched ? '<span class="billboard-badge">Recently Added</span>' : ''}
+        ${resume ? `<span class="billboard-resume">${escapeHtml(resume)}</span>` : ''}
+        <div class="billboard-title ${showRecent && !item.watched ? 'has-badge' : ''}">${escapeHtml(title)}</div>
+      </div>
+    </button>`;
+}
+
+function posterButton(item, { showNewBadge = false, layout = 'poster' } = {}) {
+  if (layout === 'landscape' || item.cardStyle === 'landscape') {
+    return landscapeCard(item, { showNewBadge });
+  }
+
+  const title = displayTitle(item.title);
+  const downloading = Boolean(item.isDownloading);
+  const subtitle = downloading
+    ? item.subtitle || (item.status === 'finalizing' ? 'Almost ready' : 'Downloading')
+    : item.type === 'series'
+      ? (item.year ? `Series · ${item.year}` : 'Series')
+      : item.type === 'episode'
+        ? item.subtitle ||
+          `S${String(item.season).padStart(2, '0')}E${String(item.episode).padStart(2, '0')}`
+        : [item.year, item.runtimeMinutes ? `${item.runtimeMinutes} min` : null].filter(Boolean).join(' · ');
+  const resume = resumeLabel(item);
+  const captionExtra = downloading
+    ? subtitle
+    : [subtitle, resume].filter(Boolean).join(' · ');
+  const percent = Math.max(0, Math.min(100, Math.round(Number(item.progressPercent) || 0)));
+  const badge = downloading
+    ? `<span class="poster-download-badge">${item.status === 'finalizing' ? 'Almost ready' : 'Downloading'}</span>`
+    : item.watched
+      ? `<span class="poster-watched-badge">Watched</span>`
+      : showNewBadge || item.isNew
+        ? `<span class="poster-new-badge">${item.type === 'series' ? 'New episode' : 'New'}</span>`
+        : '';
+  const progress = downloading
+    ? `<div class="poster-download-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}" aria-label="Download ${percent} percent">
+         <div class="poster-download-bar-track">
+           <div class="poster-download-bar-fill" style="width:${percent}%"></div>
+         </div>
+         <div class="poster-download-bar-label">${percent}%</div>
+       </div>`
+    : '';
+
+  if (downloading) {
+    return `
+      <button class="poster is-downloading" type="button" data-download-id="${escapeHtml(String(item.id))}" tabindex="0" title="Downloading ${percent}%">
+        <div class="poster-frame">
+          ${badge}
+          ${posterMarkup(item)}
+          ${progress}
+        </div>
+        <div class="poster-caption">
+          ${escapeHtml(title)}
+          <span>${escapeHtml(captionExtra)}</span>
+        </div>
+      </button>`;
+  }
+
+  return `
+    <button class="poster ${item.watched ? 'is-watched' : ''}" type="button" data-open-type="${escapeHtml(item.type)}" data-open-id="${item.id}" tabindex="0">
+      <div class="poster-frame">
+        ${badge}
+        ${posterMarkup(item)}
+      </div>
+      <div class="poster-caption">
+        ${escapeHtml(title)}
+        <span>${escapeHtml(captionExtra)}</span>
+      </div>
+    </button>`;
+}
+
+function categoryBarMarkup(title, genres, selectedGenre = 'all') {
+  const options = [
+    `<option value="all"${selectedGenre === 'all' ? ' selected' : ''}>Genres</option>`,
+    ...genres.map(
+      (genre) =>
+        `<option value="${escapeHtml(genre)}"${selectedGenre === genre ? ' selected' : ''}>${escapeHtml(genre)}</option>`,
+    ),
+  ].join('');
+  return `
+    <div class="category-bar">
+      <h1>${escapeHtml(title)}</h1>
+      <label class="visually-hidden" for="genre-filter">Genres</label>
+      <select id="genre-filter" class="genre-select" tabindex="0">${options}</select>
+    </div>`;
+}
+
+function setActiveNav(name) {
+  currentNav = name;
+  document.querySelectorAll('.menu-item').forEach((button) => {
+    button.classList.toggle('is-active', button.dataset.nav === name);
+  });
+}
+
+async function fetchJson(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Request failed (${response.status})`);
+  return response.json();
+}
+
+function bindPosterClicks(root) {
+  root.querySelectorAll('[data-open-type]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const type = button.dataset.openType;
+      const id = Number(button.dataset.openId);
+      if (type === 'movie') void showMovie(id);
+      if (type === 'series') void showSeries(id);
+      if (type === 'episode') void resumeEpisode(id);
+    });
+  });
+
+  root.querySelectorAll('[data-download-id]').forEach((button) => {
+    button.addEventListener('click', () => {
+      button.classList.add('is-nudge');
+      window.setTimeout(() => button.classList.remove('is-nudge'), 450);
+    });
+  });
+}
+
+let downloadRefreshTimer = null;
+
+function stopDownloadRefresh() {
+  if (downloadRefreshTimer) {
+    window.clearInterval(downloadRefreshTimer);
+    downloadRefreshTimer = null;
+  }
+}
+
+function startDownloadRefresh(refreshFn) {
+  stopDownloadRefresh();
+  downloadRefreshTimer = window.setInterval(() => {
+    if (document.hidden) return;
+    void refreshFn();
+  }, 8000);
+}
+
+function bindHeroActions(root) {
+  root.querySelectorAll('.hero-mute').forEach((button) => {
+    button.addEventListener('click', () => {
+      setIntroSoundEnabled(!isIntroSoundEnabled());
+    });
+  });
+
+  root.querySelectorAll('[data-play-type]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const type = button.dataset.playType;
+      const id = Number(button.dataset.playId);
+      const fromStart = button.dataset.playFromStart === '1';
+      if (type === 'movie') void playMovie(id, null, { fromStart });
+      if (type === 'series') void playSeries(id, { fromStart });
+    });
+  });
+
+  bindPosterClicks(root);
+  syncSoundToggle();
+}
+
+function pickFeaturedItem(items) {
+  const ready = items.filter((item) => !item.isDownloading);
+  return ready.find((item) => item.backdropUrl) || ready[0] || null;
+}
+
+function renderCategoryPage({ nav, title, items, selectedGenre = 'all', emptyText }) {
+  const genres = collectGenres(items);
+  const filtered = filterByGenre(items, selectedGenre);
+  const featured = pickFeaturedItem(filtered);
+  const gridItems = filtered.filter((item) => !(featured && item.type === featured.type && item.id === featured.id));
+
+  screen.innerHTML = `
+    ${categoryBarMarkup(title, genres, selectedGenre)}
+    ${featured ? renderHero(featured) : ''}
+    <div class="grid" id="category-grid">
+      ${
+        gridItems.length
+          ? gridItems.map((item) => posterButton(item)).join('')
+          : filtered.length
+            ? ''
+            : `<div class="empty">${escapeHtml(emptyText)}</div>`
+      }
+    </div>`;
+
+  bindHeroActions(screen);
+  const genreFilter = document.getElementById('genre-filter');
+  genreFilter?.addEventListener('change', () => {
+    renderCategoryPage({
+      nav,
+      title,
+      items,
+      selectedGenre: genreFilter.value,
+      emptyText,
+    });
+    setActiveNav(nav);
+    focusFirst();
+  });
+  setActiveNav(nav);
+  focusFirst();
+}
+
+function renderRows(rows) {
+  return (rows || [])
+    .map((row) => {
+      const isNewRow = row.id === 'new' || (row.emphasis && row.id !== 'downloading');
+      const isDownloadingRow = row.id === 'downloading';
+      const isLandscape = row.layout === 'landscape' || row.id === 'next';
+      const title = row.title;
+      return `
+      <section class="row ${isNewRow ? 'row-new-releases' : ''} ${isDownloadingRow ? 'row-downloading' : ''} ${isLandscape ? 'row-next-watch' : ''}">
+        <div class="row-heading">
+          <h2 class="row-title">${escapeHtml(title)}</h2>
+          ${isNewRow ? '<span class="row-pill">Just downloaded</span>' : ''}
+          ${isDownloadingRow ? '<span class="row-pill row-pill-soft">In progress</span>' : ''}
+        </div>
+        <div class="rail ${isLandscape ? 'rail-landscape' : ''} ${isNewRow || isDownloadingRow ? 'rail-emphasis' : ''}">
+          ${
+            row.items.length
+              ? row.items
+                  .map((item) =>
+                    posterButton(item, {
+                      showNewBadge: isNewRow || (isLandscape && item.isNew),
+                      layout: isLandscape ? 'landscape' : 'poster',
+                    }),
+                  )
+                  .join('')
+              : '<div class="empty">Nothing here yet</div>'
+          }
+        </div>
+      </section>`;
+    })
+    .join('');
+}
+
+async function showHome() {
+  setActiveNav('home');
+  stopDownloadRefresh();
+  const data = await fetchJson('/api/tv/home');
+  const heroHtml = data.hero
+    ? renderHero(data.hero)
+    : `<div class="empty">Your TV library is empty. Import a movie or episode to see the poster home screen.</div>`;
+
+  screen.innerHTML = heroHtml + renderRows(data.rows);
+  bindHeroActions(screen);
+  window.scrollTo(0, 0);
+  // Keep the hero in view on Fire TV — focusing Play can scroll it off-screen.
+  const playBtn = screen.querySelector('.hero .btn-primary');
+  if (playBtn) {
+    playBtn.focus({ preventScroll: true });
+  } else {
+    focusFirst();
+  }
+
+  if ((data.downloading || []).length) {
+    startDownloadRefresh(async () => {
+      if (currentNav !== 'home') return;
+      try {
+        const next = await fetchJson('/api/tv/home');
+        const rowsMount = [...screen.querySelectorAll('.row')];
+        // Keep hero; refresh rows only
+        const hero = screen.querySelector('.hero');
+        screen.innerHTML = (hero ? hero.outerHTML : '') + renderRows(next.rows);
+        bindHeroActions(screen);
+        if (!(next.downloading || []).length) stopDownloadRefresh();
+      } catch {
+        /* ignore transient refresh errors */
+      }
+    });
+  }
+}
+
+async function showMovies() {
+  stopDownloadRefresh();
+  const data = await fetchJson('/api/tv/movies?sort=alpha');
+  const items = [...(data.downloading || []), ...(data.items || [])];
+  renderCategoryPage({
+    nav: 'movies',
+    title: 'Movies',
+    items,
+    emptyText: 'No movies in the catalogue yet.',
+  });
+  if ((data.downloading || []).length) {
+    startDownloadRefresh(() => showMovies());
+  }
+}
+
+function mergeUniqueShows(downloading = [], library = []) {
+  const seen = new Set();
+  const items = [];
+  for (const item of [...library, ...downloading]) {
+    const key = `${item.type || 'series'}:${String(item.title || '')
+      .trim()
+      .toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    items.push(item);
+  }
+  return items;
+}
+
+async function showSeriesList() {
+  stopDownloadRefresh();
+  const data = await fetchJson('/api/tv/series');
+  const library = (data.items || []).map((item) => ({ ...item, type: item.type || 'series' }));
+  // Prefer library cards (openable) over download duplicates of the same show.
+  const items = mergeUniqueShows(data.downloading || [], library);
+  renderCategoryPage({
+    nav: 'series',
+    title: 'TV Shows',
+    items,
+    emptyText: 'No series imported yet.',
+  });
+  if ((data.downloading || []).length) {
+    startDownloadRefresh(() => showSeriesList());
+  }
+}
+
+function renderNewPopularPage(items, selectedGenre = 'all') {
+  const filtered = filterByGenre(items, selectedGenre);
+  const featured = pickFeaturedItem(filtered);
+  screen.innerHTML = `
+    ${categoryBarMarkup('New & Popular', collectGenres(items), selectedGenre)}
+    ${featured ? renderHero(featured) : items.length ? '<div class="empty">No titles in this genre</div>' : ''}
+    <section class="row row-new-releases">
+      <div class="row-heading">
+        <h2 class="row-title">Just downloaded</h2>
+        <span class="row-pill">New</span>
+      </div>
+      <div class="rail rail-emphasis">
+        ${
+          filtered.length
+            ? filtered.map((item) => posterButton(item, { showNewBadge: true })).join('')
+            : `<div class="empty">${items.length ? 'Nothing in this genre' : 'Nothing new yet'}</div>`
+        }
+      </div>
+    </section>`;
+
+  bindHeroActions(screen);
+  document.getElementById('genre-filter')?.addEventListener('change', (event) => {
+    renderNewPopularPage(items, event.target.value);
+  });
+  setActiveNav('new');
+  focusFirst();
+}
+
+async function showNewPopular() {
+  const data = await fetchJson('/api/tv/home');
+  const newRow = (data.rows || []).find((row) => row.id === 'new');
+  renderNewPopularPage(newRow?.items || []);
+}
+
+async function showSearch() {
+  setActiveNav('search');
+  screen.innerHTML = `
+    <h1 class="row-title">Search</h1>
+    <div class="search-box">
+      <input id="search-input" type="search" placeholder="Search movies and series" tabindex="0" />
+    </div>
+    <div id="search-results" class="grid"></div>`;
+
+  const input = document.getElementById('search-input');
+  const results = document.getElementById('search-results');
+  input.focus();
+
+  let timer = null;
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const q = input.value.trim();
+      if (!q) {
+        results.innerHTML = '';
+        return;
+      }
+      const data = await fetchJson(`/api/tv/search?q=${encodeURIComponent(q)}`);
+      results.innerHTML = data.items.length
+        ? data.items.map(posterButton).join('')
+        : '<div class="empty">No matches</div>';
+      bindPosterClicks(results);
+    }, 200);
+  });
+}
+
+async function playSeries(id, { fromStart = false } = {}) {
+  const series = await fetchJson(`/api/tv/series/${id}`);
+  playEpisode(pickSeriesPlayEpisode(series), displayTitle(series.title), { fromStart });
+}
+
+function playbackWarning(item) {
+  if (!item || item.browserPlayable !== false) return '';
+  const kind = String(item.container || 'this format').toUpperCase();
+  return `<div class="playback-note">Browser preview may not play ${escapeHtml(kind)} files. The Fire TV app will handle these later. Try Edge if Chrome fails.</div>`;
+}
+
+async function setWatched(kind, id, watched) {
+  const path = kind === 'episode' ? `/api/tv/episodes/${id}/watched` : `/api/tv/movies/${id}/watched`;
+  await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ watched }),
+  });
+}
+
+async function showMovie(id) {
+  const movie = await fetchJson(`/api/tv/movies/${id}`);
+  const subs = await fetchJson(`/api/tv/movies/${id}/subtitles`).catch(() => ({ items: [] }));
+  const preferredSub = (subs.items || []).find((item) => item.preferred) || (subs.items || [])[0];
+  const resume = resumeLabel(movie);
+  const playText = resume || 'Play';
+  screen.innerHTML = `
+    <section class="detail">
+      <div class="detail-poster">${posterMarkup(movie)}</div>
+      <div>
+        <button class="btn btn-secondary" type="button" id="detail-back" tabindex="0">Back</button>
+        <h1>${escapeHtml(displayTitle(movie.title))}</h1>
+        <div class="meta">${escapeHtml(
+          [
+            movie.year,
+            movie.genres,
+            movie.runtimeMinutes ? `${movie.runtimeMinutes} min` : null,
+            movie.rating != null ? `★ ${movie.rating}` : null,
+            movie.watched ? 'Watched' : null,
+            movie.container ? String(movie.container).toUpperCase() : null,
+            preferredSub ? `Subs: ${preferredSub.label}` : 'No subtitles yet',
+          ]
+            .filter(Boolean)
+            .join(' · '),
+        )}</div>
+        <p>${escapeHtml(movie.overview || 'No plot summary available yet.')}</p>
+        ${playbackWarning(movie)}
+        <div class="hero-actions" style="margin-top:22px">
+          <button class="btn btn-primary" type="button" id="detail-play" tabindex="0">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
+            ${escapeHtml(playText)}
+          </button>
+          ${canRestartFromStart(movie) ? playFromStartButton('id="detail-play-start"') : ''}
+          <button class="btn btn-secondary" type="button" id="detail-watched" tabindex="0">
+            ${movie.watched ? 'Mark unwatched' : 'Mark watched'}
+          </button>
+        </div>
+      </div>
+    </section>`;
+
+  document.getElementById('detail-back').addEventListener('click', () => {
+    void showHome();
+  });
+  document.getElementById('detail-play').addEventListener('click', () => {
+    void playMovie(movie.id, movie);
+  });
+  document.getElementById('detail-play-start')?.addEventListener('click', () => {
+    void playMovie(movie.id, movie, { fromStart: true });
+  });
+  document.getElementById('detail-watched').addEventListener('click', async () => {
+    await setWatched('movie', movie.id, !movie.watched);
+    void showMovie(id);
+  });
+  document.getElementById('detail-play').focus();
+}
+
+function pickSeriesPlayEpisode(series) {
+  const episodes = series.episodes || [];
+  if (!episodes.length) return null;
+  return (
+    episodes.find((episode) => effectiveStartAt(episode) > 0) ||
+    episodes.find((episode) => !episode.watched) ||
+    episodes[0]
+  );
+}
+
+/** Don't resume from credits / near-end — those feel like "stuck at the end". */
+function effectiveStartAt(item) {
+  if (!item || item.watched) return 0;
+  const pos = Number(item.resumePositionSeconds) || 0;
+  if (pos <= 15) return 0;
+  const runtimeSec =
+    (Number(item.runtimeMinutes) > 0 ? Number(item.runtimeMinutes) * 60 : 0) ||
+    (Number(item.durationSeconds) > 0 ? Number(item.durationSeconds) : 0);
+  if (runtimeSec > 0 && (pos / runtimeSec >= 0.85 || runtimeSec - pos <= 60)) return 0;
+  return pos;
+}
+
+function playEpisode(episode, seriesTitle, { fromStart = false } = {}) {
+  if (!episode) return;
+  const label = `S${String(episode.season).padStart(2, '0')}E${String(episode.episode).padStart(2, '0')} — ${episode.title || seriesTitle || 'Episode'}`;
+  openPlayer(label, episode.playUrl || `/media/episode/${episode.id}`, {
+    episodeId: episode.id,
+    startAt: fromStart ? 0 : effectiveStartAt(episode),
+    container: episode.container,
+    browserPlayable: episode.browserPlayable,
+    subtitlesUrl: `/api/tv/episodes/${episode.id}/subtitles`,
+  });
+}
+
+async function resumeEpisode(id) {
+  const episode = await fetchJson(`/api/tv/episodes/${id}`);
+  playEpisode(
+    {
+      id: episode.id,
+      season: episode.season,
+      episode: episode.episode,
+      title: episode.title,
+      playUrl: episode.playUrl,
+      resumePositionSeconds: episode.resumePositionSeconds,
+      container: episode.container,
+      browserPlayable: episode.browserPlayable,
+    },
+    episode.seriesTitle,
+  );
+}
+
+function renderEpisodeListings(series) {
+  const episodes = series.episodes || [];
+  if (!episodes.length) {
+    return '<div class="empty">No episodes imported yet.</div>';
+  }
+
+  const bySeason = new Map();
+  for (const episode of episodes) {
+    const season = Number(episode.season) || 0;
+    const list = bySeason.get(season) || [];
+    list.push(episode);
+    bySeason.set(season, list);
+  }
+
+  return [...bySeason.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([season, seasonEpisodes]) => {
+      const rows = seasonEpisodes
+        .slice()
+        .sort((a, b) => (a.episode || 0) - (b.episode || 0))
+        .map((episode) => {
+          const code = `S${String(episode.season).padStart(2, '0')}E${String(episode.episode).padStart(2, '0')}`;
+          const resume = resumeLabel(episode);
+          const stateBits = [
+            episode.watched ? 'Watched' : null,
+            resume || null,
+            episode.runtimeMinutes ? `${episode.runtimeMinutes} min` : null,
+            episode.browserPlayable === false ? String(episode.container || 'mkv').toUpperCase() : null,
+          ].filter(Boolean);
+          const restartBtn = canRestartFromStart(episode)
+            ? `<button class="btn btn-secondary episode-restart" type="button" data-play-episode="${episode.id}" data-play-from-start="1" tabindex="0">From start</button>`
+            : '';
+          return `
+          <div class="episode-row ${episode.watched ? 'is-watched' : ''}">
+            <button class="episode-main" type="button" data-play-episode="${episode.id}" tabindex="0">
+              <div class="episode-code">${escapeHtml(code)}</div>
+              <div class="episode-copy">
+                <strong>${escapeHtml(episode.title || 'Episode')}</strong>
+                <span>${escapeHtml(episode.overview || 'Ready to play')}</span>
+                ${stateBits.length ? `<em>${escapeHtml(stateBits.join(' · '))}</em>` : ''}
+              </div>
+            </button>
+            ${restartBtn}
+            <button class="btn btn-secondary episode-watched" type="button" data-watched-episode="${episode.id}" tabindex="0">
+              ${episode.watched ? 'Mark unwatched' : 'Mark watched'}
+            </button>
+          </div>`;
+        })
+        .join('');
+
+      return `
+        <section class="season-block">
+          <h3 class="season-heading">Season ${season}</h3>
+          <div class="list episode-list">${rows}</div>
+        </section>`;
+    })
+    .join('');
+}
+
+async function showSeries(id) {
+  const series = await fetchJson(`/api/tv/series/${id}`);
+  const playEpisodeItem = pickSeriesPlayEpisode(series);
+  const playText = playEpisodeItem && resumeLabel(playEpisodeItem) ? resumeLabel(playEpisodeItem) : 'Play';
+  const episodeCount = (series.episodes || []).length;
+  const listings = renderEpisodeListings(series);
+
+  screen.innerHTML = `
+    <section class="detail series-listings">
+      <div class="detail-poster">${posterMarkup(series)}</div>
+      <div>
+        <button class="btn btn-secondary" type="button" id="detail-back" tabindex="0">Back</button>
+        <h1>${escapeHtml(displayTitle(series.title))}</h1>
+        <div class="meta">${escapeHtml(
+          [series.genres || 'Television series', series.year, episodeCount ? `${episodeCount} episodes` : null]
+            .filter(Boolean)
+            .join(' · '),
+        )}</div>
+        <p>${escapeHtml(series.overview || 'No plot summary available yet.')}</p>
+        ${playbackWarning(playEpisodeItem)}
+        <div class="hero-actions" style="margin-top:22px">
+          <button class="btn btn-primary" type="button" id="detail-play" tabindex="0" ${playEpisodeItem ? '' : 'disabled'}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
+            ${escapeHtml(playText)}
+          </button>
+          ${
+            playEpisodeItem && canRestartFromStart(playEpisodeItem)
+              ? playFromStartButton('id="detail-play-start"')
+              : ''
+          }
+        </div>
+        <h2 class="row-title series-episodes-title">Episodes</h2>
+        ${listings}
+      </div>
+    </section>`;
+
+  document.getElementById('detail-back').addEventListener('click', () => {
+    if (currentNav === 'series') void showSeriesList();
+    else if (currentNav === 'new') void showNewPopular();
+    else void showHome();
+  });
+  document.getElementById('detail-play')?.addEventListener('click', () => {
+    playEpisode(playEpisodeItem, displayTitle(series.title));
+  });
+  document.getElementById('detail-play-start')?.addEventListener('click', () => {
+    playEpisode(playEpisodeItem, displayTitle(series.title), { fromStart: true });
+  });
+  screen.querySelectorAll('[data-play-episode]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const episode = (series.episodes || []).find((item) => String(item.id) === String(button.dataset.playEpisode));
+      const fromStart = button.dataset.playFromStart === '1';
+      if (episode) playEpisode(episode, displayTitle(series.title), { fromStart });
+    });
+  });
+  screen.querySelectorAll('[data-watched-episode]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      const episodeId = Number(button.dataset.watchedEpisode);
+      const episode = (series.episodes || []).find((item) => item.id === episodeId);
+      await setWatched('episode', episodeId, !episode?.watched);
+      void showSeries(id);
+    });
+  });
+  (document.getElementById('detail-play') || document.getElementById('detail-back')).focus();
+}
+
+async function playMovie(id, movieData, { fromStart = false } = {}) {
+  const movie = movieData || (await fetchJson(`/api/tv/movies/${id}`));
+  openPlayer(displayTitle(movie.title), movie.playUrl, {
+    movieId: movie.id,
+    startAt: fromStart ? 0 : effectiveStartAt(movie),
+    container: movie.container,
+    browserPlayable: movie.browserPlayable,
+    subtitlesUrl: `/api/tv/movies/${movie.id}/subtitles`,
+  });
+}
+
+function isSubtitlesEnabled() {
+  const saved = localStorage.getItem(SUBS_PREF_KEY);
+  if (saved === null) return true;
+  return saved === 'true';
+}
+
+function setSubtitlesEnabled(enabled) {
+  localStorage.setItem(SUBS_PREF_KEY, enabled ? 'true' : 'false');
+  applySubtitleVisibility();
+  syncCcToggle();
+}
+
+function syncCcToggle() {
+  if (!playerCc) return;
+  const on = isSubtitlesEnabled();
+  const hasTracks = player.textTracks && player.textTracks.length > 0;
+  playerCc.classList.toggle('is-on', on && hasTracks);
+  playerCc.classList.toggle('is-off', !on || !hasTracks);
+  playerCc.setAttribute('aria-pressed', on && hasTracks ? 'true' : 'false');
+  playerCc.disabled = !hasTracks;
+  playerCc.title = !hasTracks ? 'No subtitles available' : on ? 'Hide subtitles' : 'Show subtitles';
+  playerCc.textContent = 'CC';
+}
+
+function applySubtitleVisibility() {
+  const tracks = player.textTracks;
+  if (!tracks || !tracks.length) {
+    syncCcToggle();
+    return;
+  }
+  const show = isSubtitlesEnabled();
+  for (let i = 0; i < tracks.length; i += 1) {
+    if (!show) {
+      tracks[i].mode = 'disabled';
+      continue;
+    }
+    tracks[i].mode = i === preferredSubtitleIndex ? 'showing' : 'disabled';
+  }
+  syncCcToggle();
+}
+
+function clearSubtitleTracks() {
+  [...player.querySelectorAll('track')].forEach((track) => track.remove());
+  preferredSubtitleIndex = 0;
+  syncCcToggle();
+}
+
+function pickSubtitleTracks(items) {
+  if (!items.length) return [];
+  const preferred = items.find((item) => item.preferred);
+  const english = items.find((item) => item.language === 'en' && item !== preferred);
+  // Browsers struggle with dozens of <track> tags — only mount what we need.
+  const picked = [];
+  if (preferred) picked.push(preferred);
+  else if (english) picked.push(english);
+  else picked.push(items[0]);
+  if (english && preferred && english.url !== preferred.url) picked.push(english);
+  return picked.slice(0, 2);
+}
+
+async function attachDefaultSubtitles(subtitlesUrl) {
+  clearSubtitleTracks();
+  if (!subtitlesUrl) {
+    syncCcToggle();
+    return;
+  }
+  try {
+    const data = await fetchJson(subtitlesUrl);
+    const items = pickSubtitleTracks(data.items || []);
+    if (!items.length) {
+      syncCcToggle();
+      return;
+    }
+
+    preferredSubtitleIndex = 0;
+
+    const trackEls = items.map((item, index) => {
+      const track = document.createElement('track');
+      track.kind = 'subtitles';
+      track.src = item.url;
+      track.srclang = item.language || 'en';
+      track.label = item.label || item.language || 'Subtitles';
+      if (index === 0) track.default = true;
+      player.appendChild(track);
+      return track;
+    });
+
+    const armTracks = () => {
+      const tracks = player.textTracks;
+      for (let i = 0; i < tracks.length; i += 1) {
+        // Force cue load, then show preferred if CC is on.
+        tracks[i].mode = 'hidden';
+      }
+      applySubtitleVisibility();
+    };
+
+    // Wait for the preferred track file to load before enabling.
+    await Promise.race([
+      new Promise((resolve) => {
+        const el = trackEls[0];
+        if (!el) return resolve();
+        el.addEventListener('load', resolve, { once: true });
+        el.addEventListener('error', resolve, { once: true });
+      }),
+      wait(2500),
+    ]);
+
+    armTracks();
+    player.addEventListener('loadedmetadata', armTracks, { once: true });
+  } catch {
+    syncCcToggle();
+  }
+}
+
+function hidePlayerError() {
+  if (!playerError) return;
+  playerError.classList.add('hidden');
+  playerError.textContent = '';
+}
+
+function showPlayerError(message) {
+  if (!playerError) return;
+  playerError.textContent = message;
+  playerError.classList.remove('hidden');
+}
+
+function openPlayer(title, src, options = {}) {
+  // Fire TV native app: hand off to ExoPlayer so MKV plays reliably.
+  if (window.NewflixNative && typeof window.NewflixNative.play === 'function') {
+    const kind = options.episodeId ? 'episode' : 'movie';
+    const id = options.episodeId || options.movieId || 0;
+    window.NewflixNative.play(
+      String(title || ''),
+      String(src || ''),
+      kind,
+      String(id),
+      Number(options.startAt || 0) || 0,
+    );
+    return;
+  }
+
+  lastFocus = document.activeElement;
+  playerTitle.textContent = title;
+  hidePlayerError();
+  clearSubtitleTracks();
+  playerShell.classList.remove('hidden');
+  playerShell.setAttribute('aria-hidden', 'false');
+  player.src = src;
+  player.load();
+  void attachDefaultSubtitles(options.subtitlesUrl);
+
+  const onLoaded = () => {
+    if (options.startAt) player.currentTime = options.startAt;
+    void player.play().catch(() => {
+      /* autoplay may be blocked until user gesture — Play already is a gesture */
+    });
+  };
+  player.addEventListener('loadedmetadata', onLoaded, { once: true });
+
+  const onError = () => {
+    const kind = String(options.container || pathExt(src) || 'this').toUpperCase();
+    if (options.browserPlayable === false || kind === 'MKV') {
+      showPlayerError(
+        `${kind} playback is limited in this browser preview. Chrome often cannot play MKV. Try Edge, or wait for the Fire TV app which will play these files.`,
+      );
+    } else {
+      showPlayerError('Could not play this file in the browser preview.');
+    }
+  };
+  player.addEventListener('error', onError, { once: true });
+
+  if (progressTimer) clearInterval(progressTimer);
+  const progressUrl = options.movieId
+    ? `/api/tv/movies/${options.movieId}/progress`
+    : options.episodeId
+      ? `/api/tv/episodes/${options.episodeId}/progress`
+      : null;
+  if (progressUrl) {
+    progressTimer = setInterval(() => {
+      if (player.paused || Number.isNaN(player.currentTime)) return;
+      void fetch(progressUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          positionSeconds: Math.floor(player.currentTime),
+          durationSeconds: Math.floor(player.duration || 0),
+        }),
+      });
+    }, 5000);
+  }
+
+  playerBack.focus();
+}
+
+function pathExt(src) {
+  const clean = String(src || '').split('?')[0];
+  const match = clean.match(/\.([a-z0-9]+)$/i);
+  return match ? match[1] : '';
+}
+
+function closePlayer() {
+  if (progressTimer) clearInterval(progressTimer);
+  player.pause();
+  clearSubtitleTracks();
+  player.removeAttribute('src');
+  player.load();
+  hidePlayerError();
+  playerShell.classList.add('hidden');
+  playerShell.setAttribute('aria-hidden', 'true');
+  if (lastFocus && typeof lastFocus.focus === 'function') lastFocus.focus();
+}
+
+function focusFirst() {
+  const candidate =
+    screen.querySelector('.btn-primary') ||
+    screen.querySelector('.poster') ||
+    screen.querySelector('button, input');
+  candidate?.focus();
+}
+
+function goNav(name) {
+  stopDownloadRefresh();
+  if (name === 'home') return showHome();
+  if (name === 'movies') return showMovies();
+  if (name === 'series') return showSeriesList();
+  if (name === 'new') return showNewPopular();
+  if (name === 'search') return showSearch();
+  return showHome();
+}
+
+document.querySelectorAll('[data-nav]').forEach((el) => {
+  el.addEventListener('click', () => {
+    void goNav(el.dataset.nav);
+  });
+});
+
+playerBack.addEventListener('click', closePlayer);
+
+playerCc?.addEventListener('click', () => {
+  setSubtitlesEnabled(!isSubtitlesEnabled());
+});
+
+function listFocusables() {
+  return [...document.querySelectorAll('button, input, select, [tabindex="0"]')].filter(
+    (node) =>
+      !node.disabled &&
+      node.offsetParent !== null &&
+      !playerShell.contains(node) &&
+      !node.closest('.splash'),
+  );
+}
+
+function focusRect(el) {
+  const r = el.getBoundingClientRect();
+  return {
+    left: r.left,
+    top: r.top,
+    right: r.right,
+    bottom: r.bottom,
+    cx: r.left + r.width / 2,
+    cy: r.top + r.height / 2,
+    width: r.width,
+    height: r.height,
+  };
+}
+
+/** Spatial D-pad navigation: Left/Right stay on a row, Up/Down change rows. */
+function findSpatialFocusTarget(current, key) {
+  const focusables = listFocusables().filter((el) => el !== current);
+  if (!focusables.length) return null;
+  const from = focusRect(current);
+  const horizontal = key === 'ArrowLeft' || key === 'ArrowRight';
+  const goingRight = key === 'ArrowRight';
+  const goingDown = key === 'ArrowDown';
+
+  let best = null;
+  let bestScore = Infinity;
+
+  for (const el of focusables) {
+    const to = focusRect(el);
+    let primary;
+    let cross;
+    let overlap;
+
+    if (horizontal) {
+      primary = goingRight ? to.left - from.right : from.left - to.right;
+      // Allow slight overlap / same-row neighbors
+      if (primary < -12) continue;
+      cross = Math.abs(to.cy - from.cy);
+      overlap = Math.max(0, Math.min(from.bottom, to.bottom) - Math.max(from.top, to.top));
+      // Prefer items on roughly the same row
+      if (overlap < Math.min(from.height, to.height) * 0.25 && cross > 48) continue;
+      bestScore = Number.isFinite(bestScore) ? bestScore : Infinity;
+      const score = primary + cross * 2.5;
+      if (score < bestScore) {
+        bestScore = score;
+        best = el;
+      }
+    } else {
+      primary = goingDown ? to.top - from.bottom : from.top - to.bottom;
+      if (primary < -12) continue;
+      cross = Math.abs(to.cx - from.cx);
+      // Strongly prefer vertically below/above, with modest horizontal penalty
+      const score = primary * 3 + cross;
+      if (score < bestScore) {
+        bestScore = score;
+        best = el;
+      }
+    }
+  }
+
+  // Fallback: nearest in the intended direction by center point
+  if (!best) {
+    for (const el of focusables) {
+      const to = focusRect(el);
+      if (horizontal) {
+        if (goingRight && to.cx <= from.cx + 8) continue;
+        if (!goingRight && to.cx >= from.cx - 8) continue;
+        const score = Math.abs(to.cx - from.cx) + Math.abs(to.cy - from.cy) * 3;
+        if (score < bestScore) {
+          bestScore = score;
+          best = el;
+        }
+      } else {
+        if (goingDown && to.cy <= from.cy + 8) continue;
+        if (!goingDown && to.cy >= from.cy - 8) continue;
+        const score = Math.abs(to.cy - from.cy) * 2 + Math.abs(to.cx - from.cx);
+        if (score < bestScore) {
+          bestScore = score;
+          best = el;
+        }
+      }
+    }
+  }
+
+  return best;
+}
+
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !playerShell.classList.contains('hidden')) {
+    event.preventDefault();
+    closePlayer();
+    return;
+  }
+
+  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+  if (!playerShell.classList.contains('hidden')) return;
+
+  const current = document.activeElement;
+  if (!(current instanceof HTMLElement) || !listFocusables().includes(current)) {
+    const first = listFocusables()[0];
+    if (first) {
+      event.preventDefault();
+      first.focus({ preventScroll: false });
+      first.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+    return;
+  }
+
+  const target = findSpatialFocusTarget(current, event.key);
+  if (!target) return;
+
+  event.preventDefault();
+  target.focus({ preventScroll: false });
+  target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+
+  // Keep horizontal rails scrolled with focus
+  const rail = target.closest('.rail');
+  if (rail && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+    const tr = target.getBoundingClientRect();
+    const rr = rail.getBoundingClientRect();
+    if (tr.right > rr.right - 24) rail.scrollLeft += tr.right - rr.right + 48;
+    if (tr.left < rr.left + 24) rail.scrollLeft -= rr.left - tr.left + 48;
+  }
+});
+
+soundToggle?.addEventListener('click', () => {
+  setIntroSoundEnabled(!isIntroSoundEnabled());
+});
+syncSoundToggle();
+
+async function boot() {
+  if (window.NewflixNative) {
+    document.documentElement.classList.add('firetv');
+    document.body?.classList.add('firetv');
+    document.querySelector('.preview-tag')?.remove();
+  }
+
+  // Warm-load / decode newflix_sound.mp3 early (playback is reversed)
+  void ensureReversedIntroBuffer().catch(() => {
+    /* ignore — gesture path will retry */
+  });
+
+  try {
+    // Do not race-timeout the splash: browsers often need a click/key before audio
+    // can start, and cutting early was why the intro sound sometimes never played.
+    await runSplashIntro();
+  } catch (error) {
+    console.error('Boot splash error', error);
+  } finally {
+    finishSplash();
+    appRoot?.classList.add('is-ready');
+  }
+
+  try {
+    await showHome();
+  } catch (error) {
+    screen.innerHTML = `<div class="empty">Could not load TV preview: ${escapeHtml(error.message)}</div>`;
+  }
+}
+
+boot();

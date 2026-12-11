@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.NewflixTV" parent="Theme.Leanback">
+        <item name="android:colorPrimary">@color/newflix_accent</item>
+        <item name="android:colorAccent">@color/newflix_accent</item>
+        <item name="android:windowBackground">@color/newflix_bg</item>
+        <item name="android:textColorPrimary">@color/newflix_text</item>
+        <item name="android:textColorSecondary">@color/newflix_muted</item>
+        <item name="browseTitleTextStyle">@style/Newflix.Title</item>
+        <item name="rowHeaderStyle">@style/Newflix.RowTitle</item>
+        <item name="imageCardViewStyle">@style/Newflix.ImageCard</item>
+        <item name="imageCardViewTitleStyle">@style/Newflix.CardTitle</item>
+        <item name="imageCardViewContentStyle">@style/Newflix.CardContent</item>
+        <item name="imageCardViewInfoAreaStyle">@style/Newflix.CardInfo</item>
+        <item name="defaultBrandColor">@color/newflix_bg</item>
+        <item name="defaultSearchColor">@color/newflix_accent</item>
+        <item name="defaultSearchIconColor">@color/newflix_bg</item>
+        <item name="defaultSearchBrightColor">@color/newflix_accent</item>
+        <item name="defaultSearchIcon">@drawable/ic_settings</item>
+    </style>
+
+    <style name="Newflix.Title" parent="TextAppearance.Leanback.Title">
+        <item name="android:textColor">@color/newflix_accent</item>
+        <item name="android:textSize">34sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:letterSpacing">0.08</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+    </style>
+
+    <style name="Newflix.RowTitle" parent="Widget.Leanback.Row.Header">
+        <item name="android:textColor">@color/newflix_text</item>
+        <item name="android:textSize">20sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style name="Newflix.ImageCard" parent="Widget.Leanback.ImageCardViewStyle">
+        <item name="cardBackground">@color/newflix_card</item>
+    </style>
+
+    <style name="Newflix.CardInfo" parent="Widget.Leanback.ImageCardView.InfoAreaStyle">
+        <item name="android:background">@color/newflix_bg_elevated</item>
+    </style>
+
+    <style name="Newflix.CardTitle" parent="Widget.Leanback.ImageCardView.TitleStyle">
+        <item name="android:textColor">@color/newflix_text</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+    </style>
+
+    <style name="Newflix.CardContent" parent="Widget.Leanback.ImageCardView.ContentStyle">
+        <item name="android:textColor">@color/newflix_muted</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+    </style>
+</resources>

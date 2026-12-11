@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="newflix_bg">#07090D</color>
+    <color name="newflix_bg_elevated">#10151C</color>
+    <color name="newflix_accent">#2EC4A2</color>
+    <color name="newflix_accent_soft">#332EC4A2</color>
+    <color name="newflix_text">#F3F6FA</color>
+    <color name="newflix_muted">#9AA7B5</color>
+    <color name="newflix_focus">#F2F5F8</color>
+    <color name="newflix_card">#1A222C</color>
+    <color name="newflix_danger">#FF6B6B</color>
+</resources>

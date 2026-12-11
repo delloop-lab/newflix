@@ -1,0 +1,230 @@
+import { copyFileSync, existsSync, mkdirSync, statSync, unlinkSync } from 'node:fs';
+import path from 'node:path';
+import type { AppPaths } from '../config/loadPaths.js';
+import { getDb, logActivity } from '../db/database.js';
+import { parseMovieFilename, isVideoFile } from './filenameParse.js';
+import {
+  searchMovies,
+  pickBestMatch,
+  getMovieDetails,
+  downloadPoster,
+  downloadBackdrop,
+} from './tmdb.js';
+import {
+  relocateMediaFile,
+  safeFileName,
+  isUnderDirectory,
+  cleanupDownloadReleaseFolder,
+} from './fileOrganize.js';
+import { syncSubtitlesForMedia } from './subtitles.js';
+import { ensureBrowserRemux } from './mediaCompat.js';
+
+export type ImportResult = {
+  ok: boolean;
+  movieId?: number;
+  title?: string;
+  year?: number | null;
+  tmdbId?: number;
+  posterPath?: string | null;
+  backdropPath?: string | null;
+  filePath: string;
+  organisedPath?: string;
+  message: string;
+};
+
+function organisedMoviePath(
+  moviesRoot: string,
+  title: string,
+  year: number | null,
+  extension: string,
+): string {
+  const folderName = year ? `${safeFileName(title)} (${year})` : safeFileName(title);
+  const fileName = `${folderName}${extension}`;
+  return path.join(moviesRoot, folderName, fileName);
+}
+
+export async function importMovieFromFile(
+  paths: AppPaths,
+  filePath: string,
+  options: { organiseIntoLibrary?: boolean; moveSource?: boolean } = {},
+): Promise<ImportResult> {
+  const organiseIntoLibrary = options.organiseIntoLibrary ?? false;
+  const moveSource = options.moveSource ?? false;
+  if (!existsSync(filePath)) {
+    return { ok: false, filePath, message: 'File does not exist' };
+  }
+  if (!isVideoFile(filePath)) {
+    return { ok: false, filePath, message: 'Not a supported video file' };
+  }
+
+  const parsed = parseMovieFilename(filePath);
+  const searchResults = await searchMovies(parsed.title, parsed.year);
+  const best = pickBestMatch(searchResults, parsed.title, parsed.year);
+
+  if (!best) {
+    logActivity('warn', 'import', 'No TMDB match found', { filePath, parsed });
+    return {
+      ok: false,
+      filePath,
+      title: parsed.title,
+      year: parsed.year,
+      message: `No TMDB match for "${parsed.title}"${parsed.year ? ` (${parsed.year})` : ''}`,
+    };
+  }
+
+  const details = await getMovieDetails(best.id);
+  const year = details.release_date ? Number(details.release_date.slice(0, 4)) : parsed.year;
+  const genres = (details.genres ?? []).map((g) => g.name).join(', ');
+  const stem = `tmdb-${details.id}`;
+
+  let localPoster: string | null = null;
+  if (details.poster_path) {
+    localPoster = await downloadPoster(details.poster_path, paths.artworkCache, stem);
+  }
+
+  let localBackdrop: string | null = null;
+  if (details.backdrop_path) {
+    localBackdrop = await downloadBackdrop(details.backdrop_path, paths.artworkCache, stem);
+  }
+
+  let finalPath = filePath;
+  let organisedPath: string | undefined;
+  if (organiseIntoLibrary && !isUnderDirectory(filePath, paths.movies)) {
+    const targetPath = organisedMoviePath(
+      paths.movies,
+      details.title,
+      year,
+      path.extname(filePath),
+    );
+    mkdirSync(path.dirname(targetPath), { recursive: true });
+    if (existsSync(targetPath)) {
+      // Already organised — catalogue the existing file and drop the download copy.
+      finalPath = targetPath;
+      if (
+        moveSource &&
+        path.normalize(filePath).toLowerCase() !== path.normalize(targetPath).toLowerCase()
+      ) {
+        try {
+          unlinkSync(filePath);
+        } catch {
+          /* leave download copy if locked */
+        }
+      }
+    } else if (moveSource) {
+      finalPath = relocateMediaFile(filePath, targetPath);
+    } else {
+      copyFileSync(filePath, targetPath);
+      finalPath = targetPath;
+    }
+    organisedPath = finalPath;
+  }
+
+  const stats = statSync(finalPath);
+  const db = getDb();
+
+  const existing = db.prepare('SELECT id FROM movies WHERE file_path = ? OR file_path = ?').get(
+    filePath,
+    finalPath,
+  ) as { id: number } | undefined;
+
+  const payload = {
+    title: details.title,
+    sort_title: details.title.replace(/^(The|A|An)\s+/i, ''),
+    year,
+    overview: details.overview ?? null,
+    runtime_minutes: details.runtime ?? null,
+    rating: details.vote_average ?? null,
+    genres: genres || null,
+    poster_path: localPoster,
+    backdrop_path: localBackdrop,
+    tmdb_id: details.id,
+    file_path: finalPath,
+    file_size: stats.size,
+    container: path.extname(finalPath).replace('.', '').toLowerCase(),
+    identified: 1,
+    notes: organiseIntoLibrary ? 'Auto-imported and organised via TMDB' : 'Imported via TMDB match',
+  };
+
+  let movieId: number;
+  if (existing) {
+    db.prepare(
+      `UPDATE movies SET
+        title = @title,
+        sort_title = @sort_title,
+        year = @year,
+        overview = @overview,
+        runtime_minutes = @runtime_minutes,
+        rating = @rating,
+        genres = @genres,
+        poster_path = @poster_path,
+        backdrop_path = @backdrop_path,
+        tmdb_id = @tmdb_id,
+        file_path = @file_path,
+        file_size = @file_size,
+        container = @container,
+        identified = @identified,
+        notes = @notes,
+        date_modified = datetime('now')
+       WHERE id = @id`,
+    ).run({ ...payload, id: existing.id });
+    movieId = existing.id;
+  } else {
+    const info = db
+      .prepare(
+        `INSERT INTO movies (
+          title, sort_title, year, overview, runtime_minutes, rating, genres,
+          poster_path, backdrop_path, tmdb_id, file_path, file_size, container,
+          identified, notes
+        ) VALUES (
+          @title, @sort_title, @year, @overview, @runtime_minutes, @rating, @genres,
+          @poster_path, @backdrop_path, @tmdb_id, @file_path, @file_size, @container,
+          @identified, @notes
+        )`,
+      )
+      .run(payload);
+    movieId = Number(info.lastInsertRowid);
+  }
+
+  const subtitles = await syncSubtitlesForMedia(paths, {
+    mediaType: 'movie',
+    mediaId: movieId,
+    videoPath: finalPath,
+    alsoScanPaths: [filePath],
+    title: details.title,
+    year,
+    tmdbId: details.id,
+  });
+
+  if (moveSource && finalPath !== filePath) {
+    cleanupDownloadReleaseFolder(filePath, paths.downloadWatchFolders);
+  }
+
+  try {
+    ensureBrowserRemux(finalPath);
+  } catch {
+    /* remux optional for browser preview */
+  }
+
+  logActivity('info', 'import', `Imported "${details.title}"`, {
+    movieId,
+    tmdbId: details.id,
+    filePath: finalPath,
+    organisedPath,
+    poster: localPoster,
+    backdrop: localBackdrop,
+    subtitles: subtitles.length,
+  });
+
+  return {
+    ok: true,
+    movieId,
+    title: details.title,
+    year,
+    tmdbId: details.id,
+    posterPath: localPoster,
+    backdropPath: localBackdrop,
+    filePath: finalPath,
+    organisedPath,
+    message: `Imported "${details.title}"${year ? ` (${year})` : ''} from TMDB`,
+  };
+}

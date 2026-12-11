@@ -1,0 +1,173 @@
+import { existsSync, readdirSync, statSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import path from 'node:path';
+import type { AppPaths } from '../config/loadPaths.js';
+import { getDb } from '../db/database.js';
+import { pathStatus } from '../config/loadPaths.js';
+import { getOpenSubtitlesStatus } from './subtitles.js';
+
+export type FolderHealth = {
+  key: string;
+  path: string;
+  exists: boolean;
+  fileCount?: number;
+};
+
+function countFilesSafe(folder: string): number | undefined {
+  if (!existsSync(folder)) return undefined;
+  try {
+    return readdirSync(folder, { withFileTypes: true }).filter((entry) => entry.isFile()).length;
+  } catch {
+    return undefined;
+  }
+}
+
+function checkBinary(command: string, args: string[]): { available: boolean; version?: string } {
+  try {
+    const output = execFileSync(command, args, { encoding: 'utf8' }).split('\n')[0]?.trim();
+    return { available: true, version: output };
+  } catch {
+    return { available: false };
+  }
+}
+
+export function getOverview(paths: AppPaths) {
+  const db = getDb();
+
+  const movieCount = db.prepare('SELECT COUNT(*) AS c FROM movies').get() as { c: number };
+  const seriesCount = db.prepare('SELECT COUNT(*) AS c FROM series').get() as { c: number };
+  const episodeCount = db.prepare('SELECT COUNT(*) AS c FROM episodes').get() as { c: number };
+  const queuePending = db
+    .prepare(`SELECT COUNT(*) AS c FROM processing_queue WHERE status IN ('pending', 'review')`)
+    .get() as { c: number };
+  const errors = db
+    .prepare(`SELECT COUNT(*) AS c FROM activity_log WHERE level = 'error'`)
+    .get() as { c: number };
+
+  const recentMovies = (
+    db
+      .prepare(
+        `SELECT id, title, year, overview, genres, runtime_minutes, rating,
+                poster_path, date_added, watched, resume_position_seconds, file_path
+         FROM movies
+         ORDER BY datetime(date_added) DESC
+         LIMIT 20`,
+      )
+      .all() as Array<Record<string, unknown>>
+  ).map((movie) => {
+    const posterPath = typeof movie.poster_path === 'string' ? movie.poster_path : null;
+    const posterFile = posterPath ? path.basename(posterPath) : null;
+    return {
+      ...movie,
+      posterUrl: posterFile ? `/artwork/${encodeURIComponent(posterFile)}` : null,
+    };
+  });
+
+  const seriesLibrary = (
+    db
+      .prepare(
+        `SELECT s.id, s.title, s.year, s.overview, s.genres, s.poster_path, s.date_added, s.watched,
+                (SELECT COUNT(*) FROM episodes e WHERE e.series_id = s.id) AS episode_count,
+                (SELECT COUNT(*) FROM episodes e WHERE e.series_id = s.id AND e.watched = 1) AS watched_count,
+                (SELECT COUNT(*) FROM episodes e
+                 WHERE e.series_id = s.id AND e.resume_position_seconds > 0 AND e.watched = 0) AS in_progress_count,
+                COALESCE(
+                  (SELECT e.date_added FROM episodes e
+                   WHERE e.series_id = s.id
+                   ORDER BY datetime(e.date_added) DESC LIMIT 1),
+                  s.date_added
+                ) AS latest_episode_added
+         FROM series s
+         ORDER BY datetime(latest_episode_added) DESC, s.sort_title COLLATE NOCASE ASC`,
+      )
+      .all() as Array<Record<string, unknown>>
+  ).map((series) => {
+    const posterPath = typeof series.poster_path === 'string' ? series.poster_path : null;
+    const posterFile = posterPath ? path.basename(posterPath) : null;
+    return {
+      ...series,
+      posterUrl: posterFile ? `/artwork/${encodeURIComponent(posterFile)}` : null,
+    };
+  });
+
+  const recentActivity = db
+    .prepare(
+      `SELECT id, level, category, message, created_at
+       FROM activity_log
+       ORDER BY id DESC
+       LIMIT 12`,
+    )
+    .all();
+
+  const queueItems = db
+    .prepare(
+      `SELECT id, source_path, status, title_guess, error_message, created_at
+       FROM processing_queue
+       WHERE status IN ('pending', 'review', 'error', 'processing')
+       ORDER BY
+         CASE status
+           WHEN 'review' THEN 0
+           WHEN 'error' THEN 1
+           WHEN 'processing' THEN 2
+           WHEN 'pending' THEN 3
+           ELSE 4
+         END,
+         id DESC
+       LIMIT 30`,
+    )
+    .all();
+
+  const folders: FolderHealth[] = [
+    { key: 'movies', ...pathStatus(paths.movies), fileCount: countFilesSafe(paths.movies) },
+    { key: 'tv', ...pathStatus(paths.tv), fileCount: countFilesSafe(paths.tv) },
+    ...paths.downloadWatchFolders.map((folder, index) => ({
+      key: `download_${index + 1}`,
+      ...pathStatus(folder),
+      fileCount: countFilesSafe(folder),
+    })),
+    { key: 'artwork', ...pathStatus(paths.artworkCache) },
+    { key: 'subtitles', ...pathStatus(paths.subtitlesCache) },
+    { key: 'temp', ...pathStatus(paths.temp) },
+  ];
+
+  let databaseSize: number | null = null;
+  try {
+    databaseSize = statSync(paths.database).size;
+  } catch {
+    databaseSize = null;
+  }
+
+  return {
+    appName: 'Newflix',
+    environment: paths.environment,
+    startedAt: new Date().toISOString(),
+    counts: {
+      movies: movieCount.c,
+      series: seriesCount.c,
+      episodes: episodeCount.c,
+      queueNeedingAttention: queuePending.c,
+      errors: errors.c,
+    },
+    folders,
+    tools: {
+      ffmpeg: checkBinary('ffmpeg', ['-version']),
+      ffprobe: checkBinary('ffprobe', ['-version']),
+    },
+    database: {
+      path: paths.database,
+      exists: existsSync(paths.database),
+      sizeBytes: databaseSize,
+    },
+    recentMovies,
+    seriesLibrary,
+    recentActivity,
+    queueItems,
+    safety: {
+      neverAutoDelete: true,
+      neverOverwrite: true,
+      neverSeed: true,
+      requireConfirmation: true,
+    },
+    openSubtitles: getOpenSubtitlesStatus(),
+  };
+}

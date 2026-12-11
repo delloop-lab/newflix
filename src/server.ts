@@ -1,0 +1,583 @@
+import Fastify from 'fastify';
+import cors from '@fastify/cors';
+import fastifyStatic from '@fastify/static';
+import path from 'node:path';
+import { loadEnv, getEnvSummary, saveEnvKeys } from './config/loadEnv.js';
+import { loadPaths, saveLocalPaths, getProjectRoot, getLocalConfigFile } from './config/loadPaths.js';
+import { initDatabase, logActivity, setSetting } from './db/database.js';
+import {
+  deleteMovie,
+  deleteSeries,
+  rematchMovie,
+  rematchSeries,
+  searchTmdbForAdmin,
+} from './services/libraryManage.js';
+import { ensureMediaFolders } from './services/ensureFolders.js';
+import { getOverview } from './services/systemStatus.js';
+import { DownloadMonitor } from './services/downloadMonitor.js';
+import { AutoLibraryService } from './services/autoLibrary.js';
+import { getActiveDownloads } from './services/activeDownloads.js';
+import {
+  browseWindowsFolder,
+  deleteFireTvDevice,
+  getAdbInfo,
+  getApkInfo,
+  getConfiguredServerUrl,
+  getLanServerUrls,
+  installToFireTvDevice,
+  launchOnFireTvDevice,
+  listFireTvDevices,
+  probeFireTvDevice,
+  resolveApkPath,
+  saveConfiguredServerUrl,
+  upsertFireTvDevice,
+} from './services/fireTv.js';
+import {
+  getTvHome,
+  getTvMovies,
+  getTvMovie,
+  getTvSeriesList,
+  getTvSeries,
+  searchTvCatalog,
+  getMovieFilePath,
+  getEpisodeFilePath,
+  getEpisode,
+  updateMovieProgress,
+  updateEpisodeProgress,
+  setMovieWatched,
+  setEpisodeWatched,
+} from './services/tvCatalog.js';
+import { streamMediaFile } from './services/mediaStream.js';
+import {
+  getSubtitleFilePath,
+  listSubtitles,
+  backfillLibrarySubtitles,
+  getOpenSubtitlesStatus,
+} from './services/subtitles.js';
+import {
+  approveQueueItem,
+  retryQueueItem,
+  dismissQueueItem,
+} from './services/queueActions.js';
+import { scanLibraryFolders } from './services/libraryScanner.js';
+import { createReadStream, existsSync, statSync } from 'node:fs';
+
+loadEnv();
+
+const PORT = Number(process.env.NEWFLIX_PORT ?? 8787);
+const HOST = process.env.NEWFLIX_HOST ?? '0.0.0.0';
+
+async function main(): Promise<void> {
+  const paths = loadPaths();
+  initDatabase(paths);
+  ensureMediaFolders(paths);
+
+  const app = Fastify({ logger: true });
+  await app.register(cors, { origin: true });
+  await app.register(fastifyStatic, {
+    root: path.join(getProjectRoot(), 'public'),
+    prefix: '/',
+  });
+
+  await app.register(fastifyStatic, {
+    root: paths.artworkCache,
+    prefix: '/artwork/',
+    decorateReply: false,
+  });
+
+  app.get('/api/health', async () => ({ ok: true, service: 'newflix-manager' }));
+
+  app.get('/api/overview', async () => getOverview(paths));
+
+  app.post<{ Params: { id: string } }>('/api/queue/:id/approve', async (request, reply) => {
+    const id = Number(request.params.id);
+    if (!Number.isFinite(id)) return reply.code(400).send({ error: 'Invalid queue id' });
+    return approveQueueItem(paths, id);
+  });
+
+  app.post<{ Params: { id: string } }>('/api/queue/:id/retry', async (request, reply) => {
+    const id = Number(request.params.id);
+    if (!Number.isFinite(id)) return reply.code(400).send({ error: 'Invalid queue id' });
+    return retryQueueItem(paths, id);
+  });
+
+  app.post<{ Params: { id: string } }>('/api/queue/:id/dismiss', async (request, reply) => {
+    const id = Number(request.params.id);
+    if (!Number.isFinite(id)) return reply.code(400).send({ error: 'Invalid queue id' });
+    return dismissQueueItem(id);
+  });
+
+  app.post('/api/library/scan', async () => scanLibraryFolders(paths, { limit: 50 }));
+
+  // Admin Library management: Delete (with explicit deleteFiles opt-in) & Fix TMDB Match
+  app.delete<{ Params: { id: string }; Querystring: { deleteFiles?: string } }>(
+    '/api/movies/:id',
+    async (request, reply) => {
+      const id = Number(request.params.id);
+      if (!Number.isFinite(id)) return reply.code(400).send({ error: 'Invalid movie id' });
+      try {
+        return deleteMovie(paths, id, { deleteFiles: request.query.deleteFiles === 'true' });
+      } catch (error) {
+        return reply.code(404).send({ error: error instanceof Error ? error.message : String(error) });
+      }
+    },
+  );
+
+  app.delete<{ Params: { id: string }; Querystring: { deleteFiles?: string } }>(
+    '/api/series/:id',
+    async (request, reply) => {
+      const id = Number(request.params.id);
+      if (!Number.isFinite(id)) return reply.code(400).send({ error: 'Invalid series id' });
+      try {
+        return deleteSeries(paths, id, { deleteFiles: request.query.deleteFiles === 'true' });
+      } catch (error) {
+        return reply.code(404).send({ error: error instanceof Error ? error.message : String(error) });
+      }
+    },
+  );
+
+  app.get<{ Querystring: { kind?: string; q?: string; year?: string } }>(
+    '/api/tmdb/search',
+    async (request, reply) => {
+      const kind = request.query.kind === 'series' ? 'series' : 'movie';
+      const q = (request.query.q ?? '').trim();
+      const year = request.query.year ? Number(request.query.year) || null : null;
+      if (!q) return { items: [] };
+      try {
+        const items = await searchTmdbForAdmin(kind, q, year);
+        return { items };
+      } catch (error) {
+        return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
+      }
+    },
+  );
+
+  app.post<{ Params: { id: string }; Body: { tmdbId?: number } }>(
+    '/api/movies/:id/rematch',
+    async (request, reply) => {
+      const id = Number(request.params.id);
+      const tmdbId = Number(request.body?.tmdbId);
+      if (!Number.isFinite(id) || !Number.isFinite(tmdbId)) {
+        return reply.code(400).send({ error: 'Invalid movie id or tmdbId' });
+      }
+      try {
+        return await rematchMovie(paths, id, tmdbId);
+      } catch (error) {
+        return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
+      }
+    },
+  );
+
+  app.post<{ Params: { id: string }; Body: { tmdbId?: number } }>(
+    '/api/series/:id/rematch',
+    async (request, reply) => {
+      const id = Number(request.params.id);
+      const tmdbId = Number(request.body?.tmdbId);
+      if (!Number.isFinite(id) || !Number.isFinite(tmdbId)) {
+        return reply.code(400).send({ error: 'Invalid series id or tmdbId' });
+      }
+      try {
+        return await rematchSeries(paths, id, tmdbId);
+      } catch (error) {
+        return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
+      }
+    },
+  );
+
+  app.get('/api/settings/env', async () => ({ keys: getEnvSummary() }));
+
+  app.put<{
+    Body: {
+      TMDB_API_KEY?: string;
+      OPENSUBTITLES_API_KEY?: string;
+      OPENSUBTITLES_USERNAME?: string;
+      OPENSUBTITLES_PASSWORD?: string;
+    };
+  }>('/api/settings/env', async (request, reply) => {
+    try {
+      saveEnvKeys(request.body ?? {});
+      logActivity('info', 'settings', 'Updated API keys / subtitle account settings from Admin');
+      return { ok: true, keys: getEnvSummary(), openSubtitles: getOpenSubtitlesStatus() };
+    } catch (error) {
+      return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+
+  let autoLibrary = new AutoLibraryService(paths);
+  let monitor = new DownloadMonitor(paths, (filePath) => autoLibrary.handleStableDownload(filePath));
+
+  const restartWatchers = () => {
+    monitor.stop();
+    autoLibrary.stop();
+    autoLibrary = new AutoLibraryService(paths);
+    monitor = new DownloadMonitor(paths, (filePath) => autoLibrary.handleStableDownload(filePath));
+    autoLibrary.start();
+    monitor.start();
+  };
+
+  app.get('/api/paths', async () => ({
+    environment: paths.environment,
+    mediaRoot: paths.mediaRoot,
+    movies: paths.movies,
+    tv: paths.tv,
+    downloadWatchFolders: paths.downloadWatchFolders,
+    incomingFolder: paths.downloadWatchFolders[0] ?? '',
+    completedFolder: paths.downloadWatchFolders[1] ?? '',
+    artworkCache: paths.artworkCache,
+    subtitlesCache: paths.subtitlesCache,
+    temp: paths.temp,
+    database: paths.database,
+    configFile: getLocalConfigFile(),
+  }));
+
+  app.put<{
+    Body: {
+      environment?: string;
+      incomingFolder?: string;
+      completedFolder?: string;
+      movies?: string;
+      tv?: string;
+      downloadWatchFolders?: string[];
+    };
+  }>('/api/paths', async (request, reply) => {
+    try {
+      const body = request.body ?? {};
+      let watchFolders = body.downloadWatchFolders;
+      if (!watchFolders) {
+        const incoming = (body.incomingFolder ?? paths.downloadWatchFolders[0] ?? '').trim();
+        const completed = (body.completedFolder ?? paths.downloadWatchFolders[1] ?? '').trim();
+        const extra = paths.downloadWatchFolders.slice(2);
+        watchFolders = [incoming, completed, ...extra].filter(Boolean);
+      }
+      if (!watchFolders.length) {
+        return reply.code(400).send({ error: 'At least one download watch folder (incoming or completed) is required' });
+      }
+
+      saveLocalPaths(paths, {
+        environment: body.environment?.trim() || paths.environment,
+        movies: body.movies?.trim() || paths.movies,
+        tv: body.tv?.trim() || paths.tv,
+        downloadWatchFolders: watchFolders,
+      });
+
+      ensureMediaFolders(paths);
+      setSetting('environment', paths.environment);
+      setSetting('movies_path', paths.movies);
+      setSetting('tv_path', paths.tv);
+      restartWatchers();
+
+      logActivity('info', 'settings', 'Updated folder paths from Admin and restarted download monitor', {
+        environment: paths.environment,
+        movies: paths.movies,
+        tv: paths.tv,
+        downloadWatchFolders: paths.downloadWatchFolders,
+      });
+
+      return {
+        ok: true,
+        savedTo: getLocalConfigFile(),
+        paths: {
+          environment: paths.environment,
+          movies: paths.movies,
+          tv: paths.tv,
+          downloadWatchFolders: paths.downloadWatchFolders,
+          incomingFolder: paths.downloadWatchFolders[0] ?? '',
+          completedFolder: paths.downloadWatchFolders[1] ?? '',
+        },
+      };
+    } catch (error) {
+      return reply.code(400).send({
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  });
+
+  app.post<{ Body: { initialDir?: string } }>('/api/system/browse-folder', async (request, reply) => {
+    try {
+      const selected = await browseWindowsFolder(request.body?.initialDir);
+      return { ok: true, cancelled: !selected, path: selected };
+    } catch (error) {
+      return reply.code(400).send({
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  });
+
+  // Fire TV / Fire Stick management & prod installer endpoints
+  app.get('/api/firetv', async () => {
+    const lan = getLanServerUrls(PORT);
+    const serverUrl = getConfiguredServerUrl(PORT);
+    const [adb, apk] = await Promise.all([getAdbInfo(), Promise.resolve(getApkInfo())]);
+    return {
+      serverUrl,
+      lan,
+      downloadUrl: `${serverUrl}/downloads/newflix-tv.apk`,
+      adb,
+      apk,
+      devices: listFireTvDevices(),
+    };
+  });
+
+  app.put<{ Body: { serverUrl?: string } }>('/api/firetv/server-url', async (request, reply) => {
+    try {
+      const serverUrl = saveConfiguredServerUrl(String(request.body?.serverUrl ?? ''));
+      return { ok: true, serverUrl, downloadUrl: `${serverUrl}/downloads/newflix-tv.apk` };
+    } catch (error) {
+      return reply.code(400).send({
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  });
+
+  app.post<{ Body: { id?: string; name?: string; host?: string; port?: number } }>(
+    '/api/firetv/devices',
+    async (request, reply) => {
+      try {
+        const device = upsertFireTvDevice({
+          id: request.body?.id,
+          name: request.body?.name ?? '',
+          host: request.body?.host ?? '',
+          port: request.body?.port,
+        });
+        return { ok: true, device };
+      } catch (error) {
+        return reply.code(400).send({
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>('/api/firetv/devices/:id', async (request, reply) => {
+    const deleted = deleteFireTvDevice(decodeURIComponent(request.params.id));
+    if (!deleted) return reply.code(404).send({ error: 'Device not found' });
+    return { ok: true };
+  });
+
+  app.post<{ Params: { id: string } }>('/api/firetv/devices/:id/test', async (request, reply) => {
+    const id = decodeURIComponent(request.params.id);
+    const device = listFireTvDevices().find((d) => d.id === id);
+    if (!device) return reply.code(404).send({ error: 'Device not found' });
+    try {
+      const result = await probeFireTvDevice(device);
+      return { ok: result.status === 'connected', ...result };
+    } catch (error) {
+      return reply.code(500).send({
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  });
+
+  app.post<{ Params: { id: string }; Body: { serverUrl?: string } }>(
+    '/api/firetv/devices/:id/install',
+    async (request, reply) => {
+      const id = decodeURIComponent(request.params.id);
+      const device = listFireTvDevices().find((d) => d.id === id);
+      if (!device) return reply.code(404).send({ error: 'Device not found' });
+      const serverUrl = request.body?.serverUrl?.trim() || getConfiguredServerUrl(PORT);
+      try {
+        return await installToFireTvDevice(device, serverUrl);
+      } catch (error) {
+        return reply.code(400).send({
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    },
+  );
+
+  app.post<{ Params: { id: string }; Body: { serverUrl?: string } }>(
+    '/api/firetv/devices/:id/launch',
+    async (request, reply) => {
+      const id = decodeURIComponent(request.params.id);
+      const device = listFireTvDevices().find((d) => d.id === id);
+      if (!device) return reply.code(404).send({ error: 'Device not found' });
+      const serverUrl = request.body?.serverUrl?.trim() || getConfiguredServerUrl(PORT);
+      try {
+        return await launchOnFireTvDevice(device, serverUrl);
+      } catch (error) {
+        return reply.code(400).send({
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    },
+  );
+
+  // Direct APK download endpoint (works with Fire TV "Downloader" app with zero ADB!)
+  app.get('/downloads/newflix-tv.apk', async (_request, reply) => {
+    const apkPath = resolveApkPath();
+    if (!apkPath || !existsSync(apkPath)) {
+      return reply.code(404).send({ error: 'Newflix TV APK not found on server' });
+    }
+    const stats = statSync(apkPath);
+    reply.header('Content-Type', 'application/vnd.android.package-archive');
+    reply.header('Content-Disposition', 'attachment; filename="newflix-tv.apk"');
+    reply.header('Content-Length', stats.size);
+    return reply.send(createReadStream(apkPath));
+  });
+
+  // TV / Fire TV preview API (also used later by Android + Samsung browser)
+  app.get('/api/tv/home', async () => getTvHome(paths));
+  app.get('/api/tv/downloads', async () => ({ items: await getActiveDownloads(paths) }));
+  app.get<{ Querystring: { sort?: string } }>('/api/tv/movies', async (request) =>
+    getTvMovies(request.query.sort === 'recent' ? 'recent' : 'alpha', paths),
+  );
+  app.get<{ Params: { id: string } }>('/api/tv/movies/:id', async (request, reply) => {
+    const movie = getTvMovie(Number(request.params.id));
+    if (!movie) return reply.code(404).send({ error: 'Movie not found' });
+    return movie;
+  });
+  app.post<{ Params: { id: string }; Body: { positionSeconds?: number; durationSeconds?: number } }>(
+    '/api/tv/movies/:id/progress',
+    async (request, reply) => {
+      const id = Number(request.params.id);
+      const position = Number(request.body?.positionSeconds ?? 0);
+      if (!getTvMovie(id)) return reply.code(404).send({ error: 'Movie not found' });
+      updateMovieProgress(id, position, request.body?.durationSeconds);
+      return { ok: true };
+    },
+  );
+  app.post<{ Params: { id: string }; Body: { watched?: boolean } }>(
+    '/api/tv/movies/:id/watched',
+    async (request, reply) => {
+      const id = Number(request.params.id);
+      if (!getTvMovie(id)) return reply.code(404).send({ error: 'Movie not found' });
+      setMovieWatched(id, Boolean(request.body?.watched));
+      return { ok: true, watched: Boolean(request.body?.watched) };
+    },
+  );
+  app.get('/api/tv/series', async () => getTvSeriesList(paths));
+  app.get<{ Params: { id: string } }>('/api/tv/series/:id', async (request, reply) => {
+    const series = getTvSeries(Number(request.params.id));
+    if (!series) return reply.code(404).send({ error: 'Series not found' });
+    return series;
+  });
+  app.get<{ Params: { id: string } }>('/api/tv/episodes/:id', async (request, reply) => {
+    const episode = getEpisode(Number(request.params.id));
+    if (!episode) return reply.code(404).send({ error: 'Episode not found' });
+    const series = getTvSeries(episode.seriesId);
+    return {
+      ...episode,
+      seriesTitle: series?.title ?? null,
+      posterUrl: series?.posterUrl ?? null,
+    };
+  });
+
+  app.get<{ Params: { id: string } }>('/api/tv/episodes/:id/next', async (request, reply) => {
+    const episode = getEpisode(Number(request.params.id));
+    if (!episode) return reply.code(404).send({ error: 'Episode not found' });
+    const series = getTvSeries(episode.seriesId);
+    if (!series) return { next: null };
+    const idx = series.episodes.findIndex((e) => e.id === episode.id);
+    const nextEp = idx >= 0 && idx + 1 < series.episodes.length ? series.episodes[idx + 1] : null;
+    if (!nextEp) return { next: null };
+    const code = `S${String(nextEp.season).padStart(2, '0')}E${String(nextEp.episode).padStart(2, '0')}`;
+    return {
+      next: {
+        id: nextEp.id,
+        seasonNumber: nextEp.season,
+        episodeNumber: nextEp.episode,
+        title: `${series.title} · ${code}${nextEp.title ? ` · ${nextEp.title}` : ''}`,
+        episodeTitle: nextEp.title ?? code,
+        playUrl: nextEp.playUrl,
+      },
+    };
+  });
+  app.post<{ Params: { id: string }; Body: { positionSeconds?: number; durationSeconds?: number } }>(
+    '/api/tv/episodes/:id/progress',
+    async (request, reply) => {
+      const id = Number(request.params.id);
+      if (!getEpisode(id)) return reply.code(404).send({ error: 'Episode not found' });
+      updateEpisodeProgress(id, Number(request.body?.positionSeconds ?? 0), request.body?.durationSeconds);
+      return { ok: true };
+    },
+  );
+  app.post<{ Params: { id: string }; Body: { watched?: boolean } }>(
+    '/api/tv/episodes/:id/watched',
+    async (request, reply) => {
+      const id = Number(request.params.id);
+      if (!getEpisode(id)) return reply.code(404).send({ error: 'Episode not found' });
+      setEpisodeWatched(id, Boolean(request.body?.watched));
+      return { ok: true, watched: Boolean(request.body?.watched) };
+    },
+  );
+  app.get<{ Querystring: { q?: string } }>('/api/tv/search', async (request) =>
+    searchTvCatalog(request.query.q ?? ''),
+  );
+
+  app.get<{ Params: { id: string } }>('/api/tv/movies/:id/subtitles', async (request, reply) => {
+    const id = Number(request.params.id);
+    if (!getTvMovie(id)) return reply.code(404).send({ error: 'Movie not found' });
+    return { items: listSubtitles('movie', id) };
+  });
+
+  app.get<{ Params: { id: string } }>('/api/tv/episodes/:id/subtitles', async (request, reply) => {
+    const id = Number(request.params.id);
+    if (!getEpisode(id)) return reply.code(404).send({ error: 'Episode not found' });
+    return { items: listSubtitles('episode', id) };
+  });
+
+  app.get<{ Params: { id: string } }>('/api/subtitles/:id', async (request, reply) => {
+    const filePath = getSubtitleFilePath(Number(request.params.id));
+    if (!filePath || !existsSync(filePath)) return reply.code(404).send({ error: 'Subtitle not found' });
+    const stats = statSync(filePath);
+    reply.header('Content-Type', 'text/vtt; charset=utf-8');
+    reply.header('Content-Length', stats.size);
+    reply.header('Cache-Control', 'public, max-age=3600');
+    return reply.send(createReadStream(filePath));
+  });
+
+  app.get('/api/subtitles/status', async () => getOpenSubtitlesStatus());
+  app.post('/api/subtitles/backfill', async () => backfillLibrarySubtitles(paths));
+
+  app.get<{ Params: { id: string } }>('/media/movie/:id', async (request, reply) => {
+    const filePath = getMovieFilePath(Number(request.params.id));
+    if (!filePath) return reply.code(404).send({ error: 'Movie not found' });
+    return streamMediaFile(request, reply, filePath);
+  });
+
+  app.get<{ Params: { id: string } }>('/media/episode/:id', async (request, reply) => {
+    const filePath = getEpisodeFilePath(Number(request.params.id));
+    if (!filePath) return reply.code(404).send({ error: 'Episode not found' });
+    return streamMediaFile(request, reply, filePath);
+  });
+
+  autoLibrary.start();
+  monitor.start();
+
+  const shutdown = async () => {
+    monitor.stop();
+    autoLibrary.stop();
+    await app.close();
+    process.exit(0);
+  };
+
+  process.on('SIGINT', () => {
+    void shutdown();
+  });
+  process.on('SIGTERM', () => {
+    void shutdown();
+  });
+
+  await app.listen({ port: PORT, host: HOST });
+  logActivity('info', 'system', 'Newflix Media Manager started', {
+    port: PORT,
+    host: HOST,
+    environment: paths.environment,
+  });
+
+  console.log('');
+  console.log(`Newflix admin dashboard: http://127.0.0.1:${PORT}`);
+  console.log(`Newflix TV preview:      http://127.0.0.1:${PORT}/tv/`);
+  console.log(`Watching downloads in:`);
+  for (const folder of paths.downloadWatchFolders) {
+    console.log(`  - ${folder}`);
+  }
+  console.log('Auto-organise: ON (stable downloads → movies/tv library)');
+  console.log('');
+}
+
+main().catch((error: unknown) => {
+  console.error('Failed to start Newflix Media Manager');
+  console.error(error);
+  process.exit(1);
+});

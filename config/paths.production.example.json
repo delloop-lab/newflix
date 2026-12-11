@@ -1,0 +1,15 @@
+{
+  "_comment": "Example only. Copy to paths.json on the production laptop and adjust to your real Synology drive letters or UNC paths.",
+  "environment": "production",
+  "mediaRoot": "Z:\\",
+  "movies": "Z:\\Movies",
+  "tv": "Z:\\TV",
+  "downloadWatchFolders": [
+    "Z:\\Downloads",
+    "W:\\Public\\Archived Movies"
+  ],
+  "artworkCache": "C:\\ProgramData\\newflix\\artwork",
+  "subtitlesCache": "C:\\ProgramData\\newflix\\subtitles",
+  "temp": "C:\\ProgramData\\newflix\\temp",
+  "database": "C:\\ProgramData\\newflix\\library.sqlite"
+}

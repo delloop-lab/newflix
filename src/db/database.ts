@@ -1,0 +1,95 @@
+import Database from 'better-sqlite3';
+import { mkdirSync, readFileSync, existsSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { AppPaths } from '../config/loadPaths.js';
+
+let db: Database.Database | null = null;
+
+export function getDb(): Database.Database {
+  if (!db) {
+    throw new Error('Database has not been initialised yet.');
+  }
+  return db;
+}
+
+export function initDatabase(paths: AppPaths): Database.Database {
+  const dir = path.dirname(paths.database);
+  mkdirSync(dir, { recursive: true });
+
+  db = new Database(paths.database);
+  db.pragma('foreign_keys = ON');
+  db.pragma('journal_mode = WAL');
+
+  const schemaPath = path.join(path.dirname(fileURLToPath(import.meta.url)), 'schema.sql');
+  const schema = readFileSync(schemaPath, 'utf8');
+  db.exec(schema);
+
+  seedDefaults(db, paths);
+  return db;
+}
+
+function seedDefaults(database: Database.Database, paths: AppPaths): void {
+  const upsert = database.prepare(`
+    INSERT INTO settings (key, value, updated_at)
+    VALUES (@key, @value, datetime('now'))
+    ON CONFLICT(key) DO UPDATE SET
+      value = excluded.value,
+      updated_at = datetime('now')
+  `);
+
+  const defaults: Record<string, string> = {
+    app_name: 'Newflix',
+    environment: paths.environment,
+    movies_path: paths.movies,
+    tv_path: paths.tv,
+    never_auto_delete: 'true',
+    never_overwrite: 'true',
+    never_seed: 'true',
+    require_confirmation_for_destructive: 'true',
+  };
+
+  const tx = database.transaction(() => {
+    for (const [key, value] of Object.entries(defaults)) {
+      upsert.run({ key, value });
+    }
+  });
+  tx();
+}
+
+export function logActivity(
+  level: 'info' | 'warn' | 'error',
+  category: string,
+  message: string,
+  details?: unknown,
+): void {
+  getDb()
+    .prepare(
+      `INSERT INTO activity_log (level, category, message, details)
+       VALUES (?, ?, ?, ?)`,
+    )
+    .run(level, category, message, details ? JSON.stringify(details) : null);
+}
+
+export function getSetting(key: string): string | null {
+  const row = getDb()
+    .prepare(`SELECT value FROM settings WHERE key = ?`)
+    .get(key) as { value: string } | undefined;
+  return row ? row.value : null;
+}
+
+export function setSetting(key: string, value: string): void {
+  getDb()
+    .prepare(
+      `INSERT INTO settings (key, value, updated_at)
+       VALUES (?, ?, datetime('now'))
+       ON CONFLICT(key) DO UPDATE SET
+         value = excluded.value,
+         updated_at = datetime('now')`,
+    )
+    .run(key, value);
+}
+
+export function databaseFileExists(paths: AppPaths): boolean {
+  return existsSync(paths.database);
+}

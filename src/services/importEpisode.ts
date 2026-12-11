@@ -1,0 +1,290 @@
+import { existsSync, mkdirSync, copyFileSync, statSync, unlinkSync } from 'node:fs';
+import path from 'node:path';
+import type { AppPaths } from '../config/loadPaths.js';
+import { getDb, logActivity } from '../db/database.js';
+import { isVideoFile } from './filenameParse.js';
+import { parseEpisodeFilename } from './tvFilenameParse.js';
+import {
+  searchTvShows,
+  pickBestTvMatch,
+  getTvDetails,
+  getTvEpisode,
+  downloadTvPoster,
+  downloadTvBackdrop,
+} from './tmdbTv.js';
+import {
+  relocateMediaFile,
+  isUnderDirectory,
+  cleanupDownloadReleaseFolder,
+} from './fileOrganize.js';
+import { syncSubtitlesForMedia } from './subtitles.js';
+import { ensureBrowserRemux } from './mediaCompat.js';
+
+export type EpisodeImportResult = {
+  ok: boolean;
+  seriesId?: number;
+  episodeId?: number;
+  showTitle?: string;
+  season?: number;
+  episode?: number;
+  episodeTitle?: string;
+  organisedPath?: string;
+  message: string;
+  filePath: string;
+};
+
+function seasonFolderName(season: number): string {
+  return `Season ${String(season).padStart(2, '0')}`;
+}
+
+function organisedEpisodePath(
+  tvRoot: string,
+  showTitle: string,
+  season: number,
+  episode: number,
+  episodeTitle: string | null,
+  extension: string,
+): string {
+  const showFolder = path.join(tvRoot, showTitle);
+  const seasonFolder = path.join(showFolder, seasonFolderName(season));
+  const epCode = `S${String(season).padStart(2, '0')}E${String(episode).padStart(2, '0')}`;
+  const safeEpisodeTitle = (episodeTitle ?? '')
+    .replace(/[<>:"/\\|?*]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const fileName = safeEpisodeTitle
+    ? `${showTitle} - ${epCode} - ${safeEpisodeTitle}${extension}`
+    : `${showTitle} - ${epCode}${extension}`;
+  return path.join(seasonFolder, fileName);
+}
+
+export async function importEpisodeFromFile(
+  paths: AppPaths,
+  filePath: string,
+  options: { copyIntoLibrary?: boolean; moveSource?: boolean } = {},
+): Promise<EpisodeImportResult> {
+  const copyIntoLibrary = options.copyIntoLibrary ?? true;
+  const moveSource = options.moveSource ?? false;
+
+  if (!existsSync(filePath)) {
+    return { ok: false, filePath, message: 'File does not exist' };
+  }
+  if (!isVideoFile(filePath)) {
+    return { ok: false, filePath, message: 'Not a supported video file' };
+  }
+
+  const parsed = parseEpisodeFilename(filePath);
+  if (!parsed) {
+    return { ok: false, filePath, message: 'Could not parse TV episode filename (need SxxExx)' };
+  }
+
+  const search = await searchTvShows(parsed.showTitle, parsed.year);
+  const best = pickBestTvMatch(search, parsed.showTitle, parsed.year);
+  if (!best) {
+    logActivity('warn', 'import', 'No TMDB TV match', { filePath, parsed });
+    return {
+      ok: false,
+      filePath,
+      showTitle: parsed.showTitle,
+      season: parsed.season,
+      episode: parsed.episode,
+      message: `No TMDB match for "${parsed.showTitle}"`,
+    };
+  }
+
+  const details = await getTvDetails(best.id);
+  const episodeDetails = await getTvEpisode(best.id, parsed.season, parsed.episode);
+  const genres = (details.genres ?? []).map((g) => g.name).join(', ');
+  const year = details.first_air_date ? Number(details.first_air_date.slice(0, 4)) : parsed.year;
+
+  let posterPath: string | null = null;
+  if (details.poster_path) {
+    posterPath = await downloadTvPoster(details.poster_path, paths.artworkCache, `tmdb-tv-${details.id}`);
+  }
+
+  let backdropPath: string | null = null;
+  if (details.backdrop_path) {
+    backdropPath = await downloadTvBackdrop(
+      details.backdrop_path,
+      paths.artworkCache,
+      `tmdb-tv-${details.id}`,
+    );
+  }
+
+  const extension = path.extname(filePath);
+  const targetPath = organisedEpisodePath(
+    paths.tv,
+    details.name,
+    parsed.season,
+    parsed.episode,
+    episodeDetails.name || parsed.episodeTitle,
+    extension,
+  );
+
+  let finalPath = filePath;
+  if (copyIntoLibrary && !isUnderDirectory(filePath, paths.tv)) {
+    mkdirSync(path.dirname(targetPath), { recursive: true });
+    if (existsSync(targetPath)) {
+      // Already organised — catalogue the existing file and drop the download copy.
+      finalPath = targetPath;
+      if (moveSource && path.normalize(filePath).toLowerCase() !== path.normalize(targetPath).toLowerCase()) {
+        try {
+          unlinkSync(filePath);
+        } catch {
+          /* leave download copy if locked */
+        }
+      }
+    } else {
+      finalPath = moveSource
+        ? relocateMediaFile(filePath, targetPath)
+        : (copyFileSync(filePath, targetPath), targetPath);
+    }
+  }
+
+  const stats = statSync(finalPath);
+  const db = getDb();
+
+  let series = db.prepare('SELECT id FROM series WHERE tmdb_id = ?').get(details.id) as
+    | { id: number }
+    | undefined;
+
+  if (!series) {
+    const folderPath = path.join(paths.tv, details.name);
+    const existingFolder = db.prepare('SELECT id FROM series WHERE folder_path = ?').get(folderPath) as
+      | { id: number }
+      | undefined;
+    if (existingFolder) {
+      series = existingFolder;
+      db.prepare(
+        `UPDATE series SET title = ?, sort_title = ?, year = ?, overview = ?, genres = ?, poster_path = ?, backdrop_path = ?, tmdb_id = ?, identified = 1 WHERE id = ?`,
+      ).run(
+        details.name,
+        details.name.replace(/^(The|A|An)\s+/i, ''),
+        year,
+        details.overview ?? null,
+        genres || null,
+        posterPath,
+        backdropPath,
+        details.id,
+        existingFolder.id,
+      );
+    } else {
+      const info = db
+        .prepare(
+          `INSERT INTO series (title, sort_title, year, overview, genres, poster_path, backdrop_path, tmdb_id, folder_path, identified)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+        )
+        .run(
+          details.name,
+          details.name.replace(/^(The|A|An)\s+/i, ''),
+          year,
+          details.overview ?? null,
+          genres || null,
+          posterPath,
+          backdropPath,
+          details.id,
+          folderPath,
+        );
+      series = { id: Number(info.lastInsertRowid) };
+    }
+  } else {
+    if (posterPath) {
+      db.prepare('UPDATE series SET poster_path = COALESCE(poster_path, ?) WHERE id = ?').run(
+        posterPath,
+        series.id,
+      );
+    }
+    if (backdropPath) {
+      db.prepare(
+        `UPDATE series SET backdrop_path = ?
+         WHERE id = ? AND (backdrop_path IS NULL OR backdrop_path LIKE '/%')`,
+      ).run(backdropPath, series.id);
+    }
+  }
+
+  const existingEpisode = db
+    .prepare(
+      `SELECT id FROM episodes WHERE series_id = ? AND season_number = ? AND episode_number = ? AND file_path = ?`,
+    )
+    .get(series.id, parsed.season, parsed.episode, finalPath) as { id: number } | undefined;
+
+  let episodeId: number;
+  if (existingEpisode) {
+    db.prepare(
+      `UPDATE episodes SET title = ?, overview = ?, runtime_minutes = ?, file_size = ? WHERE id = ?`,
+    ).run(
+      episodeDetails.name,
+      episodeDetails.overview ?? null,
+      episodeDetails.runtime ?? null,
+      stats.size,
+      existingEpisode.id,
+    );
+    episodeId = existingEpisode.id;
+  } else {
+    const byPath = db.prepare('SELECT id FROM episodes WHERE file_path = ?').get(finalPath) as
+      | { id: number }
+      | undefined;
+    if (byPath) {
+      episodeId = byPath.id;
+    } else {
+      const info = db
+        .prepare(
+          `INSERT INTO episodes (series_id, season_number, episode_number, title, overview, runtime_minutes, file_path, file_size)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          series.id,
+          parsed.season,
+          parsed.episode,
+          episodeDetails.name,
+          episodeDetails.overview ?? null,
+          episodeDetails.runtime ?? null,
+          finalPath,
+          stats.size,
+        );
+      episodeId = Number(info.lastInsertRowid);
+    }
+  }
+
+  await syncSubtitlesForMedia(paths, {
+    mediaType: 'episode',
+    mediaId: episodeId,
+    videoPath: finalPath,
+    alsoScanPaths: [filePath],
+    title: details.name,
+    year,
+    season: parsed.season,
+    episode: parsed.episode,
+    tmdbId: details.id,
+  });
+
+  if (moveSource && finalPath !== filePath) {
+    cleanupDownloadReleaseFolder(filePath, paths.downloadWatchFolders);
+  }
+
+  // Chrome/Silk often can't play E-AC3/AC3 — build an AAC sidecar when needed.
+  try {
+    ensureBrowserRemux(finalPath);
+  } catch {
+    /* remux optional for browser preview */
+  }
+
+  logActivity('info', 'import', `Imported TV episode ${details.name} S${parsed.season}E${parsed.episode}`, {
+    seriesId: series.id,
+    episodeId,
+    finalPath,
+  });
+
+  return {
+    ok: true,
+    seriesId: series.id,
+    episodeId,
+    showTitle: details.name,
+    season: parsed.season,
+    episode: parsed.episode,
+    episodeTitle: episodeDetails.name,
+    organisedPath: finalPath,
+    filePath,
+    message: `Imported ${details.name} S${String(parsed.season).padStart(2, '0')}E${String(parsed.episode).padStart(2, '0')} — ${episodeDetails.name}`,
+  };
+}

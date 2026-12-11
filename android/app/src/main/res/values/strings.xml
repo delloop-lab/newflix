@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Newflix</string>
+    <string name="browse_title">NEWFLIX</string>
+    <string name="settings">Server settings</string>
+    <string name="server_url">Server URL</string>
+    <string name="server_url_summary">Example: http://10.245.222.7:8787</string>
+    <string name="play">Play</string>
+    <string name="episodes">Episodes</string>
+    <string name="loading">Loading…</string>
+    <string name="error_load">Could not load library</string>
+    <string name="error_load_hint">Press Menu on the remote for Server settings. Newflix must be running on your PC.</string>
+    <string name="error_play">Could not play this title.</string>
+    <string name="empty_library">Library is empty</string>
+    <string name="retry">Retry</string>
+    <string name="open_settings">Open settings</string>
+</resources>

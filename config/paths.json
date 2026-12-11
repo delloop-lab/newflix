@@ -1,0 +1,21 @@
+{
+  "_comment": "Development paths on this machine. On the production laptop, change these folders to your Synology / mapped drives. Do not commit secrets here.",
+  "environment": "development",
+  "mediaRoot": "D:\\newflix-media",
+  "movies": "D:\\newflix-media\\movies",
+  "tv": "D:\\newflix-media\\tv",
+  "downloadWatchFolders": [
+    "D:\\newflix-media\\downloads\\incoming",
+    "D:\\newflix-media\\downloads\\completed"
+  ],
+  "artworkCache": "D:\\newflix-media\\library-artwork",
+  "subtitlesCache": "D:\\newflix-media\\subtitles",
+  "temp": "D:\\newflix-media\\temp",
+  "database": "C:\\projects\\newflix\\data\\library.sqlite",
+  "productionNotes": {
+    "moviesExample": "Z:\\Movies",
+    "tvExample": "Z:\\TV",
+    "downloadsExample": "Z:\\Downloads",
+    "howToSwitch": "Edit this file (or use the admin Settings screen later) and point each path at the Synology share on the production laptop."
+  }
+}

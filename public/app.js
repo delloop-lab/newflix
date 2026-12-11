@@ -1,0 +1,1096 @@
+const panelMeta = {
+  overview: {
+    title: 'Overview',
+    subtitle: 'Library health and recent activity',
+  },
+  library: {
+    title: 'Movie Library',
+    subtitle: 'Titles currently stored in the catalogue',
+  },
+  'tv-library': {
+    title: 'TV Library',
+    subtitle: 'Series currently stored in the catalogue',
+  },
+  queue: {
+    title: 'Processing Queue',
+    subtitle: 'Items waiting for review or processing',
+  },
+  downloads: {
+    title: 'Download Monitoring',
+    subtitle: 'Live download progress and watched folders',
+  },
+  firetv: {
+    title: 'Fire TV',
+    subtitle: 'Manage Fire Sticks, push APK updates, and auto-configure PROD server URL',
+  },
+  settings: {
+    title: 'Settings',
+    subtitle: 'Paths and safety configuration',
+  },
+  status: {
+    title: 'System Status',
+    subtitle: 'Tools, folders, and database health',
+  },
+};
+
+let latest = null;
+
+function el(id) {
+  return document.getElementById(id);
+}
+
+function badge(text, kind = '') {
+  return `<span class="badge ${kind}">${escapeHtml(text)}</span>`;
+}
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+}
+
+/** Clean title for UI: movie name only — no years, dots, or release tags. */
+function displayTitle(raw) {
+  let title = String(raw ?? '').trim();
+  if (!title) return '';
+  title = title.replace(/[._]+/g, ' ');
+  title = title.replace(/\(\s*((?:19|20)\d{2})\s*\)/g, ' ');
+  title = title.replace(/\[(?:19|20)\d{2}\]/g, ' ');
+  title = title.replace(/(?:^|[\s\-])((?:19|20)\d{2})(?=$|[\s\-])/g, ' ');
+  title = title.replace(
+    /\b(720p|1080p|2160p|480p|bluray|blu-ray|webrip|web-dl|webdl|hdtv|x264|x265|h264|h265|hevc|yify|rarbg|proper|repack)\b/gi,
+    ' ',
+  );
+  title = title.replace(/\s+/g, ' ').trim();
+  return title || String(raw ?? '').trim();
+}
+
+function statusLabel(movie) {
+  if (movie.watched) return { text: 'Watched', kind: 'ok' };
+  if (movie.resume_position_seconds > 0) return { text: 'In progress', kind: 'warn' };
+  return { text: 'Unwatched', kind: '' };
+}
+
+function seriesStatusLabel(series) {
+  const episodes = Number(series.episode_count) || 0;
+  const watched = Number(series.watched_count) || 0;
+  const inProgress = Number(series.in_progress_count) || 0;
+  if (series.watched || (episodes > 0 && watched >= episodes)) {
+    return { text: 'Watched', kind: 'ok' };
+  }
+  if (inProgress > 0 || watched > 0) return { text: 'In progress', kind: 'warn' };
+  return { text: 'Unwatched', kind: '' };
+}
+
+function movieFacts(movie) {
+  return [
+    movie.year || null,
+    movie.genres,
+    movie.runtime_minutes ? `${movie.runtime_minutes} min` : null,
+    movie.rating != null ? `★ ${movie.rating}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+function seriesFacts(series) {
+  const episodes = Number(series.episode_count) || 0;
+  const watched = Number(series.watched_count) || 0;
+  return [
+    series.year || null,
+    series.genres,
+    episodes ? `${episodes} episode${episodes === 1 ? '' : 's'}` : null,
+    episodes ? `${watched}/${episodes} watched` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+function renderPosterCard(movie, { showOverview = false, showActions = false } = {}) {
+  const status = statusLabel(movie);
+  const facts = movieFacts(movie);
+  const title = displayTitle(movie.title);
+  const poster = movie.posterUrl
+    ? `<img src="${escapeHtml(movie.posterUrl)}" alt="${escapeHtml(title)} poster" loading="lazy" />`
+    : `<div class="poster-fallback">${escapeHtml(title)}</div>`;
+  const actions = showActions
+    ? `<div class="poster-actions">
+        <button type="button" class="btn-secondary card-rematch-btn" data-kind="movie" data-id="${movie.id}" data-title="${escapeHtml(title)}" data-year="${movie.year || ''}">Fix Match</button>
+        <button type="button" class="btn-danger card-delete-btn" data-kind="movie" data-id="${movie.id}" data-title="${escapeHtml(title)}">Delete</button>
+      </div>`
+    : '';
+
+  return `
+    <article class="poster-card">
+      <div class="poster-frame">
+        <div class="poster-status">${badge(status.text, status.kind)}</div>
+        ${poster}
+      </div>
+      <div class="poster-meta">
+        <strong>${escapeHtml(title)}</strong>
+        ${facts ? `<div class="meta">${escapeHtml(facts)}</div>` : ''}
+        ${showOverview && movie.overview ? `<div class="meta">${escapeHtml(movie.overview)}</div>` : ''}
+        ${actions}
+      </div>
+    </article>`;
+}
+
+function renderSeriesCard(series, { showOverview = false, showActions = false } = {}) {
+  const status = seriesStatusLabel(series);
+  const facts = seriesFacts(series);
+  const title = displayTitle(series.title);
+  const poster = series.posterUrl
+    ? `<img src="${escapeHtml(series.posterUrl)}" alt="${escapeHtml(title)} poster" loading="lazy" />`
+    : `<div class="poster-fallback">${escapeHtml(title)}</div>`;
+  const actions = showActions
+    ? `<div class="poster-actions">
+        <button type="button" class="btn-secondary card-rematch-btn" data-kind="series" data-id="${series.id}" data-title="${escapeHtml(title)}" data-year="${series.year || ''}">Fix Match</button>
+        <button type="button" class="btn-danger card-delete-btn" data-kind="series" data-id="${series.id}" data-title="${escapeHtml(title)}">Delete</button>
+      </div>`
+    : '';
+
+  return `
+    <article class="poster-card">
+      <div class="poster-frame">
+        <div class="poster-status">${badge(status.text, status.kind)}</div>
+        ${poster}
+      </div>
+      <div class="poster-meta">
+        <strong>${escapeHtml(title)}</strong>
+        ${facts ? `<div class="meta">${escapeHtml(facts)}</div>` : ''}
+        ${showOverview && series.overview ? `<div class="meta">${escapeHtml(series.overview)}</div>` : ''}
+        ${actions}
+      </div>
+    </article>`;
+}
+
+function setActivePanel(name) {
+  document.querySelectorAll('.nav-item').forEach((button) => {
+    button.classList.toggle('active', button.dataset.panel === name);
+  });
+  document.querySelectorAll('.panel').forEach((panel) => {
+    panel.classList.toggle('active', panel.id === `panel-${name}`);
+  });
+  el('panel-title').textContent = panelMeta[name].title;
+  el('panel-subtitle').textContent = panelMeta[name].subtitle;
+}
+
+function renderOverview(data) {
+  const stats = [
+    ['Movies', data.counts.movies],
+    ['TV series', data.counts.series],
+    ['Queue attention', data.counts.queueNeedingAttention],
+    ['Errors logged', data.counts.errors],
+  ];
+
+  el('stat-grid').innerHTML = stats
+    .map(
+      ([label, value]) => `
+      <div class="stat">
+        <div class="label">${escapeHtml(label)}</div>
+        <div class="value">${escapeHtml(value)}</div>
+      </div>`,
+    )
+    .join('');
+
+  if (!data.recentMovies.length) {
+    el('recent-movies').innerHTML =
+      '<div class="empty">No movies in the catalogue yet. Drop files into the movies folder or wait for a completed download.</div>';
+  } else {
+    el('recent-movies').innerHTML = data.recentMovies.map((movie) => renderPosterCard(movie)).join('');
+  }
+
+  if (!data.recentActivity.length) {
+    el('recent-activity').innerHTML = '<div class="empty">No activity yet.</div>';
+  } else {
+    el('recent-activity').innerHTML = data.recentActivity
+      .map(
+        (item) => `
+        <div class="row">
+          <div>
+            <strong>${escapeHtml(item.category)}</strong> — ${escapeHtml(item.message)}
+            <div class="meta">${escapeHtml(item.created_at)}</div>
+          </div>
+          ${badge(item.level, item.level === 'error' ? 'danger' : item.level === 'warn' ? 'warn' : 'ok')}
+        </div>`,
+      )
+      .join('');
+  }
+}
+
+function bindLibraryCardActions(container) {
+  container.querySelectorAll('.card-delete-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      openDeleteModal(btn.dataset.kind, Number(btn.dataset.id), btn.dataset.title || '');
+    });
+  });
+  container.querySelectorAll('.card-rematch-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      openRematchModal(
+        btn.dataset.kind,
+        Number(btn.dataset.id),
+        btn.dataset.title || '',
+        btn.dataset.year || '',
+      );
+    });
+  });
+}
+
+function renderLibrary(data) {
+  const mount = el('movie-table');
+  if (!data.recentMovies.length) {
+    mount.innerHTML =
+      '<div class="empty">Catalogue is empty. Drop files into movies or wait for completed downloads.</div>';
+    return;
+  }
+
+  mount.innerHTML = data.recentMovies
+    .map((movie) => renderPosterCard(movie, { showOverview: true, showActions: true }))
+    .join('');
+  bindLibraryCardActions(mount);
+}
+
+function renderTvLibrary(data) {
+  const mount = el('series-table');
+  const series = data.seriesLibrary || [];
+  if (!series.length) {
+    mount.innerHTML =
+      '<div class="empty">No TV series in the catalogue yet. Finished episode downloads will appear here after import.</div>';
+    return;
+  }
+
+  mount.innerHTML = series
+    .map((item) => renderSeriesCard(item, { showOverview: true, showActions: true }))
+    .join('');
+  bindLibraryCardActions(mount);
+}
+
+function queueBadgeKind(status) {
+  if (status === 'error') return 'danger';
+  if (status === 'review' || status === 'processing') return 'warn';
+  if (status === 'done') return 'ok';
+  return '';
+}
+
+function renderQueue(data) {
+  if (!data.queueItems.length) {
+    el('queue-table').innerHTML =
+      '<div class="empty">Queue is empty. When a download finishes and the file stops growing, it will appear here for review.</div>';
+    return;
+  }
+
+  el('queue-table').innerHTML = data.queueItems
+    .map((item) => {
+      const actionable = ['pending', 'review', 'error', 'processing'].includes(item.status);
+      const actions = actionable
+        ? `<div class="queue-actions">
+             <button type="button" class="btn-tiny" data-queue-action="approve" data-queue-id="${item.id}">Approve</button>
+             <button type="button" class="btn-tiny" data-queue-action="retry" data-queue-id="${item.id}">Retry</button>
+             <button type="button" class="btn-tiny btn-tiny-muted" data-queue-action="dismiss" data-queue-id="${item.id}">Dismiss</button>
+           </div>`
+        : '';
+      return `
+      <div class="row queue-row">
+        <div>
+          <strong>${escapeHtml(item.title_guess || 'Unknown title')}</strong>
+          <div class="meta">${escapeHtml(item.source_path)}</div>
+          ${item.error_message ? `<div class="meta">${escapeHtml(item.error_message)}</div>` : ''}
+          ${actions}
+        </div>
+        ${badge(item.status, queueBadgeKind(item.status))}
+      </div>`;
+    })
+    .join('');
+
+  el('queue-table').querySelectorAll('[data-queue-action]').forEach((button) => {
+    button.addEventListener('click', () => {
+      void runQueueAction(button.dataset.queueAction, Number(button.dataset.queueId), button);
+    });
+  });
+}
+
+async function runQueueAction(action, id, button) {
+  if (!action || !Number.isFinite(id)) return;
+  const original = button.textContent;
+  button.disabled = true;
+  button.textContent = '…';
+  try {
+    const response = await fetch(`/api/queue/${id}/${action}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok || payload.ok === false) {
+      throw new Error(payload.message || payload.error || `Queue ${action} failed`);
+    }
+    await refresh();
+  } catch (error) {
+    alert(error instanceof Error ? error.message : String(error));
+    button.disabled = false;
+    button.textContent = original;
+  }
+}
+
+async function scanLibraryFolders() {
+  const status = el('scan-library-status');
+  const button = el('scan-library-btn');
+  button.disabled = true;
+  status.textContent = 'Scanning…';
+  try {
+    const response = await fetch('/api/library/scan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || 'Library scan failed');
+    status.textContent = `Imported ${payload.imported}, failed ${payload.failed}, remaining ${payload.skipped} (scanned ${payload.scanned})`;
+    await refresh();
+  } catch (error) {
+    status.textContent = error instanceof Error ? error.message : String(error);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function renderActiveDownloads(items = []) {
+  const mount = el('active-downloads');
+  if (!mount) return;
+
+  if (!items.length) {
+    mount.innerHTML =
+      '<div class="empty">No videos downloading right now. New files in incoming/completed will show here with a progress bar.</div>';
+    return;
+  }
+
+  mount.innerHTML = items
+    .map((item) => {
+      const percent = Math.max(0, Math.min(100, Math.round(Number(item.progressPercent) || 0)));
+      const title = displayTitle(item.title) || 'Downloading';
+      const statusText = item.status === 'finalizing' ? 'Finalizing' : 'Downloading';
+      const poster = item.posterUrl
+        ? `<img class="download-thumb" src="${escapeHtml(item.posterUrl)}" alt="" loading="lazy" />`
+        : `<div class="download-thumb download-thumb-fallback">${escapeHtml(title.slice(0, 1))}</div>`;
+      return `
+        <div class="row download-row">
+          ${poster}
+          <div class="download-copy">
+            <strong>${escapeHtml(title)}</strong>
+            <div class="meta">${escapeHtml(item.subtitle || '')}</div>
+            <div class="meta">${escapeHtml(item.filePath || '')}</div>
+            <div class="download-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}">
+              <div class="download-progress-track">
+                <div class="download-progress-fill" style="width:${percent}%"></div>
+              </div>
+              <span class="download-progress-label">${percent}%</span>
+            </div>
+          </div>
+          ${badge(statusText, item.growing ? 'warn' : 'ok')}
+        </div>`;
+    })
+    .join('');
+}
+
+function renderDownloads(data) {
+  renderActiveDownloads(data.activeDownloads || []);
+  const downloadFolders = data.folders.filter((folder) => folder.key.startsWith('download'));
+  el('download-folders').innerHTML = downloadFolders
+    .map(
+      (folder) => `
+      <div class="row">
+        <div>
+          <strong>${escapeHtml(folder.path)}</strong>
+          <div class="meta">${folder.fileCount ?? 0} file(s) at top level</div>
+        </div>
+        ${badge(folder.exists ? 'Online' : 'Missing', folder.exists ? 'ok' : 'danger')}
+      </div>`,
+    )
+    .join('');
+}
+
+function renderOpenSubtitles(data) {
+  const mount = el('opensubtitles-status');
+  if (!mount) return;
+  const status = data.openSubtitles || {
+    configured: false,
+    message: 'OpenSubtitles status unavailable',
+  };
+  mount.innerHTML = `
+    <div class="row">
+      <div>
+        <strong>OpenSubtitles</strong>
+        <div class="meta">${escapeHtml(status.message)}</div>
+        <div class="meta">Get a free API consumer key at opensubtitles.com/en/consumers and put it in <code>.env</code> as OPENSUBTITLES_API_KEY, then restart the server.</div>
+      </div>
+      ${badge(status.configured ? 'Configured' : 'Not configured', status.configured ? 'ok' : 'warn')}
+    </div>`;
+}
+
+let pathsFormLoaded = false;
+let pathsFormDirty = false;
+let fireTvUrlLoaded = false;
+let fireTvUrlDirty = false;
+
+function formatBytes(bytes) {
+  if (bytes == null || !Number.isFinite(Number(bytes))) return 'n/a';
+  const n = Number(bytes);
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${n} B`;
+}
+
+function renderSettings(data) {
+  renderOpenSubtitles(data);
+
+  if (data.pathsConfig && (!pathsFormLoaded || !pathsFormDirty)) {
+    const incomingInput = el('path-incoming');
+    const completedInput = el('path-completed');
+    const moviesInput = el('path-movies');
+    const tvInput = el('path-tv');
+    const envSelect = el('path-environment');
+    if (incomingInput) incomingInput.value = data.pathsConfig.incomingFolder || '';
+    if (completedInput) completedInput.value = data.pathsConfig.completedFolder || '';
+    if (moviesInput) moviesInput.value = data.pathsConfig.movies || '';
+    if (tvInput) tvInput.value = data.pathsConfig.tv || '';
+    if (envSelect) envSelect.value = data.pathsConfig.environment === 'production' ? 'production' : 'development';
+    pathsFormLoaded = true;
+  }
+
+  const rows = data.folders.map(
+    (folder) => `
+    <div class="row">
+      <div>
+        <strong>${escapeHtml(folder.key)}</strong>
+        <div class="meta">${escapeHtml(folder.path)}</div>
+      </div>
+      ${badge(folder.exists ? 'Found' : 'Missing', folder.exists ? 'ok' : 'danger')}
+    </div>`,
+  );
+
+  rows.push(`
+    <div class="row">
+      <div>
+        <strong>database</strong>
+        <div class="meta">${escapeHtml(data.database.path)}</div>
+      </div>
+      ${badge(data.database.exists ? 'Ready' : 'Missing', data.database.exists ? 'ok' : 'danger')}
+    </div>`);
+
+  el('settings-paths').innerHTML = rows.join('');
+}
+
+function renderFireTv(firetv) {
+  if (!firetv) return;
+  const urlInput = el('firetv-server-url');
+  if (urlInput && (!fireTvUrlLoaded || !fireTvUrlDirty)) {
+    urlInput.value = firetv.serverUrl || '';
+    fireTvUrlLoaded = true;
+  }
+
+  const hints = el('firetv-lan-hints');
+  if (hints) {
+    const candidates = firetv.lan?.candidates || [];
+    if (candidates.length) {
+      hints.innerHTML =
+        'Detected on this PC: ' +
+        candidates
+          .map(
+            (c) =>
+              `<button type="button" class="lan-chip" data-url="${escapeHtml(c.url)}">${escapeHtml(c.name)}: ${escapeHtml(c.url)}</button>`,
+          )
+          .join('');
+      hints.querySelectorAll('.lan-chip').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (urlInput) {
+            urlInput.value = btn.dataset.url || '';
+            fireTvUrlDirty = true;
+          }
+        });
+      });
+    } else {
+      hints.textContent = 'Enter this PC’s LAN IP and port (e.g. http://192.168.1.50:8787).';
+    }
+  }
+
+  const statusList = el('firetv-status-list');
+  if (statusList) {
+    const adb = firetv.adb || { available: false };
+    const apk = firetv.apk || { available: false };
+    statusList.innerHTML = `
+      <div class="row">
+        <div>
+          <strong>ADB tool</strong>
+          <div class="meta">${escapeHtml(adb.available ? `${adb.version} (${adb.path})` : 'ADB not found. Place platform-tools in tools/platform-tools/ or install Android SDK.')}</div>
+        </div>
+        ${badge(adb.available ? 'Ready' : 'Missing', adb.available ? 'ok' : 'danger')}
+      </div>
+      <div class="row">
+        <div>
+          <strong>Pre-built Newflix TV APK</strong>
+          <div class="meta">${escapeHtml(apk.available ? `${apk.path} (${formatBytes(apk.sizeBytes)})` : 'APK not built yet — run Gradle or copy dist/newflix-tv.apk')}</div>
+        </div>
+        ${badge(apk.available ? 'Ready' : 'Missing', apk.available ? 'ok' : 'danger')}
+      </div>
+      <div class="row">
+        <div>
+          <strong>Direct APK URL (Fire TV Downloader app)</strong>
+          <div class="meta"><code>${escapeHtml(firetv.downloadUrl || '')}</code></div>
+        </div>
+        ${badge(apk.available ? 'Online' : 'Unavailable', apk.available ? 'ok' : 'warn')}
+      </div>
+    `;
+  }
+
+  const devicesMount = el('firetv-devices');
+  if (!devicesMount) return;
+  const devices = firetv.devices || [];
+  if (!devices.length) {
+    devicesMount.innerHTML =
+      '<div class="empty">No Fire Sticks saved yet. Add your Fire Stick IP above to push Newflix in one click.</div>';
+    return;
+  }
+
+  devicesMount.innerHTML = devices
+    .map((d) => {
+      const statusKind =
+        d.lastStatus === 'connected' ? 'ok' : d.lastStatus === 'unauthorized' ? 'warn' : d.lastStatus === 'offline' ? 'danger' : '';
+      const statusLabel =
+        d.lastStatus === 'connected'
+          ? `Connected${d.lastModel ? ` · ${d.lastModel}` : ''}`
+          : d.lastStatus === 'unauthorized'
+            ? 'Approve on TV'
+            : d.lastStatus === 'offline'
+              ? 'Offline'
+              : 'Not tested';
+      const installedMeta = d.lastInstalledAt
+        ? ` · Last installed ${new Date(d.lastInstalledAt).toLocaleString()}`
+        : '';
+      return `
+        <div class="row">
+          <div>
+            <strong>${escapeHtml(d.name)}</strong>
+            <div class="meta">${escapeHtml(d.host)}:${escapeHtml(d.port)}${escapeHtml(installedMeta)}</div>
+            ${d.lastMessage ? `<div class="meta">${escapeHtml(d.lastMessage)}</div>` : ''}
+          </div>
+          <div class="device-actions">
+            ${badge(statusLabel, statusKind)}
+            <button type="button" class="btn-secondary firetv-act-btn" data-action="test" data-id="${escapeHtml(d.id)}">Test</button>
+            <button type="button" class="firetv-act-btn" data-action="install" data-id="${escapeHtml(d.id)}">Install &amp; Configure</button>
+            <button type="button" class="btn-secondary firetv-act-btn" data-action="launch" data-id="${escapeHtml(d.id)}">Launch</button>
+            <button type="button" class="btn-danger firetv-act-btn" data-action="delete" data-id="${escapeHtml(d.id)}">Remove</button>
+          </div>
+        </div>`;
+    })
+    .join('');
+
+  devicesMount.querySelectorAll('.firetv-act-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      void handleFireTvDeviceAction(btn.dataset.action, btn.dataset.id, btn);
+    });
+  });
+}
+
+async function handleFireTvDeviceAction(action, id, button) {
+  const status = el('firetv-add-status');
+  const encodedId = encodeURIComponent(id);
+  const serverUrl = el('firetv-server-url')?.value?.trim() || '';
+
+  if (action === 'delete') {
+    if (!confirm('Remove this Fire Stick from the list?')) return;
+  }
+
+  button.disabled = true;
+  if (status) {
+    status.textContent =
+      action === 'install'
+        ? 'Connecting via ADB, installing APK, and configuring server URL (may take 15–30s)…'
+        : action === 'test'
+          ? 'Testing ADB connection…'
+          : action === 'launch'
+            ? 'Launching Newflix on Fire Stick…'
+            : 'Removing…';
+  }
+
+  try {
+    let response;
+    if (action === 'delete') {
+      response = await fetch(`/api/firetv/devices/${encodedId}`, { method: 'DELETE' });
+    } else {
+      response = await fetch(`/api/firetv/devices/${encodedId}/${action}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ serverUrl }),
+      });
+    }
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || `${action} failed`);
+    if (status) status.textContent = payload.message || 'Done.';
+    await refresh();
+  } catch (error) {
+    if (status) status.textContent = error instanceof Error ? error.message : String(error);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function renderStatus(data) {
+  el('system-tools').innerHTML = `
+    <div class="row">
+      <div><strong>FFmpeg</strong><div class="meta">${escapeHtml(data.tools.ffmpeg.version || 'Not found')}</div></div>
+      ${badge(data.tools.ffmpeg.available ? 'Available' : 'Missing', data.tools.ffmpeg.available ? 'ok' : 'danger')}
+    </div>
+    <div class="row">
+      <div><strong>FFprobe</strong><div class="meta">${escapeHtml(data.tools.ffprobe.version || 'Not found')}</div></div>
+      ${badge(data.tools.ffprobe.available ? 'Available' : 'Missing', data.tools.ffprobe.available ? 'ok' : 'danger')}
+    </div>
+    <div class="row">
+      <div><strong>Database size</strong><div class="meta">${escapeHtml(data.database.path)}</div></div>
+      ${badge(data.database.sizeBytes != null ? `${data.database.sizeBytes} bytes` : 'n/a')}
+    </div>
+    <div class="row">
+      <div><strong>Environment</strong><div class="meta">Change folders in config/paths.json for production</div></div>
+      ${badge(data.environment)}
+    </div>
+  `;
+
+  el('folder-health').innerHTML = data.folders
+    .map(
+      (folder) => `
+      <div class="row">
+        <div>
+          <strong>${escapeHtml(folder.key)}</strong>
+          <div class="meta">${escapeHtml(folder.path)}</div>
+        </div>
+        ${badge(folder.exists ? 'OK' : 'Missing', folder.exists ? 'ok' : 'danger')}
+      </div>`,
+    )
+    .join('');
+}
+
+function closeAdminModal() {
+  const modal = el('admin-modal');
+  if (modal) modal.hidden = true;
+}
+
+function openAdminModal(title, bodyHtml) {
+  const modal = el('admin-modal');
+  if (!modal) return;
+  el('modal-title').textContent = title;
+  el('modal-body').innerHTML = bodyHtml;
+  modal.hidden = false;
+}
+
+function openDeleteModal(kind, id, title) {
+  const label = kind === 'series' ? 'TV series' : 'movie';
+  openAdminModal(
+    `Delete ${label}`,
+    `
+      <p>Remove <strong>${escapeHtml(title)}</strong> from the Newflix catalogue?</p>
+      <label class="checkbox-row">
+        <input id="modal-delete-files" type="checkbox" />
+        <span>Also permanently delete the video file(s) from disk</span>
+      </label>
+      <div class="queue-toolbar" style="margin-bottom: 0;">
+        <button id="modal-confirm-delete" type="button" class="btn-danger">Delete ${label}</button>
+        <button id="modal-cancel-delete" type="button" class="btn-secondary">Cancel</button>
+        <span id="modal-status" class="muted"></span>
+      </div>
+    `,
+  );
+  el('modal-cancel-delete')?.addEventListener('click', closeAdminModal);
+  el('modal-confirm-delete')?.addEventListener('click', async () => {
+    const deleteFiles = Boolean(el('modal-delete-files')?.checked);
+    const btn = el('modal-confirm-delete');
+    const status = el('modal-status');
+    btn.disabled = true;
+    status.textContent = 'Deleting…';
+    try {
+      const endpoint = kind === 'series' ? `/api/series/${id}` : `/api/movies/${id}`;
+      const response = await fetch(`${endpoint}?deleteFiles=${deleteFiles ? 'true' : 'false'}`, {
+        method: 'DELETE',
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || 'Delete failed');
+      closeAdminModal();
+      await refresh();
+    } catch (error) {
+      status.textContent = error instanceof Error ? error.message : String(error);
+      btn.disabled = false;
+    }
+  });
+}
+
+function openRematchModal(kind, id, currentTitle, currentYear) {
+  const label = kind === 'series' ? 'TV series' : 'movie';
+  openAdminModal(
+    `Fix TMDB match — ${currentTitle}`,
+    `
+      <form id="modal-tmdb-form" class="inline-form" style="grid-template-columns: 1fr 110px auto;">
+        <div class="form-field">
+          <label for="modal-tmdb-q">Search TMDB ${label}</label>
+          <input id="modal-tmdb-q" type="text" value="${escapeHtml(currentTitle)}" required />
+        </div>
+        <div class="form-field">
+          <label for="modal-tmdb-year">Year</label>
+          <input id="modal-tmdb-year" type="number" value="${escapeHtml(currentYear)}" placeholder="Any" />
+        </div>
+        <div class="form-field form-field-btn">
+          <button type="submit">Search</button>
+        </div>
+      </form>
+      <div id="modal-tmdb-status" class="muted form-hint" style="margin-top: 8px;"></div>
+      <div id="modal-tmdb-results" class="list" style="margin-top: 8px;"></div>
+    `,
+  );
+
+  const runSearch = async () => {
+    const q = el('modal-tmdb-q')?.value?.trim() || '';
+    const year = el('modal-tmdb-year')?.value?.trim() || '';
+    const status = el('modal-tmdb-status');
+    const resultsMount = el('modal-tmdb-results');
+    if (!q) return;
+    status.textContent = 'Searching TMDB…';
+    resultsMount.innerHTML = '';
+    try {
+      const params = new URLSearchParams({ kind, q });
+      if (year) params.set('year', year);
+      const response = await fetch(`/api/tmdb/search?${params.toString()}`);
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || 'TMDB search failed');
+      const items = payload.items || [];
+      status.textContent = items.length ? `Found ${items.length} result(s)` : 'No TMDB matches found. Try adjusting the title or clearing the year.';
+      resultsMount.innerHTML = items
+        .map(
+          (item) => `
+          <div class="tmdb-result">
+            ${
+              item.posterUrl
+                ? `<img src="${escapeHtml(item.posterUrl)}" alt="" loading="lazy" />`
+                : `<div class="download-thumb download-thumb-fallback">?</div>`
+            }
+            <div>
+              <strong>${escapeHtml(item.title)}${item.year ? ` (${escapeHtml(item.year)})` : ''}</strong>
+              <div class="meta">TMDB #${escapeHtml(item.tmdbId)}</div>
+              ${item.overview ? `<div class="meta">${escapeHtml(item.overview.slice(0, 140))}${item.overview.length > 140 ? '…' : ''}</div>` : ''}
+            </div>
+            <button type="button" class="apply-tmdb-btn" data-tmdb="${item.tmdbId}">Use Match</button>
+          </div>`,
+        )
+        .join('');
+
+      resultsMount.querySelectorAll('.apply-tmdb-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const tmdbId = Number(btn.dataset.tmdb);
+          btn.disabled = true;
+          status.textContent = 'Downloading artwork and updating metadata…';
+          try {
+            const endpoint = kind === 'series' ? `/api/series/${id}/rematch` : `/api/movies/${id}/rematch`;
+            const res = await fetch(endpoint, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ tmdbId }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Rematch failed');
+            closeAdminModal();
+            await refresh();
+          } catch (error) {
+            status.textContent = error instanceof Error ? error.message : String(error);
+            btn.disabled = false;
+          }
+        });
+      });
+    } catch (error) {
+      status.textContent = error instanceof Error ? error.message : String(error);
+    }
+  };
+
+  el('modal-tmdb-form')?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void runSearch();
+  });
+  void runSearch();
+}
+
+let envFormLoaded = false;
+let envFormDirty = false;
+
+function renderEnvSettings(envData) {
+  const keys = envData?.keys;
+  if (!keys) return;
+  if (el('env-tmdb-status')) {
+    el('env-tmdb-status').textContent = keys.TMDB_API_KEY?.configured
+      ? `(set: ${keys.TMDB_API_KEY.preview})`
+      : '(not set)';
+  }
+  if (el('env-os-key-status')) {
+    el('env-os-key-status').textContent = keys.OPENSUBTITLES_API_KEY?.configured
+      ? `(set: ${keys.OPENSUBTITLES_API_KEY.preview})`
+      : '(not set)';
+  }
+  if (el('env-os-pass-status')) {
+    el('env-os-pass-status').textContent = keys.OPENSUBTITLES_PASSWORD?.configured ? '(set)' : '';
+  }
+  const userInput = el('env-os-user');
+  if (userInput && (!envFormLoaded || !envFormDirty)) {
+    userInput.value = keys.OPENSUBTITLES_USERNAME?.value || '';
+    envFormLoaded = true;
+  }
+}
+
+function renderAll(data) {
+  latest = data;
+  el('env-label').textContent = `${data.environment} · ${data.appName}`;
+  renderOverview(data);
+  renderLibrary(data);
+  renderTvLibrary(data);
+  renderQueue(data);
+  renderDownloads(data);
+  renderFireTv(data.firetv);
+  renderSettings(data);
+  renderEnvSettings(data.envSettings);
+  renderStatus(data);
+}
+
+async function refresh() {
+  const [overviewResponse, downloadsResponse, pathsResponse, firetvResponse, envResponse] = await Promise.all([
+    fetch('/api/overview'),
+    fetch('/api/tv/downloads'),
+    fetch('/api/paths'),
+    fetch('/api/firetv'),
+    fetch('/api/settings/env'),
+  ]);
+  if (!overviewResponse.ok) {
+    throw new Error(`Overview request failed (${overviewResponse.status})`);
+  }
+  const data = await overviewResponse.json();
+  let activeDownloads = [];
+  if (downloadsResponse.ok) {
+    const downloads = await downloadsResponse.json();
+    activeDownloads = downloads.items || [];
+  }
+  const pathsConfig = pathsResponse.ok ? await pathsResponse.json() : null;
+  const firetv = firetvResponse.ok ? await firetvResponse.json() : null;
+  const envSettings = envResponse.ok ? await envResponse.json() : null;
+  renderAll({ ...data, activeDownloads, pathsConfig, firetv, envSettings });
+}
+
+document.querySelectorAll('.nav-item').forEach((button) => {
+  button.addEventListener('click', () => setActivePanel(button.dataset.panel));
+});
+
+el('refresh-btn').addEventListener('click', () => {
+  refresh().catch((error) => {
+    alert(error.message);
+  });
+});
+
+el('scan-library-btn')?.addEventListener('click', () => {
+  void scanLibraryFolders();
+});
+
+el('fetch-subs-btn')?.addEventListener('click', () => {
+  void fetchEnglishSubtitles();
+});
+
+el('modal-close-btn')?.addEventListener('click', closeAdminModal);
+el('admin-modal')?.addEventListener('click', (event) => {
+  if (event.target === el('admin-modal')) closeAdminModal();
+});
+
+el('env-os-user')?.addEventListener('input', () => {
+  envFormDirty = true;
+});
+
+el('env-form')?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const status = el('save-env-status');
+  const btn = el('save-env-btn');
+  const payload = {};
+  const tmdb = el('env-tmdb')?.value?.trim();
+  const osKey = el('env-os-key')?.value?.trim();
+  const osUser = el('env-os-user')?.value?.trim();
+  const osPass = el('env-os-pass')?.value?.trim();
+  if (tmdb) payload.TMDB_API_KEY = tmdb;
+  if (osKey) payload.OPENSUBTITLES_API_KEY = osKey;
+  if (osUser !== undefined) payload.OPENSUBTITLES_USERNAME = osUser;
+  if (osPass) payload.OPENSUBTITLES_PASSWORD = osPass;
+
+  if (btn) btn.disabled = true;
+  if (status) status.textContent = 'Saving API keys…';
+  try {
+    const response = await fetch('/api/settings/env', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Failed to save API keys');
+    if (el('env-tmdb')) el('env-tmdb').value = '';
+    if (el('env-os-key')) el('env-os-key').value = '';
+    if (el('env-os-pass')) el('env-os-pass').value = '';
+    envFormDirty = false;
+    if (status) status.textContent = 'Saved to .env and applied live!';
+    await refresh();
+  } catch (error) {
+    if (status) status.textContent = error instanceof Error ? error.message : String(error);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
+['path-incoming', 'path-completed', 'path-movies', 'path-tv', 'path-environment'].forEach((id) => {
+  el(id)?.addEventListener('input', () => {
+    pathsFormDirty = true;
+  });
+  el(id)?.addEventListener('change', () => {
+    pathsFormDirty = true;
+  });
+});
+
+document.querySelectorAll('.browse-folder-btn').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    const targetId = btn.dataset.target;
+    const input = targetId ? el(targetId) : null;
+    const status = el('save-paths-status');
+    btn.disabled = true;
+    if (status) status.textContent = 'Opening folder picker on this PC…';
+    try {
+      const response = await fetch('/api/system/browse-folder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ initialDir: input?.value?.trim() || '' }),
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || 'Folder picker failed');
+      if (payload.path && input) {
+        input.value = payload.path;
+        pathsFormDirty = true;
+        if (status) status.textContent = `Selected: ${payload.path} (click Save & Apply Folders to activate)`;
+      } else if (status) {
+        status.textContent = 'Folder selection cancelled.';
+      }
+    } catch (error) {
+      if (status) status.textContent = error instanceof Error ? error.message : String(error);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+});
+
+el('paths-form')?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const status = el('save-paths-status');
+  const btn = el('save-paths-btn');
+  if (btn) btn.disabled = true;
+  if (status) status.textContent = 'Saving folders and restarting download watcher…';
+  try {
+    const response = await fetch('/api/paths', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        incomingFolder: el('path-incoming')?.value?.trim(),
+        completedFolder: el('path-completed')?.value?.trim(),
+        movies: el('path-movies')?.value?.trim(),
+        tv: el('path-tv')?.value?.trim(),
+        environment: el('path-environment')?.value || 'development',
+      }),
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || 'Failed to save paths');
+    pathsFormDirty = false;
+    if (status) status.textContent = `Saved to ${payload.savedTo} and applied live!`;
+    await refresh();
+  } catch (error) {
+    if (status) status.textContent = error instanceof Error ? error.message : String(error);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
+el('firetv-server-url')?.addEventListener('input', () => {
+  fireTvUrlDirty = true;
+});
+
+el('firetv-save-url-btn')?.addEventListener('click', async () => {
+  const status = el('firetv-add-status');
+  const btn = el('firetv-save-url-btn');
+  const serverUrl = el('firetv-server-url')?.value?.trim() || '';
+  if (btn) btn.disabled = true;
+  try {
+    const response = await fetch('/api/firetv/server-url', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ serverUrl }),
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || 'Could not save server URL');
+    fireTvUrlDirty = false;
+    if (status) status.textContent = `Saved Fire TV server URL: ${payload.serverUrl}`;
+    await refresh();
+  } catch (error) {
+    if (status) status.textContent = error instanceof Error ? error.message : String(error);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
+el('firetv-add-form')?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const status = el('firetv-add-status');
+  const name = el('firetv-name')?.value?.trim() || '';
+  const host = el('firetv-host')?.value?.trim() || '';
+  const port = Number(el('firetv-port')?.value) || 5555;
+  if (status) status.textContent = 'Adding Fire Stick…';
+  try {
+    const response = await fetch('/api/firetv/devices', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, host, port }),
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || 'Failed to add Fire Stick');
+    if (el('firetv-name')) el('firetv-name').value = '';
+    if (el('firetv-host')) el('firetv-host').value = '';
+    if (status) status.textContent = `Added ${payload.device.name} (${payload.device.host}:${payload.device.port}). Click Test or Install & Configure.`;
+    await refresh();
+  } catch (error) {
+    if (status) status.textContent = error instanceof Error ? error.message : String(error);
+  }
+});
+
+async function fetchEnglishSubtitles() {
+  const status = el('fetch-subs-status');
+  const button = el('fetch-subs-btn');
+  button.disabled = true;
+  status.textContent = 'Fetching…';
+  try {
+    const response = await fetch('/api/subtitles/backfill', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || 'Subtitle fetch failed');
+    const os = payload.openSubtitles;
+    status.textContent = `Movies with subs: ${payload.movies}, episodes: ${payload.episodes}. ${os?.message || ''}`;
+    await refresh();
+  } catch (error) {
+    status.textContent = error instanceof Error ? error.message : String(error);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+refresh().catch((error) => {
+  el('stat-grid').innerHTML = `<div class="empty">Could not load dashboard: ${escapeHtml(error.message)}</div>`;
+});
+
+setInterval(() => {
+  refresh().catch(() => {
+    /* keep last good view if refresh fails briefly */
+  });
+}, 8000);

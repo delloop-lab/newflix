@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Newflix TV</title>
+    <link rel="stylesheet" href="/tv/styles.css" />
+  </head>
+  <body>
+    <div id="splash" class="splash" aria-hidden="false">
+      <div class="splash-mark-wrap">
+        <img class="splash-mark" src="/newflix_logo.png" alt="Newflix" />
+      </div>
+      <p id="splash-hint" class="splash-hint" hidden>Press any key or click to start</p>
+      <!-- Source asset is newflix_sound.mp3; app plays it reversed via Web Audio -->
+      <audio id="intro-audio" src="/sounds/newflix_sound.mp3" preload="auto"></audio>
+    </div>
+
+    <div id="app" class="app-boot">
+      <header class="topnav">
+        <button class="brand" type="button" tabindex="0" data-nav="home" aria-label="Newflix Home">
+          <img class="brand-logo" src="/newflix_logo.png" alt="Newflix" />
+        </button>
+        <nav class="menu" aria-label="Main">
+          <button class="menu-item is-active" data-nav="home" tabindex="0">Home</button>
+          <button class="menu-item" data-nav="movies" tabindex="0">Movies</button>
+          <button class="menu-item" data-nav="series" tabindex="0">Shows</button>
+          <button class="menu-item" data-nav="new" tabindex="0">New &amp; Popular</button>
+        </nav>
+        <div class="topnav-right">
+          <button
+            id="nav-search"
+            class="icon-btn"
+            type="button"
+            tabindex="0"
+            data-nav="search"
+            aria-label="Search"
+            title="Search"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-3.5-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          </button>
+          <button
+            id="sound-toggle"
+            class="icon-btn sound-toggle"
+            type="button"
+            tabindex="0"
+            aria-pressed="true"
+            title="Mute startup sound"
+          >
+            <svg class="icon-sound-on" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4zm11.5 3a3.5 3.5 0 0 0-1.5-2.9v5.8A3.5 3.5 0 0 0 15.5 12z"/></svg>
+            <svg class="icon-sound-off" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4zm12.5 3l2.1-2.1 1.4 1.4L18 13.4l2 2-1.4 1.4-2.1-2.1-2.1 2.1-1.4-1.4 2.1-2 2.1-2.1-1.4-1.4z"/></svg>
+          </button>
+          <div class="preview-tag">TV preview</div>
+        </div>
+      </header>
+
+      <main id="screen" class="screen"></main>
+    </div>
+
+    <div id="player-shell" class="player-shell hidden" aria-hidden="true">
+      <video id="player" controls playsinline></video>
+      <div id="player-error" class="player-error hidden" role="alert"></div>
+      <div class="player-chrome">
+        <button id="player-back" type="button">Back</button>
+        <div id="player-title"></div>
+        <button id="player-cc" class="player-cc" type="button" aria-pressed="true" title="Subtitles">CC</button>
+      </div>
+    </div>
+
+    <script src="/tv/app.js"></script>
+  </body>
+</html>

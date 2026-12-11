@@ -1,0 +1,424 @@
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import path from 'node:path';
+import type { AppPaths } from '../config/loadPaths.js';
+import { getDb } from '../db/database.js';
+import { isVideoFile, parseMovieFilename } from './filenameParse.js';
+import { parseEpisodeFilename } from './tvFilenameParse.js';
+import { pickBestMatch, searchMovies, getTmdbConfig } from './tmdb.js';
+import { pickBestTvMatch, searchTvShows } from './tmdbTv.js';
+import { getAllocatedBytes, isEffectivelyComplete } from './sparseFile.js';
+
+export type ActiveDownloadItem = {
+  id: string;
+  type: 'movie' | 'series';
+  title: string;
+  year: number | null;
+  subtitle: string;
+  filePath: string;
+  sizeBytes: number;
+  allocatedBytes: number;
+  expectedBytes: number | null;
+  growing: boolean;
+  status: 'downloading' | 'finalizing';
+  progressPercent: number;
+  posterUrl: string | null;
+  isDownloading: true;
+};
+
+type SizeSample = {
+  sizeBytes: number;
+  allocatedBytes: number;
+  seenAt: number;
+  stableTicks: number;
+  peakBytes: number;
+  peakAllocatedBytes: number;
+  expectedBytes: number | null;
+  posterUrl: string | null;
+  posterFetched: boolean;
+};
+
+const sizeHistory = new Map<string, SizeSample>();
+const posterCache = new Map<string, string | null>();
+const STABLE_MS = 25_000;
+
+function downloadIdFor(filePath: string): string {
+  return createHash('sha1').update(filePath.toLowerCase()).digest('hex').slice(0, 12);
+}
+
+function listVideos(root: string): string[] {
+  if (!existsSync(root)) return [];
+  const found: string[] = [];
+  const walk = (dir: string, depth: number) => {
+    if (depth > 5) return;
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full, depth + 1);
+      else if (entry.isFile() && isVideoFile(full)) found.push(full);
+    }
+  };
+  walk(root, 0);
+  return found;
+}
+
+function libraryFilePaths(): Set<string> {
+  const db = getDb();
+  const movies = db.prepare('SELECT file_path FROM movies').all() as Array<{ file_path: string }>;
+  const episodes = db.prepare('SELECT file_path FROM episodes').all() as Array<{ file_path: string }>;
+  return new Set(
+    [...movies, ...episodes]
+      .map((row) => row.file_path)
+      .filter(Boolean)
+      .map((value) => path.normalize(value).toLowerCase()),
+  );
+}
+
+function libraryIdentityKeys(): Set<string> {
+  const db = getDb();
+  const keys = new Set<string>();
+  const movies = db.prepare('SELECT title, year FROM movies').all() as Array<{
+    title: string;
+    year: number | null;
+  }>;
+  for (const movie of movies) {
+    keys.add(`movie:${movie.title.trim().toLowerCase()}:${movie.year ?? ''}`);
+  }
+  const episodes = db
+    .prepare(
+      `SELECT s.title AS show_title, e.season_number, e.episode_number
+       FROM episodes e
+       JOIN series s ON s.id = e.series_id`,
+    )
+    .all() as Array<{ show_title: string; season_number: number; episode_number: number }>;
+  for (const episode of episodes) {
+    keys.add(
+      `series:${episode.show_title.trim().toLowerCase()}:s${episode.season_number}:e${episode.episode_number}`,
+    );
+  }
+  return keys;
+}
+
+function identityKeyForFile(filePath: string): string | null {
+  const episode = parseEpisodeFilename(filePath);
+  if (episode) {
+    return `series:${episode.showTitle.trim().toLowerCase()}:s${episode.season}:e${episode.episode}`;
+  }
+  const movie = parseMovieFilename(filePath);
+  if (!movie.title) return null;
+  return `movie:${movie.title.trim().toLowerCase()}:${movie.year ?? ''}`;
+}
+
+/** Best-effort total size from a nearby .torrent (bencode length fields). */
+function expectedBytesFromTorrent(videoPath: string): number | null {
+  const dir = path.dirname(videoPath);
+  const parent = path.dirname(dir);
+  const candidates: string[] = [];
+  for (const folder of [dir, parent]) {
+    if (!existsSync(folder)) continue;
+    try {
+      for (const name of readdirSync(folder)) {
+        if (name.toLowerCase().endsWith('.torrent')) {
+          candidates.push(path.join(folder, name));
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  if (!candidates.length) return null;
+
+  const videoBase = path.basename(videoPath).toLowerCase();
+  for (const torrentPath of candidates) {
+    try {
+      const raw = readFileSync(torrentPath);
+      const text = raw.toString('binary');
+      const lengths = [...text.matchAll(/6:lengthi(\d+)e/g)].map((match) => Number(match[1]));
+      if (!lengths.length) continue;
+
+      // Prefer the length associated with this video filename when present.
+      const nameIndex = text.toLowerCase().indexOf(videoBase);
+      if (nameIndex >= 0) {
+        const window = text.slice(Math.max(0, nameIndex - 80), nameIndex + videoBase.length + 80);
+        const local = window.match(/6:lengthi(\d+)e/);
+        if (local) return Number(local[1]);
+      }
+
+      // Single-file torrent
+      if (lengths.length === 1) return lengths[0];
+      // Otherwise take the largest payload (usually the main video)
+      return Math.max(...lengths);
+    } catch {
+      /* try next torrent */
+    }
+  }
+  return null;
+}
+
+function updateSample(filePath: string, sizeBytes: number, allocatedBytes: number): SizeSample {
+  const now = Date.now();
+  const existing = sizeHistory.get(filePath);
+  if (!existing) {
+    const created: SizeSample = {
+      sizeBytes,
+      allocatedBytes,
+      seenAt: now,
+      stableTicks: 0,
+      peakBytes: sizeBytes,
+      peakAllocatedBytes: allocatedBytes,
+      expectedBytes: expectedBytesFromTorrent(filePath) ?? sizeBytes,
+      posterUrl: null,
+      posterFetched: false,
+    };
+    sizeHistory.set(filePath, created);
+    return created;
+  }
+
+  if (existing.expectedBytes == null) {
+    existing.expectedBytes = expectedBytesFromTorrent(filePath) ?? sizeBytes;
+  }
+
+  const allocatedGrew = allocatedBytes > existing.allocatedBytes + 64 * 1024; // ignore tiny NTFS noise
+  const sizeGrew = sizeBytes > existing.sizeBytes;
+
+  existing.sizeBytes = sizeBytes;
+  existing.allocatedBytes = allocatedBytes;
+  existing.peakBytes = Math.max(existing.peakBytes, sizeBytes);
+  existing.peakAllocatedBytes = Math.max(existing.peakAllocatedBytes, allocatedBytes);
+
+  if (allocatedGrew || sizeGrew) {
+    existing.seenAt = now;
+    existing.stableTicks = 0;
+  } else {
+    existing.stableTicks += 1;
+  }
+
+  sizeHistory.set(filePath, existing);
+  return existing;
+}
+
+function progressPercentFor(sample: SizeSample, growing: boolean): number {
+  const total = sample.expectedBytes && sample.expectedBytes > 0 ? sample.expectedBytes : sample.sizeBytes;
+  if (total <= 0) return growing ? 1 : 100;
+  const exact = Math.round((sample.allocatedBytes / total) * 100);
+  if (!growing && exact >= 98) return 100;
+  return Math.max(1, Math.min(99, exact));
+}
+
+async function resolvePoster(
+  sample: SizeSample,
+  title: string,
+  year: number | null,
+  mediaType: 'movie' | 'series',
+): Promise<string | null> {
+  if (sample.posterUrl) return sample.posterUrl;
+
+  const cacheKey = `${mediaType}:${title.trim().toLowerCase()}:${year ?? ''}`;
+  if (posterCache.has(cacheKey)) {
+    sample.posterUrl = posterCache.get(cacheKey) ?? null;
+    sample.posterFetched = true;
+    return sample.posterUrl;
+  }
+
+  // Retry later if a previous attempt failed (e.g. searched movies for a TV title).
+  if (sample.posterFetched && sample.posterUrl) return sample.posterUrl;
+  sample.posterFetched = true;
+
+  try {
+    const config = await getTmdbConfig();
+    const size =
+      config.images.poster_sizes.find((candidate) => candidate === 'w342') ??
+      config.images.poster_sizes.find((candidate) => candidate === 'w185') ??
+      'original';
+
+    let posterPath: string | null = null;
+    if (mediaType === 'series') {
+      const results = await searchTvShows(title, year);
+      const best = pickBestTvMatch(results, title, year);
+      posterPath = best?.poster_path ?? null;
+    } else {
+      const results = await searchMovies(title, year);
+      const best = pickBestMatch(results, title, year);
+      posterPath = best?.poster_path ?? null;
+    }
+
+    sample.posterUrl = posterPath
+      ? `${config.images.secure_base_url}${size}${posterPath}`
+      : null;
+  } catch {
+    sample.posterUrl = null;
+    sample.posterFetched = false; // allow retry on next poll
+  }
+
+  posterCache.set(cacheKey, sample.posterUrl);
+  return sample.posterUrl;
+}
+
+function mapDownload(filePath: string, sample: SizeSample, growing: boolean): ActiveDownloadItem {
+  const episode = parseEpisodeFilename(filePath);
+  const movie = parseMovieFilename(filePath);
+  const type: 'movie' | 'series' = episode ? 'series' : 'movie';
+  const title = episode ? episode.showTitle : movie.title;
+  const year = episode?.year ?? movie.year;
+  const percent = progressPercentFor(sample, growing);
+  const haveMb = Math.round(sample.allocatedBytes / (1024 * 1024));
+  const totalMb = Math.round((sample.expectedBytes || sample.sizeBytes) / (1024 * 1024));
+  const sizeLabel = totalMb > 0 ? `${haveMb} / ${totalMb} MB` : `${haveMb} MB`;
+  const subtitle = episode
+    ? `S${String(episode.season).padStart(2, '0')}E${String(episode.episode).padStart(2, '0')} · ${sizeLabel}`
+    : year
+      ? `${year} · ${sizeLabel}`
+      : sizeLabel;
+
+  return {
+    id: downloadIdFor(filePath),
+    type,
+    title,
+    year,
+    subtitle,
+    filePath,
+    sizeBytes: sample.sizeBytes,
+    allocatedBytes: sample.allocatedBytes,
+    expectedBytes: sample.expectedBytes,
+    growing,
+    status: growing ? 'downloading' : 'finalizing',
+    progressPercent: percent,
+    posterUrl: sample.posterUrl,
+    isDownloading: true,
+  };
+}
+
+export async function getActiveDownloads(paths: AppPaths): Promise<ActiveDownloadItem[]> {
+  const roots = [
+    ...new Set([
+      ...paths.downloadWatchFolders,
+      path.join(paths.mediaRoot, 'downloads', 'incoming'),
+      path.join(paths.mediaRoot, 'downloads', 'completed'),
+    ]),
+  ];
+
+  const knownLibrary = libraryFilePaths();
+  const knownIdentities = libraryIdentityKeys();
+  const seen = new Set<string>();
+  const pendingEnrich: Array<{ filePath: string; sample: SizeSample; title: string; year: number | null }> =
+    [];
+
+  for (const root of roots) {
+    for (const filePath of listVideos(root)) {
+      const key = path.normalize(filePath).toLowerCase();
+      if (seen.has(key) || knownLibrary.has(key)) continue;
+      const identity = identityKeyForFile(filePath);
+      if (identity && knownIdentities.has(identity)) continue;
+      seen.add(key);
+
+      let sizeBytes = 0;
+      try {
+        sizeBytes = statSync(filePath).size;
+      } catch {
+        continue;
+      }
+      if (sizeBytes <= 0) continue;
+
+      const allocatedBytes = getAllocatedBytes(filePath, sizeBytes);
+      const sample = updateSample(filePath, sizeBytes, allocatedBytes);
+      const episode = parseEpisodeFilename(filePath);
+      const movie = parseMovieFilename(filePath);
+      pendingEnrich.push({
+        filePath,
+        sample,
+        title: episode ? episode.showTitle : movie.title,
+        year: episode?.year ?? movie.year,
+      });
+    }
+  }
+
+  // Drop history for files that vanished
+  for (const trackedPath of [...sizeHistory.keys()]) {
+    if (!seen.has(path.normalize(trackedPath).toLowerCase()) && !existsSync(trackedPath)) {
+      sizeHistory.delete(trackedPath);
+    }
+  }
+
+  await Promise.all(
+    pendingEnrich.map(async ({ filePath, sample, title, year }) => {
+      const mediaType = parseEpisodeFilename(filePath) ? 'series' : 'movie';
+      const poster = await resolvePoster(sample, title, year, mediaType);
+      sample.posterUrl = poster;
+      sizeHistory.set(filePath, sample);
+    }),
+  );
+
+  const now = Date.now();
+  const active = pendingEnrich
+    .map(({ filePath, sample }) => {
+      const nearlyComplete = isEffectivelyComplete(
+        sample.allocatedBytes,
+        sample.expectedBytes || sample.sizeBytes,
+      );
+      const growing =
+        !nearlyComplete && (now - sample.seenAt < STABLE_MS || sample.stableTicks < 2);
+      return { item: mapDownload(filePath, sample, growing), nearlyComplete, growing };
+    })
+    // Once the file is fully on disk, drop it from Home "Downloading".
+    .filter(({ nearlyComplete, growing }) => growing || !nearlyComplete)
+    .map(({ item }) => item);
+
+  // One poster per show (or movie) — never one card per episode file.
+  return collapseDownloadsByShow(active).sort((a, b) => b.allocatedBytes - a.allocatedBytes);
+}
+
+function downloadGroupKey(item: ActiveDownloadItem): string {
+  if (item.type === 'series') {
+    return `series:${item.title.trim().toLowerCase()}`;
+  }
+  return `movie:${item.title.trim().toLowerCase()}:${item.year ?? ''}`;
+}
+
+function collapseDownloadsByShow(items: ActiveDownloadItem[]): ActiveDownloadItem[] {
+  const groups = new Map<string, ActiveDownloadItem[]>();
+  for (const item of items) {
+    const key = downloadGroupKey(item);
+    const list = groups.get(key) ?? [];
+    list.push(item);
+    groups.set(key, list);
+  }
+
+  return [...groups.entries()].map(([key, group]) => {
+    if (group.length === 1) return group[0];
+
+    const allocatedBytes = group.reduce((sum, item) => sum + item.allocatedBytes, 0);
+    const sizeBytes = group.reduce((sum, item) => sum + item.sizeBytes, 0);
+    const expectedBytes = group.reduce(
+      (sum, item) => sum + (item.expectedBytes || item.sizeBytes),
+      0,
+    );
+    const growing = group.some((item) => item.growing);
+    const progressPercent = expectedBytes > 0 ? Math.round((allocatedBytes / expectedBytes) * 100) : 0;
+    const haveMb = Math.round(allocatedBytes / (1024 * 1024));
+    const totalMb = Math.round(expectedBytes / (1024 * 1024));
+    const sizeLabel = totalMb > 0 ? `${haveMb} / ${totalMb} MB` : `${haveMb} MB`;
+    const primary = [...group].sort((a, b) => b.allocatedBytes - a.allocatedBytes)[0];
+    const countLabel =
+      primary.type === 'series'
+        ? `${group.length} episodes · ${sizeLabel}`
+        : `${group.length} files · ${sizeLabel}`;
+
+    return {
+      ...primary,
+      id: createHash('sha1').update(key).digest('hex').slice(0, 12),
+      subtitle: countLabel,
+      sizeBytes,
+      allocatedBytes,
+      expectedBytes,
+      growing,
+      status: growing ? 'downloading' : 'finalizing',
+      progressPercent: Math.max(1, Math.min(growing ? 99 : 100, progressPercent)),
+      posterUrl: group.find((item) => item.posterUrl)?.posterUrl ?? primary.posterUrl,
+    };
+  });
+}

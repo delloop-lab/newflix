@@ -1,0 +1,132 @@
+PRAGMA foreign_keys = ON;
+PRAGMA journal_mode = WAL;
+
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS movies (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  sort_title TEXT,
+  year INTEGER,
+  overview TEXT,
+  runtime_minutes INTEGER,
+  rating REAL,
+  genres TEXT,
+  poster_path TEXT,
+  backdrop_path TEXT,
+  tmdb_id INTEGER,
+  file_path TEXT NOT NULL UNIQUE,
+  file_size INTEGER,
+  file_hash TEXT,
+  container TEXT,
+  video_codec TEXT,
+  audio_codec TEXT,
+  width INTEGER,
+  height INTEGER,
+  duration_seconds REAL,
+  watched INTEGER NOT NULL DEFAULT 0,
+  resume_position_seconds REAL NOT NULL DEFAULT 0,
+  date_added TEXT NOT NULL DEFAULT (datetime('now')),
+  date_modified TEXT,
+  identified INTEGER NOT NULL DEFAULT 0,
+  notes TEXT
+);
+
+CREATE TABLE IF NOT EXISTS series (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  sort_title TEXT,
+  year INTEGER,
+  overview TEXT,
+  genres TEXT,
+  poster_path TEXT,
+  backdrop_path TEXT,
+  tmdb_id INTEGER,
+  folder_path TEXT NOT NULL UNIQUE,
+  watched INTEGER NOT NULL DEFAULT 0,
+  date_added TEXT NOT NULL DEFAULT (datetime('now')),
+  identified INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS episodes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  series_id INTEGER NOT NULL REFERENCES series(id) ON DELETE CASCADE,
+  season_number INTEGER NOT NULL,
+  episode_number INTEGER NOT NULL,
+  title TEXT,
+  overview TEXT,
+  runtime_minutes INTEGER,
+  file_path TEXT NOT NULL UNIQUE,
+  file_size INTEGER,
+  watched INTEGER NOT NULL DEFAULT 0,
+  resume_position_seconds REAL NOT NULL DEFAULT 0,
+  date_added TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(series_id, season_number, episode_number, file_path)
+);
+
+CREATE TABLE IF NOT EXISTS subtitles (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  media_type TEXT NOT NULL CHECK (media_type IN ('movie', 'episode')),
+  media_id INTEGER NOT NULL,
+  language TEXT,
+  file_path TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'local',
+  preferred INTEGER NOT NULL DEFAULT 0,
+  date_added TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(file_path)
+);
+
+CREATE TABLE IF NOT EXISTS processing_queue (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_path TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (status IN ('pending', 'review', 'processing', 'done', 'error', 'skipped')),
+  media_guess TEXT,
+  title_guess TEXT,
+  year_guess INTEGER,
+  duplicate_of TEXT,
+  error_message TEXT,
+  requires_confirmation INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS download_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  path TEXT NOT NULL,
+  event_type TEXT NOT NULL,
+  stable INTEGER NOT NULL DEFAULT 0,
+  size_bytes INTEGER,
+  notes TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS activity_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  level TEXT NOT NULL DEFAULT 'info',
+  category TEXT NOT NULL,
+  message TEXT NOT NULL,
+  details TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS duplicates (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  media_type TEXT NOT NULL,
+  title TEXT,
+  path_a TEXT NOT NULL,
+  path_b TEXT NOT NULL,
+  reason TEXT,
+  resolved INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_movies_title ON movies(sort_title, title);
+CREATE INDEX IF NOT EXISTS idx_movies_year ON movies(year);
+CREATE INDEX IF NOT EXISTS idx_episodes_series ON episodes(series_id, season_number, episode_number);
+CREATE INDEX IF NOT EXISTS idx_queue_status ON processing_queue(status);
+CREATE INDEX IF NOT EXISTS idx_activity_created ON activity_log(created_at);
