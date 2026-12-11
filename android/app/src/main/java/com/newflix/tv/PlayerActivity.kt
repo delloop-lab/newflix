@@ -726,7 +726,7 @@ class PlayerActivity : FragmentActivity() {
         }
 
         // Live preview inside panel
-        txtSubPreview.setTextSize(TypedValue.COMPLEX_UNIT_SP, (sizeSpValues[sizeIdx] * 0.72f).coerceIn(14f, 30f))
+        txtSubPreview.setTextSize(TypedValue.COMPLEX_UNIT_SP, (sizeSpValues[sizeIdx] * 0.56f).coerceIn(12f, 22f))
         txtSubPreview.setTextColor(colorValues[colorIdx])
         txtSubPreview.setBackgroundColor(if (bgValues[bgIdx] == 0) 0x22000000 else bgValues[bgIdx])
 
@@ -741,8 +741,8 @@ class PlayerActivity : FragmentActivity() {
         textColorOverride: Int? = null,
         onClick: () -> Unit,
     ): Button {
-        val lp = LinearLayout.LayoutParams(0, dp(42), 1f).apply {
-            marginEnd = dp(8)
+        val lp = LinearLayout.LayoutParams(0, dp(32), 1f).apply {
+            marginEnd = dp(6)
         }
         return Button(this).apply {
             layoutParams = lp
@@ -751,8 +751,10 @@ class PlayerActivity : FragmentActivity() {
             isFocusable = true
             isSelected = selected
             gravity = Gravity.CENTER
-            setPadding(dp(8), 0, dp(8), 0)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            minHeight = 0
+            minimumHeight = 0
+            setPadding(dp(6), 0, dp(6), 0)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTextColor(if (selected) Color.WHITE else (textColorOverride ?: Color.WHITE))
             setBackgroundResource(R.drawable.player_pill_bg)
             setOnClickListener { onClick() }

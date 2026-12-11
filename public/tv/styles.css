@@ -332,32 +332,110 @@ button {
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
 }
 
-/* Fire Stick: match PC hero prominence in the first viewport */
+/* Fire Stick (960x540 CSS px at 2x DPI): crisp, proportional Netflix sizing */
 html.firetv .hero,
 body.firetv .hero {
-  min-height: 74vh;
-  border-radius: 18px;
+  min-height: 68vh;
+  border-radius: 14px;
 }
 
 html.firetv .hero-copy,
 body.firetv .hero-copy {
-  max-width: 720px;
-  padding: 48px 48px 42px;
+  max-width: 620px;
+  padding: 28px 34px 26px;
 }
 
 html.firetv .hero h1,
 body.firetv .hero h1 {
-  font-size: clamp(2.6rem, 5.2vw, 4.6rem);
+  font-size: clamp(2rem, 4vw, 3.1rem);
+  margin-bottom: 6px;
+}
+
+html.firetv .hero-meta,
+body.firetv .hero-meta {
+  font-size: 0.82rem;
+  margin-bottom: 8px;
+}
+
+html.firetv .hero-overview,
+body.firetv .hero-overview {
+  font-size: 0.86rem;
+  line-height: 1.4;
+  margin-bottom: 14px;
 }
 
 html.firetv .screen,
 body.firetv .screen {
-  padding: 4px 48px 72px;
+  padding: 4px 36px 56px;
 }
 
 html.firetv .topnav,
 body.firetv .topnav {
-  padding: 16px 48px;
+  padding: 10px 36px;
+}
+
+html.firetv .menu-item,
+body.firetv .menu-item {
+  padding: 5px 11px;
+  font-size: 0.82rem;
+}
+
+html.firetv .icon-btn,
+body.firetv .icon-btn {
+  width: 32px;
+  height: 32px;
+}
+
+html.firetv .icon-btn svg,
+body.firetv .icon-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+html.firetv .btn,
+body.firetv .btn {
+  padding: 7px 14px;
+  font-size: 0.82rem;
+  gap: 6px;
+  border-radius: 8px;
+}
+
+html.firetv .btn svg,
+body.firetv .btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+html.firetv .hero-actions,
+body.firetv .hero-actions {
+  gap: 8px;
+}
+
+html.firetv .hero-tag,
+body.firetv .hero-tag {
+  padding: 4px 9px;
+  font-size: 0.68rem;
+  gap: 6px;
+}
+
+html.firetv .row-pill,
+body.firetv .row-pill {
+  padding: 2px 8px;
+  font-size: 0.66rem;
+}
+
+html.firetv .episode-watched,
+body.firetv .episode-watched,
+html.firetv .episode-restart,
+body.firetv .episode-restart {
+  padding: 6px 11px;
+  font-size: 0.78rem;
+}
+
+html.firetv .genre-select,
+body.firetv .genre-select {
+  padding: 6px 32px 6px 12px;
+  font-size: 0.82rem;
 }
 
 .hero-art {
@@ -563,13 +641,14 @@ body.firetv .topnav {
 }
 
 .btn {
-  border-radius: 999px;
-  padding: 12px 22px;
+  border-radius: 10px;
+  padding: 9px 18px;
+  font-size: 0.9rem;
   outline: none;
   border: 1px solid transparent;
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   font-weight: 700;
 }
 
