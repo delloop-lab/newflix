@@ -240,13 +240,28 @@ function bindLibraryCardActions(container) {
 
 function renderLibrary(data) {
   const mount = el('movie-table');
-  if (!data.recentMovies.length) {
-    mount.innerHTML =
-      '<div class="empty">Catalogue is empty. Drop files into movies or wait for completed downloads.</div>';
+  const allMovies = data.movieLibrary || data.recentMovies || [];
+  const q = (el('movie-search')?.value || '').trim().toLowerCase();
+  const filtered = q
+    ? allMovies.filter((m) =>
+        `${m.title || ''} ${m.year || ''} ${m.genres || ''}`.toLowerCase().includes(q),
+      )
+    : allMovies;
+
+  if (el('movie-count-label')) {
+    el('movie-count-label').textContent = q
+      ? `${filtered.length} of ${allMovies.length} movies`
+      : `${allMovies.length} movie${allMovies.length === 1 ? '' : 's'}`;
+  }
+
+  if (!filtered.length) {
+    mount.innerHTML = allMovies.length
+      ? '<div class="empty">No movies match that filter.</div>'
+      : '<div class="empty">Catalogue is empty. Drop files into movies or click Scan all library folders.</div>';
     return;
   }
 
-  mount.innerHTML = data.recentMovies
+  mount.innerHTML = filtered
     .map((movie) => renderPosterCard(movie, { showOverview: true, showActions: true }))
     .join('');
   bindLibraryCardActions(mount);
@@ -255,13 +270,27 @@ function renderLibrary(data) {
 function renderTvLibrary(data) {
   const mount = el('series-table');
   const series = data.seriesLibrary || [];
-  if (!series.length) {
-    mount.innerHTML =
-      '<div class="empty">No TV series in the catalogue yet. Finished episode downloads will appear here after import.</div>';
+  const q = (el('series-search')?.value || '').trim().toLowerCase();
+  const filtered = q
+    ? series.filter((s) =>
+        `${s.title || ''} ${s.year || ''} ${s.genres || ''}`.toLowerCase().includes(q),
+      )
+    : series;
+
+  if (el('series-count-label')) {
+    el('series-count-label').textContent = q
+      ? `${filtered.length} of ${series.length} shows`
+      : `${series.length} show${series.length === 1 ? '' : 's'}`;
+  }
+
+  if (!filtered.length) {
+    mount.innerHTML = series.length
+      ? '<div class="empty">No TV shows match that filter.</div>'
+      : '<div class="empty">No TV series in the catalogue yet. Finished episode downloads will appear here after import.</div>';
     return;
   }
 
-  mount.innerHTML = series
+  mount.innerHTML = filtered
     .map((item) => renderSeriesCard(item, { showOverview: true, showActions: true }))
     .join('');
   bindLibraryCardActions(mount);
@@ -334,11 +363,43 @@ async function runQueueAction(action, id, button) {
   }
 }
 
+function renderLibraryScanProgress(scan) {
+  const mount = el('scan-library-progress');
+  const btn = el('scan-library-btn');
+  const status = el('scan-library-status');
+  if (!mount || !scan) return;
+
+  if (btn) btn.disabled = Boolean(scan.running);
+
+  if (scan.running && scan.total > 0) {
+    const pct = Math.min(100, Math.round((scan.processed / scan.total) * 100));
+    if (status) {
+      status.textContent = `Scanning ${scan.processed} / ${scan.total} (${scan.imported} imported, ${scan.failed} failed)`;
+    }
+    mount.innerHTML = `
+      <div class="download-progress" style="margin-top: 4px;">
+        <div class="download-progress-track">
+          <div class="download-progress-fill" style="width:${pct}%"></div>
+        </div>
+        <span class="download-progress-label">${pct}%</span>
+      </div>
+      ${scan.currentFile ? `<div class="meta" style="margin-top: 6px;">Importing: ${escapeHtml(scan.currentFile)}</div>` : ''}
+    `;
+  } else if (scan.finishedAt && scan.total > 0) {
+    if (status) {
+      status.textContent = `Last scan: imported ${scan.imported} of ${scan.total} (${scan.failed} failed)`;
+    }
+    mount.innerHTML = '';
+  } else {
+    mount.innerHTML = '';
+  }
+}
+
 async function scanLibraryFolders() {
   const status = el('scan-library-status');
   const button = el('scan-library-btn');
   button.disabled = true;
-  status.textContent = 'Scanning…';
+  status.textContent = 'Starting full library scan…';
   try {
     const response = await fetch('/api/library/scan', {
       method: 'POST',
@@ -347,11 +408,13 @@ async function scanLibraryFolders() {
     });
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || 'Library scan failed');
-    status.textContent = `Imported ${payload.imported}, failed ${payload.failed}, remaining ${payload.skipped} (scanned ${payload.scanned})`;
+    renderLibraryScanProgress(payload);
+    if (!payload.running && payload.total === 0) {
+      status.textContent = 'All videos in movies/tv are already catalogued.';
+    }
     await refresh();
   } catch (error) {
     status.textContent = error instanceof Error ? error.message : String(error);
-  } finally {
     button.disabled = false;
   }
 }
@@ -848,6 +911,7 @@ function renderAll(data) {
   renderLibrary(data);
   renderTvLibrary(data);
   renderQueue(data);
+  renderLibraryScanProgress(data.libraryScan);
   renderDownloads(data);
   renderFireTv(data.firetv);
   renderSettings(data);
@@ -890,6 +954,14 @@ el('refresh-btn').addEventListener('click', () => {
 
 el('scan-library-btn')?.addEventListener('click', () => {
   void scanLibraryFolders();
+});
+
+el('movie-search')?.addEventListener('input', () => {
+  if (latest) renderLibrary(latest);
+});
+
+el('series-search')?.addEventListener('input', () => {
+  if (latest) renderTvLibrary(latest);
 });
 
 el('fetch-subs-btn')?.addEventListener('click', () => {

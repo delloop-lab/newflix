@@ -5,6 +5,7 @@ import type { AppPaths } from '../config/loadPaths.js';
 import { getDb } from '../db/database.js';
 import { pathStatus } from '../config/loadPaths.js';
 import { getOpenSubtitlesStatus } from './subtitles.js';
+import { getLibraryScanProgress } from './libraryScanner.js';
 
 export type FolderHealth = {
   key: string;
@@ -44,6 +45,15 @@ export function getOverview(paths: AppPaths) {
     .prepare(`SELECT COUNT(*) AS c FROM activity_log WHERE level = 'error'`)
     .get() as { c: number };
 
+  const mapMovieRow = (movie: Record<string, unknown>) => {
+    const posterPath = typeof movie.poster_path === 'string' ? movie.poster_path : null;
+    const posterFile = posterPath ? path.basename(posterPath) : null;
+    return {
+      ...movie,
+      posterUrl: posterFile ? `/artwork/${encodeURIComponent(posterFile)}` : null,
+    };
+  };
+
   const recentMovies = (
     db
       .prepare(
@@ -51,17 +61,21 @@ export function getOverview(paths: AppPaths) {
                 poster_path, date_added, watched, resume_position_seconds, file_path
          FROM movies
          ORDER BY datetime(date_added) DESC
-         LIMIT 20`,
+         LIMIT 12`,
       )
       .all() as Array<Record<string, unknown>>
-  ).map((movie) => {
-    const posterPath = typeof movie.poster_path === 'string' ? movie.poster_path : null;
-    const posterFile = posterPath ? path.basename(posterPath) : null;
-    return {
-      ...movie,
-      posterUrl: posterFile ? `/artwork/${encodeURIComponent(posterFile)}` : null,
-    };
-  });
+  ).map(mapMovieRow);
+
+  const movieLibrary = (
+    db
+      .prepare(
+        `SELECT id, title, year, overview, genres, runtime_minutes, rating,
+                poster_path, date_added, watched, resume_position_seconds, file_path
+         FROM movies
+         ORDER BY sort_title COLLATE NOCASE ASC, title COLLATE NOCASE ASC`,
+      )
+      .all() as Array<Record<string, unknown>>
+  ).map(mapMovieRow);
 
   const seriesLibrary = (
     db
@@ -159,7 +173,9 @@ export function getOverview(paths: AppPaths) {
       sizeBytes: databaseSize,
     },
     recentMovies,
+    movieLibrary,
     seriesLibrary,
+    libraryScan: getLibraryScanProgress(),
     recentActivity,
     queueItems,
     safety: {

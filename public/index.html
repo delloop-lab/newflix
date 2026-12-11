@@ -51,7 +51,11 @@
         <section id="panel-library" class="panel">
           <div class="card">
             <h2>Movies in catalogue</h2>
-            <p class="muted">Poster cards from the catalogue. Real artwork arrives with Phase 2 metadata.</p>
+            <p class="muted">All catalogued movies. Use search to quickly find any title to Fix Match or Delete.</p>
+            <div class="input-action-row" style="margin-bottom: 14px;">
+              <input id="movie-search" type="text" placeholder="Filter movies by title, genre, or year…" />
+              <span id="movie-count-label" class="muted" style="white-space: nowrap;"></span>
+            </div>
             <div id="movie-table" class="poster-grid poster-grid-roomy"></div>
           </div>
         </section>
@@ -60,6 +64,10 @@
           <div class="card">
             <h2>Series in catalogue</h2>
             <p class="muted">One card per show. Episode counts and watch progress come from the library database.</p>
+            <div class="input-action-row" style="margin-bottom: 14px;">
+              <input id="series-search" type="text" placeholder="Filter TV shows by title or genre…" />
+              <span id="series-count-label" class="muted" style="white-space: nowrap;"></span>
+            </div>
             <div id="series-table" class="poster-grid poster-grid-roomy"></div>
           </div>
         </section>
@@ -67,11 +75,12 @@
         <section id="panel-queue" class="panel">
           <div class="card">
             <h2>Review queue</h2>
-            <p class="muted">Approve retries imports, Retry requeues failures, Dismiss hides the item. Library scan picks up files already under movies/tv.</p>
+            <p class="muted">Approve retries imports, Retry requeues failures, Dismiss hides the item. Full library scan imports all uncatalogued videos in movies/tv in the background.</p>
             <div class="queue-toolbar">
-              <button id="scan-library-btn" type="button" class="btn-secondary">Scan library folders</button>
+              <button id="scan-library-btn" type="button" class="btn-secondary">Scan all library folders</button>
               <span id="scan-library-status" class="muted"></span>
             </div>
+            <div id="scan-library-progress" style="margin-bottom: 12px;"></div>
             <div id="queue-table" class="list"></div>
           </div>
         </section>

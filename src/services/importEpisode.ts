@@ -18,7 +18,6 @@ import {
   cleanupDownloadReleaseFolder,
 } from './fileOrganize.js';
 import { syncSubtitlesForMedia } from './subtitles.js';
-import { ensureBrowserRemux } from './mediaCompat.js';
 
 export type EpisodeImportResult = {
   ok: boolean;
@@ -97,18 +96,21 @@ export async function importEpisodeFromFile(
   const genres = (details.genres ?? []).map((g) => g.name).join(', ');
   const year = details.first_air_date ? Number(details.first_air_date.slice(0, 4)) : parsed.year;
 
+  const posterStem = `tmdb-tv-${details.id}`;
+  const cachedPoster = path.join(paths.artworkCache, `${posterStem}${path.extname(details.poster_path || '.jpg') || '.jpg'}`);
   let posterPath: string | null = null;
   if (details.poster_path) {
-    posterPath = await downloadTvPoster(details.poster_path, paths.artworkCache, `tmdb-tv-${details.id}`);
+    posterPath = existsSync(cachedPoster)
+      ? cachedPoster
+      : await downloadTvPoster(details.poster_path, paths.artworkCache, posterStem);
   }
 
+  const cachedBackdrop = path.join(paths.artworkCache, `${posterStem}-backdrop${path.extname(details.backdrop_path || '.jpg') || '.jpg'}`);
   let backdropPath: string | null = null;
   if (details.backdrop_path) {
-    backdropPath = await downloadTvBackdrop(
-      details.backdrop_path,
-      paths.artworkCache,
-      `tmdb-tv-${details.id}`,
-    );
+    backdropPath = existsSync(cachedBackdrop)
+      ? cachedBackdrop
+      : await downloadTvBackdrop(details.backdrop_path, paths.artworkCache, posterStem);
   }
 
   const extension = path.extname(filePath);
@@ -256,17 +258,12 @@ export async function importEpisodeFromFile(
     season: parsed.season,
     episode: parsed.episode,
     tmdbId: details.id,
+    // Keep imports fast and protect OpenSubtitles daily quota; embedded/API subs load on first play.
+    localOnly: true,
   });
 
   if (moveSource && finalPath !== filePath) {
     cleanupDownloadReleaseFolder(filePath, paths.downloadWatchFolders);
-  }
-
-  // Chrome/Silk often can't play E-AC3/AC3 — build an AAC sidecar when needed.
-  try {
-    ensureBrowserRemux(finalPath);
-  } catch {
-    /* remux optional for browser preview */
   }
 
   logActivity('info', 'import', `Imported TV episode ${details.name} S${parsed.season}E${parsed.episode}`, {

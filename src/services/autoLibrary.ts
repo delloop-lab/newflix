@@ -8,7 +8,7 @@ import { importMovieFromFile } from './importMovie.js';
 import { importEpisodeFromFile } from './importEpisode.js';
 import { isUnderDirectory } from './fileOrganize.js';
 import { getAllocatedBytes, isEffectivelyComplete } from './sparseFile.js';
-import { scanLibraryFolders } from './libraryScanner.js';
+import { scanLibraryFolders, isLibraryScanRunning } from './libraryScanner.js';
 
 const VIDEO_EXTENSIONS = new Set(['.mkv', '.mp4', '.avi', '.m4v', '.mov', '.wmv', '.ts', '.m2ts']);
 
@@ -73,8 +73,8 @@ export class AutoLibraryService {
       await this.processPendingQueue();
       // Scan organised library folders about every 3 minutes for uncatalogued files.
       this.libraryScanTicks += 1;
-      if (this.libraryScanTicks === 1 || this.libraryScanTicks % 9 === 0) {
-        await scanLibraryFolders(this.paths, { limit: 12 });
+      if (!isLibraryScanRunning() && (this.libraryScanTicks === 1 || this.libraryScanTicks % 9 === 0)) {
+        await scanLibraryFolders(this.paths, { limit: 50 });
       }
     } catch (error) {
       logActivity('error', 'auto', 'Automatic library tick failed', {

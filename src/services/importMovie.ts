@@ -17,7 +17,6 @@ import {
   cleanupDownloadReleaseFolder,
 } from './fileOrganize.js';
 import { syncSubtitlesForMedia } from './subtitles.js';
-import { ensureBrowserRemux } from './mediaCompat.js';
 
 export type ImportResult = {
   ok: boolean;
@@ -193,16 +192,12 @@ export async function importMovieFromFile(
     title: details.title,
     year,
     tmdbId: details.id,
+    // Keep imports fast and protect OpenSubtitles daily quota; embedded/API subs load on first play.
+    localOnly: true,
   });
 
   if (moveSource && finalPath !== filePath) {
     cleanupDownloadReleaseFolder(filePath, paths.downloadWatchFolders);
-  }
-
-  try {
-    ensureBrowserRemux(finalPath);
-  } catch {
-    /* remux optional for browser preview */
   }
 
   logActivity('info', 'import', `Imported "${details.title}"`, {

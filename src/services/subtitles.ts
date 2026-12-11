@@ -581,6 +581,8 @@ export async function syncSubtitlesForMedia(
     season?: number | null;
     episode?: number | null;
     tmdbId?: number | null;
+    /** When true, only index local sidecar subtitle files (skip ffmpeg extract & OpenSubtitles API). */
+    localOnly?: boolean;
   },
 ): Promise<SubtitleTrack[]> {
   const scanRoots = [options.videoPath, ...(options.alsoScanPaths || [])];
@@ -625,7 +627,7 @@ export async function syncSubtitlesForMedia(
   let hasEnglish = registered.some((row) => row.language === 'en');
 
   // Pull English (or first) text track out of the video container when none are beside the file.
-  if (!hasEnglish && options.videoPath && existsSync(options.videoPath)) {
+  if (!options.localOnly && !hasEnglish && options.videoPath && existsSync(options.videoPath)) {
     const stem = `${options.mediaType}-${options.mediaId}-en-embedded`;
     const srtPath = path.join(paths.subtitlesCache, `${stem}.srt`);
     try {
@@ -650,7 +652,7 @@ export async function syncSubtitlesForMedia(
     }
   }
 
-  if (!hasEnglish) {
+  if (!options.localOnly && !hasEnglish) {
     const downloaded = await downloadEnglishFromOpenSubtitles({
       paths,
       mediaType: options.mediaType,
@@ -777,4 +779,94 @@ export async function backfillLibrarySubtitles(paths: AppPaths): Promise<{
     episodes: episodeCount,
     openSubtitles: getOpenSubtitlesStatus(),
   };
+}
+
+const onDemandSubAttempted = new Set<string>();
+const onDemandSubInFlight = new Map<string, Promise<SubtitleTrack[]>>();
+
+/**
+ * Lazy on-demand subtitle fetch when a video is first played.
+ * Avoids burning OpenSubtitles quota or running ffmpeg across a 600-video NAS import.
+ */
+export async function ensureSubtitlesOnPlay(
+  paths: AppPaths,
+  mediaType: 'movie' | 'episode',
+  mediaId: number,
+): Promise<SubtitleTrack[]> {
+  const existing = listSubtitles(mediaType, mediaId);
+  const hasEnglish = existing.some((track) => normalizeLang(track.language) === 'en');
+  const key = `${mediaType}:${mediaId}`;
+  if (hasEnglish || onDemandSubAttempted.has(key)) {
+    return existing;
+  }
+
+  const running = onDemandSubInFlight.get(key);
+  if (running) return running;
+
+  const task = (async () => {
+    try {
+      const db = getDb();
+      if (mediaType === 'movie') {
+        const movie = db
+          .prepare('SELECT id, title, year, tmdb_id, file_path FROM movies WHERE id = ?')
+          .get(mediaId) as
+          | { id: number; title: string; year: number | null; tmdb_id: number | null; file_path: string }
+          | undefined;
+        if (!movie || !movie.file_path) return existing;
+        return await syncSubtitlesForMedia(paths, {
+          mediaType: 'movie',
+          mediaId: movie.id,
+          videoPath: movie.file_path,
+          title: movie.title,
+          year: movie.year,
+          tmdbId: movie.tmdb_id,
+          localOnly: false,
+        });
+      }
+
+      const ep = db
+        .prepare(
+          `SELECT e.id, e.season_number, e.episode_number, e.file_path, s.title, s.year, s.tmdb_id
+           FROM episodes e
+           JOIN series s ON s.id = e.series_id
+           WHERE e.id = ?`,
+        )
+        .get(mediaId) as
+        | {
+            id: number;
+            season_number: number;
+            episode_number: number;
+            file_path: string;
+            title: string;
+            year: number | null;
+            tmdb_id: number | null;
+          }
+        | undefined;
+      if (!ep || !ep.file_path) return existing;
+      return await syncSubtitlesForMedia(paths, {
+        mediaType: 'episode',
+        mediaId: ep.id,
+        videoPath: ep.file_path,
+        title: ep.title,
+        year: ep.year,
+        season: ep.season_number,
+        episode: ep.episode_number,
+        tmdbId: ep.tmdb_id,
+        localOnly: false,
+      });
+    } catch (error) {
+      logActivity('warn', 'subtitles', 'On-demand subtitle fetch failed', {
+        mediaType,
+        mediaId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return listSubtitles(mediaType, mediaId);
+    } finally {
+      onDemandSubAttempted.add(key);
+      onDemandSubInFlight.delete(key);
+    }
+  })();
+
+  onDemandSubInFlight.set(key, task);
+  return task;
 }

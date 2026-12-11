@@ -50,7 +50,7 @@ import {
 import { streamMediaFile } from './services/mediaStream.js';
 import {
   getSubtitleFilePath,
-  listSubtitles,
+  ensureSubtitlesOnPlay,
   backfillLibrarySubtitles,
   getOpenSubtitlesStatus,
 } from './services/subtitles.js';
@@ -59,7 +59,10 @@ import {
   retryQueueItem,
   dismissQueueItem,
 } from './services/queueActions.js';
-import { scanLibraryFolders } from './services/libraryScanner.js';
+import {
+  getLibraryScanProgress,
+  startFullLibraryScan,
+} from './services/libraryScanner.js';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 
 loadEnv();
@@ -107,7 +110,8 @@ async function main(): Promise<void> {
     return dismissQueueItem(id);
   });
 
-  app.post('/api/library/scan', async () => scanLibraryFolders(paths, { limit: 50 }));
+  app.post('/api/library/scan', async () => startFullLibraryScan(paths));
+  app.get('/api/library/scan/status', async () => getLibraryScanProgress());
 
   // Admin Library management: Delete (with explicit deleteFiles opt-in) & Fix TMDB Match
   app.delete<{ Params: { id: string }; Querystring: { deleteFiles?: string } }>(
@@ -507,13 +511,13 @@ async function main(): Promise<void> {
   app.get<{ Params: { id: string } }>('/api/tv/movies/:id/subtitles', async (request, reply) => {
     const id = Number(request.params.id);
     if (!getTvMovie(id)) return reply.code(404).send({ error: 'Movie not found' });
-    return { items: listSubtitles('movie', id) };
+    return { items: await ensureSubtitlesOnPlay(paths, 'movie', id) };
   });
 
   app.get<{ Params: { id: string } }>('/api/tv/episodes/:id/subtitles', async (request, reply) => {
     const id = Number(request.params.id);
     if (!getEpisode(id)) return reply.code(404).send({ error: 'Episode not found' });
-    return { items: listSubtitles('episode', id) };
+    return { items: await ensureSubtitlesOnPlay(paths, 'episode', id) };
   });
 
   app.get<{ Params: { id: string } }>('/api/subtitles/:id', async (request, reply) => {
