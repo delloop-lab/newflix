@@ -1395,8 +1395,12 @@ async function showLatestTrailers() {
       return;
     }
 
-    const lead = items[0];
-    const leadArt = lead.backdropUrl || lead.posterUrl || '';
+    const lead = items.find((item) => item.backdropUrl) || items[0];
+    const leadIndex = Math.max(0, items.indexOf(lead));
+    const heroArtUrl = lead.backdropUrl
+      ? lead.backdropUrl.replace('/t/p/w780/', '/t/p/w1280/')
+      : null;
+    const soundOn = isIntroSoundEnabled();
     const leadMeta = [
       lead.mediaType === 'series' ? 'TV Series' : 'Movie',
       lead.year,
@@ -1404,30 +1408,48 @@ async function showLatestTrailers() {
     ]
       .filter(Boolean)
       .join(' · ');
+    const leadTags = heroTagsMarkup({
+      isNew: true,
+      overview: lead.overview,
+      genres: lead.mediaType === 'series' ? 'TV Series' : 'Official Trailer',
+    }).replace('New on Newflix', 'Latest Trailer');
 
     screen.innerHTML = `
-      <section class="hero">
+      ${categoryBarMarkup('Latest Trailers', [], 'all')}
+      <section class="hero ${heroArtUrl ? 'has-backdrop' : 'poster-only'}">
         ${
-          leadArt
-            ? `<img class="hero-backdrop" src="${escapeHtml(leadArt)}" alt="" />`
-            : `<div class="hero-backdrop hero-backdrop-fallback"></div>`
+          heroArtUrl
+            ? `<div class="hero-art" style="background-image:url('${escapeHtml(heroArtUrl)}')"></div>`
+            : `<div class="hero-art hero-art-fallback"></div>
+               <div class="hero-side-poster">${posterMarkup(lead)}</div>`
         }
         <img class="hero-brand-badge" src="/newflix_n.png" alt="" />
+        <button
+          class="hero-mute"
+          type="button"
+          tabindex="0"
+          aria-pressed="${soundOn ? 'true' : 'false'}"
+          title="${soundOn ? 'Mute sound' : 'Unmute sound'}"
+        >
+          <svg class="icon-sound-on" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4zm11.5 3a3.5 3.5 0 0 0-1.5-2.9v5.8A3.5 3.5 0 0 0 15.5 12z"/></svg>
+          <svg class="icon-sound-off" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4zm12.5 3l2.1-2.1 1.4 1.4L18 13.4l2 2-1.4 1.4-2.1-2.1-2.1 2.1-1.4-1.4 2.1-2 2.1-2.1-1.4-1.4z"/></svg>
+        </button>
         <div class="hero-copy">
           <h1>${escapeHtml(lead.title)}</h1>
           <div class="hero-meta">${escapeHtml(leadMeta)}</div>
           ${lead.overview ? `<p>${escapeHtml(lead.overview)}</p>` : ''}
           <div class="hero-actions">
-            <button class="btn btn-primary" type="button" data-latest-trailer-idx="0" tabindex="0">
+            <button class="btn btn-primary" type="button" data-latest-trailer-idx="${leadIndex}" tabindex="0">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
               Watch Trailer
             </button>
           </div>
         </div>
+        <div class="hero-tags">${leadTags}</div>
       </section>
       <section class="row row-latest-trailers">
         <div class="row-heading">
-          <h2 class="row-title">Latest Trailers</h2>
+          <h2 class="row-title">All Latest Trailers</h2>
           <span class="row-pill">Latest ${items.length} from TMDB</span>
         </div>
         <div class="trailer-grid">
@@ -1436,6 +1458,7 @@ async function showLatestTrailers() {
       </section>
     `;
 
+    bindHeroActions(screen);
     bindLatestTrailerCards(screen, items);
     window.scrollTo(0, 0);
     const firstBtn = screen.querySelector('.hero .btn-primary') || screen.querySelector('.trailer-card');
