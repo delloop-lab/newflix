@@ -1660,6 +1660,7 @@ html.firetv .profile-nav-chip {
   width: 100%;
   height: 100%;
   border: 0;
+  pointer-events: none;
 }
 
 .trailer-modal-info {

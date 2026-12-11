@@ -121,7 +121,7 @@ function rankYouTubeClips(results: TmdbVideo[] = [], max = 5): TrailerClip[] {
       type: String(v.type || 'Trailer').trim(),
       official: Boolean(v.official),
       publishedAt: v.published_at ?? null,
-      embedUrl: `https://www.youtube-nocookie.com/embed/${encodeURIComponent(key)}?autoplay=1&rel=0&modestbranding=1&playsinline=1`,
+      embedUrl: `https://www.youtube-nocookie.com/embed/${encodeURIComponent(key)}?autoplay=1&controls=0&fs=0&iv_load_policy=3&rel=0&modestbranding=1&playsinline=1&enablejsapi=1`,
       watchUrl: `https://www.youtube.com/watch?v=${encodeURIComponent(key)}`,
     });
     if (clips.length >= max) break;

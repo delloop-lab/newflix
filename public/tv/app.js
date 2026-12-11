@@ -13,6 +13,8 @@ const trailerOverview = document.getElementById('trailer-overview');
 const trailerPoster = document.getElementById('trailer-poster');
 const trailerKindPill = document.getElementById('trailer-kind-pill');
 const trailerClipLabel = document.getElementById('trailer-clip-label');
+const trailerPlayToggle = document.getElementById('trailer-play-toggle');
+const trailerMuteToggle = document.getElementById('trailer-mute-toggle');
 const trailerNext = document.getElementById('trailer-next');
 const trailerFrame = document.getElementById('trailer-frame');
 const splash = document.getElementById('splash');
@@ -1143,14 +1145,42 @@ let activeTrailerIndex = 0;
 let activeTrailerTitle = '';
 let trailerReturnFocus = null;
 let cachedLatestTrailers = [];
+let trailerIsPaused = false;
+let trailerIsMuted = false;
 
 function isTrailerOpen() {
   return Boolean(trailerShell && !trailerShell.classList.contains('hidden'));
 }
 
+function sendTrailerPlayerCommand(func, args = []) {
+  try {
+    trailerFrame?.contentWindow?.postMessage(
+      JSON.stringify({ event: 'command', func, args }),
+      '*',
+    );
+  } catch {
+    /* ignore cross-origin postMessage errors */
+  }
+}
+
+function buildCleanTrailerEmbedUrl(clip) {
+  if (clip?.key) {
+    return `https://www.youtube-nocookie.com/embed/${encodeURIComponent(clip.key)}?autoplay=1&controls=0&fs=0&iv_load_policy=3&rel=0&modestbranding=1&playsinline=1&enablejsapi=1`;
+  }
+  return clip?.embedUrl || 'about:blank';
+}
+
+function syncTrailerControlLabels() {
+  if (trailerPlayToggle) trailerPlayToggle.textContent = trailerIsPaused ? 'Play' : 'Pause';
+  if (trailerMuteToggle) trailerMuteToggle.textContent = trailerIsMuted ? 'Unmute' : 'Mute';
+}
+
 function renderActiveTrailerClip() {
   const clip = activeTrailerClips[activeTrailerIndex];
   if (!clip || !trailerFrame) return;
+  trailerIsPaused = false;
+  trailerIsMuted = false;
+  syncTrailerControlLabels();
   if (trailerTitle) {
     trailerTitle.textContent = activeTrailerTitle;
   }
@@ -1164,7 +1194,7 @@ function renderActiveTrailerClip() {
   if (trailerNext) {
     trailerNext.hidden = activeTrailerClips.length <= 1;
   }
-  trailerFrame.src = clip.embedUrl;
+  trailerFrame.src = buildCleanTrailerEmbedUrl(clip);
 }
 
 function openTrailerClips(title, clips, meta = {}) {
@@ -2071,6 +2101,16 @@ playerBack.addEventListener('click', closePlayer);
 trailerBack?.addEventListener('click', closeTrailer);
 trailerShell?.addEventListener('click', (event) => {
   if (event.target === trailerShell) closeTrailer();
+});
+trailerPlayToggle?.addEventListener('click', () => {
+  trailerIsPaused = !trailerIsPaused;
+  sendTrailerPlayerCommand(trailerIsPaused ? 'pauseVideo' : 'playVideo');
+  syncTrailerControlLabels();
+});
+trailerMuteToggle?.addEventListener('click', () => {
+  trailerIsMuted = !trailerIsMuted;
+  sendTrailerPlayerCommand(trailerIsMuted ? 'mute' : 'unMute');
+  syncTrailerControlLabels();
 });
 trailerNext?.addEventListener('click', () => {
   if (activeTrailerClips.length <= 1) return;
