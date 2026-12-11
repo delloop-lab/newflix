@@ -1069,7 +1069,7 @@ async function resumeEpisode(id) {
   );
 }
 
-function renderEpisodeListings(series) {
+function renderEpisodeListings(series, primaryEpisodeId = null) {
   const episodes = series.episodes || [];
   if (!episodes.length) {
     return '<div class="empty">No episodes imported yet.</div>';
@@ -1098,9 +1098,11 @@ function renderEpisodeListings(series) {
             episode.runtimeMinutes ? `${episode.runtimeMinutes} min` : null,
             episode.browserPlayable === false ? String(episode.container || 'mkv').toUpperCase() : null,
           ].filter(Boolean);
-          const restartBtn = canRestartFromStart(episode)
-            ? `<button class="btn btn-secondary episode-restart" type="button" data-play-episode="${episode.id}" data-play-from-start="1" tabindex="0">From start</button>`
-            : '';
+          // Avoid duplicating "Play from start" when the top header already targets this episode.
+          const restartBtn =
+            canRestartFromStart(episode) && episode.id !== primaryEpisodeId
+              ? `<button class="btn btn-secondary episode-restart" type="button" data-play-episode="${episode.id}" data-play-from-start="1" tabindex="0">From start</button>`
+              : '';
           return `
           <div class="episode-row ${episode.watched ? 'is-watched' : ''}">
             <button class="episode-main" type="button" data-play-episode="${episode.id}" tabindex="0">
@@ -1133,7 +1135,7 @@ async function showSeries(id) {
   const playEpisodeItem = pickSeriesPlayEpisode(series);
   const playText = playEpisodeItem && resumeLabel(playEpisodeItem) ? resumeLabel(playEpisodeItem) : 'Play';
   const episodeCount = (series.episodes || []).length;
-  const listings = renderEpisodeListings(series);
+  const listings = renderEpisodeListings(series, playEpisodeItem?.id ?? null);
 
   screen.innerHTML = `
     <section class="detail series-listings">
