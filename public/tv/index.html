@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Newflix TV</title>
-    <link rel="stylesheet" href="/tv/styles.css?v=20261211d" />
+    <link rel="stylesheet" href="/tv/styles.css?v=20261211e" />
   </head>
   <body>
     <div id="splash" class="splash" aria-hidden="false">
@@ -29,6 +29,17 @@
           <button class="menu-item" data-nav="trailers" tabindex="0">Latest Trailers</button>
         </nav>
         <div class="topnav-right">
+          <button
+            id="nav-downloads-alert"
+            class="nav-download-alert"
+            type="button"
+            tabindex="0"
+            title="Jump to active downloads"
+            hidden
+          >
+            <span class="nav-download-dot" aria-hidden="true"></span>
+            <span id="nav-downloads-label">Downloading</span>
+          </button>
           <button
             id="nav-search"
             class="icon-btn"
@@ -130,6 +141,6 @@
       </div>
     </div>
 
-    <script src="/tv/app.js?v=20261211c"></script>
+    <script src="/tv/app.js?v=20261211e"></script>
   </body>
 </html>

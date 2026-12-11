@@ -352,16 +352,16 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
         items: yourNextWatch,
         layout: 'landscape',
       },
+      { id: 'continue', title: 'Continue Watching', items: continueWatching },
+      { id: 'new', title: 'New Releases', items: newReleases, emphasis: true },
+      { id: 'movies', title: 'Movies', items: movies },
+      { id: 'series', title: 'Television Series', items: series },
       {
         id: 'downloading',
         title: 'Downloading',
         items: downloading,
         emphasis: true,
       },
-      { id: 'continue', title: 'Continue Watching', items: continueWatching },
-      { id: 'new', title: 'New Releases', items: newReleases, emphasis: true },
-      { id: 'movies', title: 'Movies', items: movies },
-      { id: 'series', title: 'Television Series', items: series },
     ].filter((row) => row.items.length > 0),
   };
 }

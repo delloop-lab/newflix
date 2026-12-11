@@ -1937,3 +1937,76 @@ html.firetv .trailer-card-play {
   width: 38px;
   height: 38px;
 }
+
+/* Top-menu active downloads alert pill */
+.nav-download-alert {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(46, 196, 162, 0.55);
+  background: rgba(46, 196, 162, 0.16);
+  color: #a6ffe8;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.nav-download-alert[hidden] {
+  display: none;
+}
+
+.nav-download-alert:hover,
+.nav-download-alert:focus {
+  outline: none;
+  border-color: #ffffff;
+  background: rgba(46, 196, 162, 0.3);
+  transform: scale(1.04);
+}
+
+.nav-download-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #2ec4a2;
+  box-shadow: 0 0 8px rgba(46, 196, 162, 0.9);
+  animation: navDownloadPulse 1.6s ease-in-out infinite;
+}
+
+.nav-download-alert.is-stopped {
+  border-color: rgba(239, 68, 68, 0.6);
+  background: rgba(239, 68, 68, 0.18);
+  color: #fecaca;
+}
+
+.nav-download-alert.is-stopped .nav-download-dot {
+  background: #ef4444;
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.85);
+  animation: none;
+}
+
+@keyframes navDownloadPulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
+}
+
+html.firetv .nav-download-alert {
+  padding: 3px 9px;
+  font-size: 0.68rem;
+  gap: 6px;
+}
+
+html.firetv .nav-download-dot {
+  width: 6px;
+  height: 6px;
+}

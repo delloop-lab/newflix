@@ -23,6 +23,8 @@ const introAudioEl = document.getElementById('intro-audio');
 const profileBtn = document.getElementById('profile-btn');
 const profileBtnChip = document.getElementById('profile-btn-chip');
 const profileBtnName = document.getElementById('profile-btn-name');
+const navDownloadsAlert = document.getElementById('nav-downloads-alert');
+const navDownloadsLabel = document.getElementById('nav-downloads-label');
 const profileGate = document.getElementById('profile-gate');
 const profileGateGrid = document.getElementById('profile-gate-grid');
 const profileGateAddForm = document.getElementById('profile-gate-add-form');
@@ -983,7 +985,52 @@ function renderRows(rows) {
     .join('');
 }
 
+function updateNavDownloadAlert(items = []) {
+  if (!navDownloadsAlert || !navDownloadsLabel) return;
+  const list = Array.isArray(items) ? items : [];
+  if (!list.length) {
+    navDownloadsAlert.hidden = true;
+    navDownloadsAlert.classList.remove('is-stopped');
+    return;
+  }
+
+  const active = list.filter((i) => i.status !== 'stopped');
+  const allStopped = active.length === 0;
+  navDownloadsAlert.classList.toggle('is-stopped', allStopped);
+
+  if (list.length === 1) {
+    const pct = Math.max(0, Math.min(100, Math.round(Number(list[0].progressPercent) || 0)));
+    navDownloadsLabel.textContent = allStopped ? `1 Stopped · ${pct}%` : `Downloading · ${pct}%`;
+  } else if (allStopped) {
+    navDownloadsLabel.textContent = `${list.length} Stopped`;
+  } else {
+    navDownloadsLabel.textContent = `${active.length} Downloading`;
+  }
+
+  navDownloadsAlert.hidden = false;
+}
+
+function jumpToDownloadingRow() {
+  const scrollAndFocus = () => {
+    const row = screen.querySelector('.row-downloading');
+    if (!row) return;
+    row.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const card = row.querySelector('[data-download-id]');
+    if (card) window.setTimeout(() => card.focus({ preventScroll: true }), 260);
+  };
+
+  if (currentNav === 'home' && screen.querySelector('.row-downloading')) {
+    scrollAndFocus();
+    return;
+  }
+
+  void showHome().then(() => {
+    scrollAndFocus();
+  });
+}
+
 function updateDownloadCardsInPlace(downloading = []) {
+  updateNavDownloadAlert(downloading);
   const byId = new Map(downloading.map((item) => [String(item.id), item]));
   const cards = [...screen.querySelectorAll('[data-download-id]')];
   let focusWasRemoved = false;
@@ -1053,6 +1100,7 @@ async function showHome() {
   setActiveNav('home');
   stopDownloadRefresh();
   const data = await fetchJson('/api/tv/home');
+  updateNavDownloadAlert(data.downloading || []);
   const heroHtml = data.hero
     ? renderHero(data.hero)
     : `<div class="empty">Your TV library is empty. Import a movie or episode to see the poster home screen.</div>`;
@@ -1284,7 +1332,13 @@ async function appendLatestTrailersRowToHome() {
         ${items.map((item, idx) => trailerCardHtml(item, idx)).join('')}
       </div>
     `;
-    screen.appendChild(section);
+    // Always keep Downloading row LAST on Home — insert Latest Trailers right above it.
+    const dlRow = screen.querySelector('.row-downloading');
+    if (dlRow) {
+      screen.insertBefore(section, dlRow);
+    } else {
+      screen.appendChild(section);
+    }
     bindLatestTrailerCards(section, items);
   } catch {
     /* keep home clean if offline */
@@ -2194,6 +2248,21 @@ syncSoundToggle();
 profileBtn?.addEventListener('click', () => {
   void openProfileGate({ allowCancel: true });
 });
+
+navDownloadsAlert?.addEventListener('click', () => {
+  jumpToDownloadingRow();
+});
+
+// Keep the top-menu download alert pill fresh across every page without interrupting focus.
+window.setInterval(async () => {
+  if (document.hidden || isProfileGateOpen()) return;
+  try {
+    const next = await fetchJson('/api/tv/downloads');
+    updateNavDownloadAlert(next.items || []);
+  } catch {
+    /* ignore transient errors */
+  }
+}, 10000);
 
 profileGateBack?.addEventListener('click', () => {
   if (profileGateAllowCancel) closeProfileGate();
