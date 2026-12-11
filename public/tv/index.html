@@ -101,19 +101,32 @@
     </div>
 
     <div id="trailer-shell" class="trailer-shell hidden" aria-hidden="true">
-      <div class="trailer-chrome">
-        <button id="trailer-back" type="button" tabindex="0">Back</button>
-        <div id="trailer-title" class="trailer-title"></div>
-        <button id="trailer-next" class="trailer-next" type="button" tabindex="0" hidden>Next Clip</button>
-      </div>
-      <div class="trailer-stage">
-        <iframe
-          id="trailer-frame"
-          title="Trailer player"
-          frameborder="0"
-          allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
-          allowfullscreen
-        ></iframe>
+      <div class="trailer-modal-card" role="dialog" aria-modal="true" aria-labelledby="trailer-title">
+        <div class="trailer-modal-video">
+          <iframe
+            id="trailer-frame"
+            title="Trailer player"
+            frameborder="0"
+            allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
+            allowfullscreen
+          ></iframe>
+        </div>
+        <div class="trailer-modal-info">
+          <div class="trailer-modal-head">
+            <img id="trailer-poster" class="trailer-modal-poster" src="" alt="" hidden />
+            <div class="trailer-modal-headings">
+              <span id="trailer-kind-pill" class="trailer-modal-pill">Trailer</span>
+              <h2 id="trailer-title" class="trailer-title"></h2>
+              <div id="trailer-meta" class="trailer-modal-meta"></div>
+            </div>
+          </div>
+          <p id="trailer-overview" class="trailer-modal-overview"></p>
+          <div id="trailer-clip-label" class="trailer-modal-clip"></div>
+          <div class="trailer-modal-actions">
+            <button id="trailer-back" class="btn btn-primary" type="button" tabindex="0">Close</button>
+            <button id="trailer-next" class="btn btn-secondary" type="button" tabindex="0" hidden>Next Clip</button>
+          </div>
+        </div>
       </div>
     </div>
 

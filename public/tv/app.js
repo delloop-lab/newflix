@@ -8,6 +8,11 @@ const playerError = document.getElementById('player-error');
 const trailerShell = document.getElementById('trailer-shell');
 const trailerBack = document.getElementById('trailer-back');
 const trailerTitle = document.getElementById('trailer-title');
+const trailerMeta = document.getElementById('trailer-meta');
+const trailerOverview = document.getElementById('trailer-overview');
+const trailerPoster = document.getElementById('trailer-poster');
+const trailerKindPill = document.getElementById('trailer-kind-pill');
+const trailerClipLabel = document.getElementById('trailer-clip-label');
 const trailerNext = document.getElementById('trailer-next');
 const trailerFrame = document.getElementById('trailer-frame');
 const splash = document.getElementById('splash');
@@ -1099,13 +1104,14 @@ function renderActiveTrailerClip() {
   const clip = activeTrailerClips[activeTrailerIndex];
   if (!clip || !trailerFrame) return;
   if (trailerTitle) {
-    const suffix = clip.name && !clip.name.toLowerCase().includes(activeTrailerTitle.toLowerCase())
-      ? ` — ${clip.name}`
-      : '';
-    const counter = activeTrailerClips.length > 1
-      ? ` (${activeTrailerIndex + 1}/${activeTrailerClips.length})`
-      : '';
-    trailerTitle.textContent = `${activeTrailerTitle}${suffix}${counter}`;
+    trailerTitle.textContent = activeTrailerTitle;
+  }
+  if (trailerClipLabel) {
+    const counter =
+      activeTrailerClips.length > 1
+        ? ` (${activeTrailerIndex + 1} of ${activeTrailerClips.length})`
+        : '';
+    trailerClipLabel.textContent = `${clip.name || 'Official Trailer'}${counter}`;
   }
   if (trailerNext) {
     trailerNext.hidden = activeTrailerClips.length <= 1;
@@ -1113,12 +1119,46 @@ function renderActiveTrailerClip() {
   trailerFrame.src = clip.embedUrl;
 }
 
-function openTrailerClips(title, clips) {
+function openTrailerClips(title, clips, meta = {}) {
   if (!trailerShell || !trailerFrame || !Array.isArray(clips) || !clips.length) return;
   trailerReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   activeTrailerTitle = title || 'Trailer';
   activeTrailerClips = clips;
   activeTrailerIndex = 0;
+
+  if (trailerKindPill) {
+    const kindText =
+      meta.mediaType === 'series'
+        ? 'TV Series Trailer'
+        : meta.mediaType === 'movie'
+          ? 'Movie Trailer'
+          : 'Official Trailer';
+    trailerKindPill.textContent = kindText;
+  }
+  if (trailerPoster) {
+    if (meta.posterUrl) {
+      trailerPoster.src = meta.posterUrl;
+      trailerPoster.alt = activeTrailerTitle;
+      trailerPoster.hidden = false;
+    } else {
+      trailerPoster.hidden = true;
+      trailerPoster.removeAttribute('src');
+    }
+  }
+  if (trailerMeta) {
+    const bits = [
+      meta.year,
+      meta.releaseDate && !meta.year ? meta.releaseDate : null,
+      meta.genres,
+      meta.runtimeMinutes ? `${meta.runtimeMinutes} min` : null,
+      meta.rating != null ? `★ ${meta.rating}` : null,
+    ].filter(Boolean);
+    trailerMeta.textContent = bits.join(' · ');
+  }
+  if (trailerOverview) {
+    trailerOverview.textContent = meta.overview || 'No synopsis available for this title yet.';
+  }
+
   trailerShell.classList.remove('hidden');
   trailerShell.setAttribute('aria-hidden', 'false');
   renderActiveTrailerClip();
@@ -1137,16 +1177,21 @@ function closeTrailer() {
   trailerReturnFocus = null;
 }
 
-async function playTrailerForMedia(kind, id, title, triggerBtn = null) {
+async function playTrailerForMedia(kind, id, title, triggerBtn = null, itemMeta = null) {
   const originalHtml = triggerBtn ? triggerBtn.innerHTML : null;
   if (triggerBtn) {
     triggerBtn.disabled = true;
     triggerBtn.textContent = 'Loading trailer…';
   }
   try {
-    const endpoint = kind === 'series' ? `/api/tv/series/${id}/trailers` : `/api/tv/movies/${id}/trailers`;
-    const data = await fetchJson(endpoint);
-    const clips = data.items || [];
+    const trailerEndpoint =
+      kind === 'series' ? `/api/tv/series/${id}/trailers` : `/api/tv/movies/${id}/trailers`;
+    const detailEndpoint = kind === 'series' ? `/api/tv/series/${id}` : `/api/tv/movies/${id}`;
+    const [trailerData, fetchedDetail] = await Promise.all([
+      fetchJson(trailerEndpoint),
+      itemMeta ? Promise.resolve(itemMeta) : fetchJson(detailEndpoint).catch(() => null),
+    ]);
+    const clips = trailerData.items || [];
     if (!clips.length) {
       if (triggerBtn) {
         triggerBtn.textContent = 'No trailer found';
@@ -1161,7 +1206,15 @@ async function playTrailerForMedia(kind, id, title, triggerBtn = null) {
       if (originalHtml !== null) triggerBtn.innerHTML = originalHtml;
       triggerBtn.disabled = false;
     }
-    openTrailerClips(title, clips);
+    openTrailerClips(title, clips, {
+      mediaType: kind,
+      posterUrl: fetchedDetail?.posterUrl || null,
+      year: fetchedDetail?.year || null,
+      genres: fetchedDetail?.genres || null,
+      runtimeMinutes: fetchedDetail?.runtimeMinutes || null,
+      rating: fetchedDetail?.rating ?? null,
+      overview: fetchedDetail?.overview || null,
+    });
   } catch {
     if (triggerBtn) {
       triggerBtn.textContent = 'Trailer unavailable';
@@ -1201,7 +1254,13 @@ function bindLatestTrailerCards(root, items) {
       const item = items[idx];
       if (!item) return;
       const clips = item.clips && item.clips.length ? item.clips : [item.trailer];
-      openTrailerClips(item.title, clips);
+      openTrailerClips(item.title, clips, {
+        mediaType: item.mediaType,
+        posterUrl: item.posterUrl,
+        year: item.year,
+        releaseDate: item.releaseDate,
+        overview: item.overview,
+      });
     });
   });
 }
@@ -1511,7 +1570,7 @@ async function showMovie(id) {
     void playMovie(movie.id, movie, { fromStart: true });
   });
   document.getElementById('detail-trailer')?.addEventListener('click', (event) => {
-    void playTrailerForMedia('movie', movie.id, displayTitle(movie.title), event.currentTarget);
+    void playTrailerForMedia('movie', movie.id, displayTitle(movie.title), event.currentTarget, movie);
   });
   document.getElementById('detail-watched').addEventListener('click', async () => {
     await setWatched('movie', movie.id, !movie.watched);
@@ -1685,7 +1744,7 @@ async function showSeries(id) {
     playEpisode(playEpisodeItem, displayTitle(series.title), { fromStart: true });
   });
   document.getElementById('detail-trailer')?.addEventListener('click', (event) => {
-    void playTrailerForMedia('series', series.id, displayTitle(series.title), event.currentTarget);
+    void playTrailerForMedia('series', series.id, displayTitle(series.title), event.currentTarget, series);
   });
   screen.querySelectorAll('[data-play-episode]').forEach((button) => {
     button.addEventListener('click', () => {
@@ -1956,6 +2015,9 @@ document.querySelectorAll('[data-nav]').forEach((el) => {
 playerBack.addEventListener('click', closePlayer);
 
 trailerBack?.addEventListener('click', closeTrailer);
+trailerShell?.addEventListener('click', (event) => {
+  if (event.target === trailerShell) closeTrailer();
+});
 trailerNext?.addEventListener('click', () => {
   if (activeTrailerClips.length <= 1) return;
   activeTrailerIndex = (activeTrailerIndex + 1) % activeTrailerClips.length;
