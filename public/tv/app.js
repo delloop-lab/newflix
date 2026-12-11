@@ -676,19 +676,95 @@ function posterButton(item, { showNewBadge = false, layout = 'poster' } = {}) {
 }
 
 function categoryBarMarkup(title, genres, selectedGenre = 'all') {
-  const options = [
-    `<option value="all"${selectedGenre === 'all' ? ' selected' : ''}>Genres</option>`,
+  const activeLabel = selectedGenre && selectedGenre !== 'all' ? selectedGenre : 'Genres';
+  const hasGenres = genres.length > 0;
+  const allOptions = [
+    `<button class="genre-option${selectedGenre === 'all' ? ' is-active' : ''}" type="button" data-genre-value="all" tabindex="0">All Genres</button>`,
     ...genres.map(
       (genre) =>
-        `<option value="${escapeHtml(genre)}"${selectedGenre === genre ? ' selected' : ''}>${escapeHtml(genre)}</option>`,
+        `<button class="genre-option${selectedGenre === genre ? ' is-active' : ''}" type="button" data-genre-value="${escapeHtml(genre)}" tabindex="0">${escapeHtml(genre)}</button>`,
     ),
   ].join('');
   return `
     <div class="category-bar">
       <h1>${escapeHtml(title)}</h1>
-      <label class="visually-hidden" for="genre-filter">Genres</label>
-      <select id="genre-filter" class="genre-select" tabindex="0">${options}</select>
+      ${
+        hasGenres
+          ? `<div class="genre-picker">
+              <button
+                id="genre-filter"
+                class="genre-select${selectedGenre !== 'all' ? ' is-filtered' : ''}"
+                type="button"
+                aria-haspopup="dialog"
+                aria-expanded="false"
+                tabindex="0"
+              >
+                <span>${escapeHtml(activeLabel)}</span>
+                <span class="genre-caret" aria-hidden="true">▾</span>
+              </button>
+              <div id="genre-menu" class="genre-menu-backdrop" role="dialog" aria-modal="true" aria-label="Filter by genre" hidden>
+                <div class="genre-menu-panel">
+                  <div class="genre-menu-head">
+                    <h2 class="genre-menu-title">Filter by Genre</h2>
+                    <button id="genre-menu-close" class="genre-menu-close" type="button" tabindex="0">Close</button>
+                  </div>
+                  <div class="genre-menu-grid">${allOptions}</div>
+                </div>
+              </div>
+            </div>`
+          : ''
+      }
     </div>`;
+}
+
+function isGenreMenuOpen() {
+  const menu = document.getElementById('genre-menu');
+  return Boolean(menu && !menu.hidden);
+}
+
+function closeGenreMenu({ restoreFocus = true } = {}) {
+  const menu = document.getElementById('genre-menu');
+  const trigger = document.getElementById('genre-filter');
+  if (menu) menu.hidden = true;
+  if (trigger) {
+    trigger.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) trigger.focus();
+  }
+}
+
+function bindGenrePicker(onSelect) {
+  const trigger = document.getElementById('genre-filter');
+  const menu = document.getElementById('genre-menu');
+  const closeBtn = document.getElementById('genre-menu-close');
+  if (!trigger || !menu) return;
+
+  trigger.addEventListener('click', () => {
+    const opening = menu.hidden;
+    menu.hidden = !opening;
+    trigger.setAttribute('aria-expanded', opening ? 'true' : 'false');
+    if (opening) {
+      const activeOpt = menu.querySelector('.genre-option.is-active') || menu.querySelector('.genre-option');
+      activeOpt?.focus();
+    }
+  });
+
+  closeBtn?.addEventListener('click', () => {
+    closeGenreMenu({ restoreFocus: true });
+  });
+
+  menu.addEventListener('click', (event) => {
+    if (event.target === menu) {
+      closeGenreMenu({ restoreFocus: true });
+    }
+  });
+
+  menu.querySelectorAll('.genre-option').forEach((opt) => {
+    opt.addEventListener('click', () => {
+      const val = opt.dataset.genreValue || 'all';
+      closeGenreMenu({ restoreFocus: false });
+      onSelect(val);
+    });
+  });
 }
 
 function setActiveNav(name) {
@@ -945,17 +1021,14 @@ function renderCategoryPage({ nav, title, items, selectedGenre = 'all', emptyTex
     </div>`;
 
   bindHeroActions(screen);
-  const genreFilter = document.getElementById('genre-filter');
-  genreFilter?.addEventListener('change', () => {
+  bindGenrePicker((selected) => {
     renderCategoryPage({
       nav,
       title,
       items,
-      selectedGenre: genreFilter.value,
+      selectedGenre: selected,
       emptyText,
     });
-    setActiveNav(nav);
-    focusFirst();
   });
   setActiveNav(nav);
   focusFirst();
@@ -1626,7 +1699,7 @@ function renderNewPopularPage(items, selectedGenre = 'all') {
   const filtered = filterByGenre(items, selectedGenre);
   const featured = pickFeaturedItem(filtered);
   screen.innerHTML = `
-    ${categoryBarMarkup('New & Popular', collectGenres(items), selectedGenre)}
+    ${categoryBarMarkup('NEW', collectGenres(items), selectedGenre)}
     ${featured ? renderHero(featured) : items.length ? '<div class="empty">No titles in this genre</div>' : ''}
     <section class="row row-new-releases">
       <div class="row-heading">
@@ -1643,8 +1716,8 @@ function renderNewPopularPage(items, selectedGenre = 'all') {
     </section>`;
 
   bindHeroActions(screen);
-  document.getElementById('genre-filter')?.addEventListener('change', (event) => {
-    renderNewPopularPage(items, event.target.value);
+  bindGenrePicker((selected) => {
+    renderNewPopularPage(items, selected);
   });
   setActiveNav('new');
   focusFirst();
@@ -2276,6 +2349,14 @@ function listFocusables() {
       (node) => !node.disabled && node.offsetParent !== null,
     );
   }
+  if (isGenreMenuOpen()) {
+    const genreMenu = document.getElementById('genre-menu');
+    if (genreMenu) {
+      return [...genreMenu.querySelectorAll('button, [tabindex="0"]')].filter(
+        (node) => !node.disabled && node.offsetParent !== null,
+      );
+    }
+  }
   return [...document.querySelectorAll('button, input, select, [tabindex="0"]')].filter(
     (node) =>
       !node.disabled &&
@@ -2283,7 +2364,8 @@ function listFocusables() {
       !playerShell.contains(node) &&
       !node.closest('.splash') &&
       !node.closest('.profile-gate') &&
-      !node.closest('.trailer-shell'),
+      !node.closest('.trailer-shell') &&
+      !node.closest('.genre-menu-backdrop'),
   );
 }
 
@@ -2389,6 +2471,12 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && !playerShell.classList.contains('hidden')) {
     event.preventDefault();
     closePlayer();
+    return;
+  }
+
+  if (event.key === 'Escape' && isGenreMenuOpen()) {
+    event.preventDefault();
+    closeGenreMenu({ restoreFocus: true });
     return;
   }
 

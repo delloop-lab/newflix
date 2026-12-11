@@ -275,6 +275,7 @@ button {
 }
 
 .category-bar {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 16px;
@@ -288,34 +289,151 @@ button {
   letter-spacing: 0.01em;
 }
 
+.genre-picker {
+  position: relative;
+  display: inline-block;
+}
+
 .genre-select {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.28);
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.03)),
     #121820;
   color: var(--text);
-  padding: 10px 42px 10px 16px;
+  padding: 9px 16px;
   font: inherit;
-  font-size: 0.92rem;
+  font-size: 0.9rem;
+  font-weight: 600;
   outline: none;
   cursor: pointer;
-  background-image:
-    linear-gradient(45deg, transparent 50%, #fff 50%),
-    linear-gradient(135deg, #fff 50%, transparent 50%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.03));
-  background-position:
-    calc(100% - 18px) calc(50% - 2px),
-    calc(100% - 12px) calc(50% - 2px),
-    0 0;
-  background-size: 6px 6px, 6px 6px, auto;
-  background-repeat: no-repeat;
+  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
-.genre-select:focus {
+.genre-select .genre-caret {
+  font-size: 0.72rem;
+  opacity: 0.85;
+  transition: transform 0.16s ease;
+}
+
+.genre-select[aria-expanded="true"] .genre-caret {
+  transform: rotate(180deg);
+}
+
+.genre-select.is-filtered {
+  border-color: rgba(229, 9, 20, 0.7);
+  background: linear-gradient(180deg, rgba(229, 9, 20, 0.24), rgba(229, 9, 20, 0.12)), #141923;
+}
+
+.genre-select:focus,
+.genre-select:hover {
   box-shadow: 0 0 0 3px rgba(242, 245, 248, 0.35);
-  border-color: rgba(255, 255, 255, 0.55);
+  border-color: rgba(255, 255, 255, 0.6);
+}
+
+.genre-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(6, 9, 14, 0.62);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.genre-menu-backdrop[hidden] {
+  display: none;
+}
+
+.genre-menu-panel {
+  width: min(560px, 92vw);
+  max-height: 78vh;
+  overflow-y: auto;
+  border-radius: 16px;
+  background: linear-gradient(155deg, #161d28 0%, #0d121a 100%);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.78);
+  padding: 18px 20px 20px;
+}
+
+.genre-menu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.genre-menu-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #f3f6fa;
+}
+
+.genre-menu-close {
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #f3f6fa;
+  padding: 5px 12px;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.genre-menu-close:focus,
+.genre-menu-close:hover {
+  outline: none;
+  border-color: #ffffff;
+  background: rgba(255, 255, 255, 0.18);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.3);
+}
+
+.genre-menu-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 9px;
+}
+
+.genre-option {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #e9eff7;
+  padding: 9px 12px;
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: transform 0.12s ease, background 0.12s ease, border-color 0.12s ease;
+}
+
+.genre-option.is-active {
+  background: rgba(229, 9, 20, 0.25);
+  border-color: rgba(229, 9, 20, 0.8);
+  color: #ffffff;
+}
+
+.genre-option:focus,
+.genre-option:hover {
+  outline: none;
+  background: #ffffff;
+  color: #0b0f16;
+  border-color: #ffffff;
+  transform: scale(1.03);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.35);
 }
 
 .hero {
@@ -434,8 +552,27 @@ body.firetv .episode-restart {
 
 html.firetv .genre-select,
 body.firetv .genre-select {
-  padding: 6px 32px 6px 12px;
-  font-size: 0.82rem;
+  padding: 5px 12px;
+  font-size: 0.78rem;
+  gap: 7px;
+}
+
+html.firetv .genre-menu-panel,
+body.firetv .genre-menu-panel {
+  width: min(500px, 90vw);
+  padding: 14px 16px 16px;
+}
+
+html.firetv .genre-menu-grid,
+body.firetv .genre-menu-grid {
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 7px;
+}
+
+html.firetv .genre-option,
+body.firetv .genre-option {
+  padding: 7px 10px;
+  font-size: 0.76rem;
 }
 
 .hero-art {
@@ -1666,10 +1803,10 @@ html.firetv .profile-nav-chip {
 .trailer-modal-info {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
   overflow: visible;
-  padding: 2px 4px;
+  padding: 2px 6px 2px 2px;
 }
 
 .trailer-modal-head {
@@ -1724,26 +1861,35 @@ html.firetv .profile-nav-chip {
 .trailer-modal-overview {
   margin: 0;
   color: #d6dfea;
-  font-size: 0.94rem;
-  line-height: 1.52;
+  font-size: 0.92rem;
+  line-height: 1.5;
   display: -webkit-box;
   -webkit-line-clamp: 6;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  overflow-wrap: break-word;
 }
 
 .trailer-modal-clip {
   color: #93a4b8;
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   font-weight: 600;
 }
 
 .trailer-modal-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 4px;
-  padding: 6px 4px 8px;
+  gap: 7px;
+  margin-top: 2px;
+  padding: 4px 2px 6px;
+}
+
+.trailer-modal-actions .btn {
+  padding: 7px 12px;
+  font-size: 0.8rem;
+  border-radius: 8px;
+  gap: 6px;
+  white-space: nowrap;
 }
 
 @media (max-width: 820px) {
@@ -1787,6 +1933,17 @@ html.firetv .trailer-modal-overview {
 
 html.firetv .trailer-modal-clip {
   font-size: 0.7rem;
+}
+
+html.firetv .trailer-modal-actions {
+  gap: 6px;
+  padding: 2px 2px 4px;
+}
+
+html.firetv .trailer-modal-actions .btn {
+  padding: 5px 10px;
+  font-size: 0.72rem;
+  border-radius: 7px;
 }
 
 /* Full Screen trailer mode (works cleanly inside Fire TV WebView & PC browser) */
