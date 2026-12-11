@@ -444,6 +444,10 @@ function renderActiveDownloads(items = []) {
       const poster = item.posterUrl
         ? `<img class="download-thumb" src="${escapeHtml(item.posterUrl)}" alt="" loading="lazy" />`
         : `<div class="download-thumb download-thumb-fallback">${escapeHtml(title.slice(0, 1))}</div>`;
+      const deleteBtn =
+        item.status === 'stopped'
+          ? `<button type="button" class="btn-tiny btn-tiny-danger delete-stopped-dl-btn" data-dl-id="${escapeHtml(item.id)}" data-dl-title="${escapeHtml(title)}" data-dl-path="${escapeHtml(item.filePath || '')}">Delete</button>`
+          : '';
       return `
         <div class="row download-row">
           ${poster}
@@ -458,10 +462,40 @@ function renderActiveDownloads(items = []) {
               <span class="download-progress-label">${percent}%</span>
             </div>
           </div>
-          ${badge(statusText, statusTone)}
+          <div class="queue-actions" style="margin-top:0; align-items:center;">
+            ${badge(statusText, statusTone)}
+            ${deleteBtn}
+          </div>
         </div>`;
     })
     .join('');
+
+  mount.querySelectorAll('.delete-stopped-dl-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.dlId;
+      const title = btn.dataset.dlTitle || 'this stopped download';
+      const filePath = btn.dataset.dlPath || '';
+      if (
+        !window.confirm(
+          `Permanently delete stopped download "${title}" and remove its data from disk?\n\n${filePath}`,
+        )
+      ) {
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = 'Deleting…';
+      try {
+        const res = await fetch(`/api/downloads/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        const payload = await res.json();
+        if (!res.ok) throw new Error(payload.error || 'Could not delete stopped download');
+        await refresh();
+      } catch (error) {
+        window.alert(error instanceof Error ? error.message : String(error));
+        btn.disabled = false;
+        btn.textContent = 'Delete';
+      }
+    });
+  });
 }
 
 function renderDownloads(data) {

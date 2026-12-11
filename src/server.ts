@@ -30,7 +30,7 @@ import { ensureMediaFolders } from './services/ensureFolders.js';
 import { getOverview } from './services/systemStatus.js';
 import { DownloadMonitor } from './services/downloadMonitor.js';
 import { AutoLibraryService } from './services/autoLibrary.js';
-import { getActiveDownloads } from './services/activeDownloads.js';
+import { deleteStoppedDownload, getActiveDownloads } from './services/activeDownloads.js';
 import {
   browseWindowsFolder,
   deleteFireTvDevice,
@@ -568,6 +568,13 @@ async function main(): Promise<void> {
 
   app.get('/api/tv/home', async (request) => getTvHome(paths, reqProfileId(request)));
   app.get('/api/tv/downloads', async () => ({ items: await getActiveDownloads(paths) }));
+  app.delete<{ Params: { id: string } }>('/api/downloads/:id', async (request, reply) => {
+    try {
+      return await deleteStoppedDownload(paths, request.params.id);
+    } catch (error) {
+      return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
+    }
+  });
   app.get<{ Querystring: { sort?: string } }>('/api/tv/movies', async (request) =>
     getTvMovies(request.query.sort === 'recent' ? 'recent' : 'alpha', paths, reqProfileId(request)),
   );

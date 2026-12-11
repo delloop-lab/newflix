@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync, statSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import type { AppPaths } from '../config/loadPaths.js';
-import { getDb } from '../db/database.js';
+import { getDb, logActivity } from '../db/database.js';
+import { isUnderDirectory } from './fileOrganize.js';
 import { isVideoFile, parseMovieFilename } from './filenameParse.js';
 import { parseEpisodeFilename } from './tvFilenameParse.js';
 import { pickBestMatch, searchMovies, getTmdbConfig } from './tmdb.js';
@@ -16,6 +17,7 @@ export type ActiveDownloadItem = {
   year: number | null;
   subtitle: string;
   filePath: string;
+  filePaths: string[];
   sizeBytes: number;
   allocatedBytes: number;
   expectedBytes: number | null;
@@ -301,6 +303,7 @@ function mapDownload(
     year,
     subtitle,
     filePath,
+    filePaths: [filePath],
     sizeBytes: sample.sizeBytes,
     allocatedBytes: sample.allocatedBytes,
     expectedBytes: sample.expectedBytes,
@@ -442,6 +445,7 @@ function collapseDownloadsByShow(items: ActiveDownloadItem[]): ActiveDownloadIte
       ...primary,
       id: createHash('sha1').update(key).digest('hex').slice(0, 12),
       subtitle: countLabel,
+      filePaths: group.flatMap((item) => item.filePaths),
       sizeBytes,
       allocatedBytes,
       expectedBytes,
@@ -451,4 +455,95 @@ function collapseDownloadsByShow(items: ActiveDownloadItem[]): ActiveDownloadIte
       posterUrl: group.find((item) => item.posterUrl)?.posterUrl ?? primary.posterUrl,
     };
   });
+}
+
+function downloadRootsFor(paths: AppPaths): string[] {
+  return [
+    ...new Set([
+      ...paths.downloadWatchFolders,
+      path.join(paths.mediaRoot, 'downloads', 'incoming'),
+      path.join(paths.mediaRoot, 'downloads', 'completed'),
+    ]),
+  ].map((r) => path.resolve(r));
+}
+
+function findContainingDownloadRoot(filePath: string, roots: string[]): string | null {
+  for (const root of roots) {
+    if (isUnderDirectory(filePath, root)) return root;
+  }
+  return null;
+}
+
+/**
+ * Permanently delete a STOPPED download's file(s) and dedicated release subfolder inside the download roots.
+ * Refuses if the download is still actively growing or if any path is outside the download folders.
+ */
+export async function deleteStoppedDownload(
+  paths: AppPaths,
+  id: string,
+): Promise<{ ok: true; title: string; removed: string[] }> {
+  const active = await getActiveDownloads(paths);
+  const target = active.find((item) => item.id === id);
+  if (!target) {
+    throw new Error('Download not found (it may have already finished or been removed).');
+  }
+  if (target.status !== 'stopped') {
+    throw new Error('Only STOPPED downloads can be deleted. Pause or stop it in your downloader first.');
+  }
+
+  const roots = downloadRootsFor(paths);
+  const files = target.filePaths?.length ? target.filePaths : [target.filePath];
+  const removed: string[] = [];
+  const releaseFoldersToDelete = new Set<string>();
+
+  for (const fp of files) {
+    const resolved = path.resolve(fp);
+    const root = findContainingDownloadRoot(resolved, roots);
+    if (!root) {
+      throw new Error(`Refused to delete path outside download folders: ${resolved}`);
+    }
+
+    // Check if the file lives inside a dedicated release subfolder directly under the download root.
+    const rel = path.relative(root, resolved);
+    const segments = rel.split(path.sep).filter(Boolean);
+    if (segments.length >= 2) {
+      const topReleaseDir = path.join(root, segments[0]);
+      if (path.resolve(topReleaseDir).toLowerCase() !== root.toLowerCase()) {
+        releaseFoldersToDelete.add(topReleaseDir);
+      }
+    }
+
+    if (existsSync(resolved)) {
+      unlinkSync(resolved);
+      removed.push(resolved);
+    }
+    sizeHistory.delete(fp);
+    sizeHistory.delete(resolved);
+  }
+
+  // Remove the containing release subfolder(s) (clears leftover .nfo, Subs/, .!qB, samples, etc.)
+  // ONLY if no other unrelated active video files remain inside that folder.
+  for (const dir of releaseFoldersToDelete) {
+    if (!existsSync(dir)) continue;
+    const root = findContainingDownloadRoot(dir, roots);
+    if (!root || path.resolve(dir).toLowerCase() === root.toLowerCase()) continue;
+    const remainingVideos = listVideos(dir);
+    if (remainingVideos.length === 0) {
+      rmSync(dir, { recursive: true, force: true });
+      removed.push(dir);
+    }
+  }
+
+  // Clean up any pending/review queue rows pointing to the deleted paths
+  const db = getDb();
+  for (const fp of files) {
+    db.prepare(`DELETE FROM processing_queue WHERE LOWER(source_path) = LOWER(?)`).run(fp);
+  }
+
+  logActivity('info', 'downloads', `Deleted stopped download "${target.title}"`, {
+    id,
+    removed,
+  });
+
+  return { ok: true, title: target.title, removed };
 }
