@@ -1789,6 +1789,81 @@ html.firetv .trailer-modal-clip {
   font-size: 0.7rem;
 }
 
+/* Full Screen trailer mode (works cleanly inside Fire TV WebView & PC browser) */
+.trailer-shell.is-fullscreen {
+  padding: 0;
+  background: #000000;
+  backdrop-filter: none;
+  display: block;
+}
+
+.trailer-shell.is-fullscreen .trailer-modal-card {
+  width: 100vw;
+  height: 100vh;
+  max-height: 100vh;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: #000000;
+  box-shadow: none;
+  display: block;
+  position: relative;
+}
+
+.trailer-shell.is-fullscreen .trailer-modal-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.trailer-shell.is-fullscreen .trailer-modal-info {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 5;
+  padding: 16px 24px 18px;
+  gap: 8px;
+  background: linear-gradient(0deg, rgba(0, 0, 0, 0.9) 0%, rgba(0, 0, 0, 0.55) 65%, transparent 100%);
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.trailer-shell.is-fullscreen .trailer-modal-poster,
+.trailer-shell.is-fullscreen .trailer-modal-overview,
+.trailer-shell.is-fullscreen .trailer-modal-meta,
+.trailer-shell.is-fullscreen .trailer-modal-pill {
+  display: none;
+}
+
+.trailer-shell.is-fullscreen .trailer-modal-head {
+  gap: 0;
+}
+
+.trailer-shell.is-fullscreen .trailer-title {
+  font-size: 1.05rem;
+}
+
+.trailer-shell.is-fullscreen .trailer-modal-clip {
+  display: none;
+}
+
+.trailer-shell.is-fullscreen .trailer-modal-actions {
+  margin-top: 0;
+  padding: 4px;
+}
+
+html.firetv .trailer-shell.is-fullscreen .trailer-modal-info {
+  padding: 10px 18px 12px;
+}
+
 .trailer-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
