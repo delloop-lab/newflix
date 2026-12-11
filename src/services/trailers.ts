@@ -1,0 +1,365 @@
+import { getDb, getSetting, setSetting } from '../db/database.js';
+import { pickBestMatch, searchMovies } from './tmdb.js';
+import { pickBestTvMatch, searchTvShows } from './tmdbTv.js';
+
+export type TrailerClip = {
+  key: string;
+  name: string;
+  type: string;
+  official: boolean;
+  publishedAt: string | null;
+  embedUrl: string;
+  watchUrl: string;
+};
+
+export type LatestTrailerItem = {
+  id: string;
+  mediaType: 'movie' | 'series';
+  tmdbId: number;
+  title: string;
+  year: number | null;
+  releaseDate: string | null;
+  overview: string | null;
+  posterUrl: string | null;
+  backdropUrl: string | null;
+  trailer: TrailerClip;
+  clips: TrailerClip[];
+};
+
+type TmdbVideo = {
+  key?: string;
+  name?: string;
+  site?: string;
+  type?: string;
+  official?: boolean;
+  iso_639_1?: string;
+  published_at?: string;
+};
+
+type TmdbListEntry = {
+  id: number;
+  title?: string;
+  name?: string;
+  overview?: string;
+  release_date?: string;
+  first_air_date?: string;
+  poster_path?: string | null;
+  backdrop_path?: string | null;
+  popularity?: number;
+};
+
+const LATEST_CACHE_KEY = 'tmdb_latest_trailers_v1';
+const LATEST_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const MEDIA_HIT_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const MEDIA_MISS_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+let memLatestCache: { fetchedAt: number; items: LatestTrailerItem[] } | null = null;
+let latestInFlight: Promise<LatestTrailerItem[]> | null = null;
+
+function getTmdbKey(): string | null {
+  const key = (process.env.TMDB_API_KEY ?? '').trim();
+  return key || null;
+}
+
+async function tmdbFetch<T>(
+  endpoint: string,
+  params: Record<string, string | number | undefined> = {},
+): Promise<T | null> {
+  const apiKey = getTmdbKey();
+  if (!apiKey) return null;
+  const url = new URL(`https://api.themoviedb.org/3${endpoint}`);
+  url.searchParams.set('api_key', apiKey);
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== '') url.searchParams.set(k, String(v));
+  }
+  const res = await fetch(url, { signal: AbortSignal.timeout(12_000) });
+  if (!res.ok) return null;
+  return (await res.json()) as T;
+}
+
+function scoreVideo(v: TmdbVideo): number {
+  let score = 0;
+  const type = String(v.type ?? '').toLowerCase();
+  if (type === 'trailer') score += 100;
+  else if (type === 'teaser') score += 60;
+  else if (type === 'clip') score += 20;
+  else score += 5;
+
+  if (v.official) score += 30;
+  if ((v.iso_639_1 ?? '').toLowerCase() === 'en') score += 20;
+  const name = String(v.name ?? '').toLowerCase();
+  if (name.includes('official trailer')) score += 15;
+  return score;
+}
+
+function rankYouTubeClips(results: TmdbVideo[] = [], max = 5): TrailerClip[] {
+  const yt = results.filter(
+    (v) =>
+      String(v.site ?? '').toLowerCase() === 'youtube' &&
+      typeof v.key === 'string' &&
+      v.key.trim().length > 0 &&
+      ['trailer', 'teaser', 'clip', 'featurette'].includes(String(v.type ?? '').toLowerCase()),
+  );
+
+  const sorted = [...yt].sort((a, b) => {
+    const diff = scoreVideo(b) - scoreVideo(a);
+    if (diff !== 0) return diff;
+    const at = Date.parse(a.published_at ?? '') || 0;
+    const bt = Date.parse(b.published_at ?? '') || 0;
+    return bt - at;
+  });
+
+  const seenKeys = new Set<string>();
+  const clips: TrailerClip[] = [];
+  for (const v of sorted) {
+    const key = String(v.key).trim();
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    clips.push({
+      key,
+      name: String(v.name || 'Official Trailer').trim(),
+      type: String(v.type || 'Trailer').trim(),
+      official: Boolean(v.official),
+      publishedAt: v.published_at ?? null,
+      embedUrl: `https://www.youtube-nocookie.com/embed/${encodeURIComponent(key)}?autoplay=1&rel=0&modestbranding=1&playsinline=1`,
+      watchUrl: `https://www.youtube.com/watch?v=${encodeURIComponent(key)}`,
+    });
+    if (clips.length >= max) break;
+  }
+  return clips;
+}
+
+async function fetchTmdbVideos(kind: 'movie' | 'series', tmdbId: number): Promise<TrailerClip[]> {
+  const endpoint = kind === 'series' ? `/tv/${tmdbId}/videos` : `/movie/${tmdbId}/videos`;
+  const data = await tmdbFetch<{ results?: TmdbVideo[] }>(endpoint, { language: 'en-US' });
+  let clips = rankYouTubeClips(data?.results ?? []);
+  if (!clips.length) {
+    // Retry without language filter in case trailer metadata has no en-US tag
+    const fallback = await tmdbFetch<{ results?: TmdbVideo[] }>(endpoint);
+    clips = rankYouTubeClips(fallback?.results ?? []);
+  }
+  return clips;
+}
+
+export async function getTrailersForMedia(
+  mediaType: 'movie' | 'series',
+  mediaId: number,
+): Promise<TrailerClip[]> {
+  const db = getDb();
+
+  // Check SQLite cache first
+  const cached = db
+    .prepare(
+      `SELECT videos_json, fetched_at FROM trailers_cache WHERE media_type = ? AND media_id = ?`,
+    )
+    .get(mediaType, mediaId) as { videos_json: string; fetched_at: string } | undefined;
+
+  if (cached) {
+    try {
+      const parsed = JSON.parse(cached.videos_json) as TrailerClip[];
+      const ageMs = Date.now() - (Date.parse(cached.fetched_at.replace(' ', 'T') + 'Z') || 0);
+      const ttl = parsed.length > 0 ? MEDIA_HIT_TTL_MS : MEDIA_MISS_TTL_MS;
+      if (ageMs < ttl) return parsed;
+    } catch {
+      /* ignore corrupt cache */
+    }
+  }
+
+  const row =
+    mediaType === 'movie'
+      ? (db
+          .prepare(`SELECT title, year, tmdb_id FROM movies WHERE id = ?`)
+          .get(mediaId) as { title: string; year: number | null; tmdb_id: number | null } | undefined)
+      : (db
+          .prepare(`SELECT title, year, tmdb_id FROM series WHERE id = ?`)
+          .get(mediaId) as { title: string; year: number | null; tmdb_id: number | null } | undefined);
+
+  if (!row) return [];
+
+  let tmdbId = row.tmdb_id;
+  if (!tmdbId && getTmdbKey()) {
+    try {
+      if (mediaType === 'movie') {
+        const results = await searchMovies(row.title, row.year);
+        tmdbId = pickBestMatch(results, row.title, row.year)?.id ?? null;
+      } else {
+        const results = await searchTvShows(row.title, row.year);
+        tmdbId = pickBestTvMatch(results, row.title, row.year)?.id ?? null;
+      }
+    } catch {
+      tmdbId = null;
+    }
+  }
+
+  let clips: TrailerClip[] = [];
+  if (tmdbId) {
+    try {
+      clips = await fetchTmdbVideos(mediaType, tmdbId);
+    } catch {
+      clips = [];
+    }
+  }
+
+  db.prepare(
+    `INSERT INTO trailers_cache (media_type, media_id, tmdb_id, videos_json, fetched_at)
+     VALUES (?, ?, ?, ?, datetime('now'))
+     ON CONFLICT(media_type, media_id) DO UPDATE SET
+       tmdb_id = excluded.tmdb_id,
+       videos_json = excluded.videos_json,
+       fetched_at = datetime('now')`,
+  ).run(mediaType, mediaId, tmdbId ?? null, JSON.stringify(clips));
+
+  return clips;
+}
+
+function readPersistedLatest(): { fetchedAt: number; items: LatestTrailerItem[] } | null {
+  try {
+    const raw = getSetting(LATEST_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { fetchedAt?: number; items?: LatestTrailerItem[] };
+    if (Array.isArray(parsed.items) && typeof parsed.fetchedAt === 'number') {
+      return { fetchedAt: parsed.fetchedAt, items: parsed.items };
+    }
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+async function fetchLatestTrailersFromTmdb(limit: number): Promise<LatestTrailerItem[]> {
+  if (!getTmdbKey()) return [];
+
+  const [upcoming, nowPlaying, onAir] = await Promise.all([
+    tmdbFetch<{ results?: TmdbListEntry[] }>('/movie/upcoming', { language: 'en-US', page: 1 }),
+    tmdbFetch<{ results?: TmdbListEntry[] }>('/movie/now_playing', { language: 'en-US', page: 1 }),
+    tmdbFetch<{ results?: TmdbListEntry[] }>('/tv/on_the_air', { language: 'en-US', page: 1 }),
+  ]);
+
+  type Candidate = {
+    mediaType: 'movie' | 'series';
+    entry: TmdbListEntry;
+    dateMs: number;
+  };
+
+  const dedup = new Map<string, Candidate>();
+  const addList = (list: TmdbListEntry[] | undefined, mediaType: 'movie' | 'series') => {
+    for (const entry of list ?? []) {
+      if (!entry?.id) continue;
+      if (!entry.backdrop_path && !entry.poster_path) continue;
+      const key = `${mediaType}:${entry.id}`;
+      if (dedup.has(key)) continue;
+      const dateStr = mediaType === 'movie' ? entry.release_date : entry.first_air_date;
+      const dateMs = Date.parse(dateStr ?? '') || 0;
+      dedup.set(key, { mediaType, entry, dateMs });
+    }
+  };
+
+  addList(upcoming?.results, 'movie');
+  addList(nowPlaying?.results, 'movie');
+  addList(onAir?.results, 'series');
+
+  // Prefer newest releases first (tie-break by popularity)
+  const candidates = [...dedup.values()]
+    .sort((a, b) => {
+      if (b.dateMs !== a.dateMs) return b.dateMs - a.dateMs;
+      return (b.entry.popularity ?? 0) - (a.entry.popularity ?? 0);
+    })
+    .slice(0, 32);
+
+  const collected: LatestTrailerItem[] = [];
+  const BATCH_SIZE = 6;
+
+  for (let i = 0; i < candidates.length && collected.length < limit; i += BATCH_SIZE) {
+    const slice = candidates.slice(i, i + BATCH_SIZE);
+    const batchResults = await Promise.all(
+      slice.map(async ({ mediaType, entry }) => {
+        try {
+          const clips = await fetchTmdbVideos(mediaType, entry.id);
+          // Prefer Trailer/Teaser for Latest Trailers
+          const primary =
+            clips.find((c) => c.type.toLowerCase() === 'trailer') ??
+            clips.find((c) => c.type.toLowerCase() === 'teaser') ??
+            clips[0];
+          if (!primary) return null;
+
+          const title = String(entry.title ?? entry.name ?? '').trim();
+          if (!title) return null;
+          const releaseDate = (mediaType === 'movie' ? entry.release_date : entry.first_air_date) ?? null;
+          const yearMatch = releaseDate?.match(/^(\d{4})/);
+          const year = yearMatch ? Number(yearMatch[1]) : null;
+
+          const item: LatestTrailerItem = {
+            id: `tmdb-${mediaType}-${entry.id}`,
+            mediaType,
+            tmdbId: entry.id,
+            title,
+            year,
+            releaseDate,
+            overview: entry.overview?.trim() || null,
+            posterUrl: entry.poster_path
+              ? `https://image.tmdb.org/t/p/w342${entry.poster_path}`
+              : null,
+            backdropUrl: entry.backdrop_path
+              ? `https://image.tmdb.org/t/p/w780${entry.backdrop_path}`
+              : null,
+            trailer: primary,
+            clips: clips.slice(0, 4),
+          };
+          return item;
+        } catch {
+          return null;
+        }
+      }),
+    );
+
+    for (const item of batchResults) {
+      if (item) collected.push(item);
+    }
+  }
+
+  // Sort by newest trailer publish timestamp (fallback to release date) and take latest 15
+  return collected
+    .sort((a, b) => {
+      const aPub = Date.parse(a.trailer.publishedAt ?? a.releaseDate ?? '') || 0;
+      const bPub = Date.parse(b.trailer.publishedAt ?? b.releaseDate ?? '') || 0;
+      return bPub - aPub;
+    })
+    .slice(0, limit);
+}
+
+export async function getLatestTrailers(limit = 15): Promise<LatestTrailerItem[]> {
+  const now = Date.now();
+  if (memLatestCache && now - memLatestCache.fetchedAt < LATEST_CACHE_TTL_MS && memLatestCache.items.length) {
+    return memLatestCache.items.slice(0, limit);
+  }
+
+  const persisted = readPersistedLatest();
+  if (persisted && now - persisted.fetchedAt < LATEST_CACHE_TTL_MS && persisted.items.length) {
+    memLatestCache = persisted;
+    return persisted.items.slice(0, limit);
+  }
+
+  if (!latestInFlight) {
+    latestInFlight = fetchLatestTrailersFromTmdb(Math.max(limit, 15))
+      .then((items) => {
+        if (items.length) {
+          const payload = { fetchedAt: Date.now(), items };
+          memLatestCache = payload;
+          try {
+            setSetting(LATEST_CACHE_KEY, JSON.stringify(payload));
+          } catch {
+            /* ignore */
+          }
+          return items;
+        }
+        return persisted?.items ?? [];
+      })
+      .catch(() => persisted?.items ?? [])
+      .finally(() => {
+        latestInFlight = null;
+      });
+  }
+
+  const items = await latestInFlight;
+  return items.slice(0, limit);
+}

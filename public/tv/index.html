@@ -26,6 +26,7 @@
           <button class="menu-item" data-nav="movies" tabindex="0">Movies</button>
           <button class="menu-item" data-nav="series" tabindex="0">Shows</button>
           <button class="menu-item" data-nav="new" tabindex="0">New &amp; Popular</button>
+          <button class="menu-item" data-nav="trailers" tabindex="0">Latest Trailers</button>
         </nav>
         <div class="topnav-right">
           <button
@@ -96,6 +97,23 @@
         <button id="player-back" type="button">Back</button>
         <div id="player-title"></div>
         <button id="player-cc" class="player-cc" type="button" aria-pressed="true" title="Subtitles">CC</button>
+      </div>
+    </div>
+
+    <div id="trailer-shell" class="trailer-shell hidden" aria-hidden="true">
+      <div class="trailer-chrome">
+        <button id="trailer-back" type="button" tabindex="0">Back</button>
+        <div id="trailer-title" class="trailer-title"></div>
+        <button id="trailer-next" class="trailer-next" type="button" tabindex="0" hidden>Next Clip</button>
+      </div>
+      <div class="trailer-stage">
+        <iframe
+          id="trailer-frame"
+          title="Trailer player"
+          frameborder="0"
+          allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
+          allowfullscreen
+        ></iframe>
       </div>
     </div>
 

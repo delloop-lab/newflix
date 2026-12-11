@@ -18,6 +18,7 @@ import {
   uploadProfilePhoto,
 } from './services/profiles.js';
 import { applyGitHubUpdate, checkForGitHubUpdate } from './services/selfUpdate.js';
+import { getLatestTrailers, getTrailersForMedia } from './services/trailers.js';
 import {
   deleteMovie,
   deleteSeries,
@@ -675,6 +676,23 @@ async function main(): Promise<void> {
     if (!getEpisode(id)) return reply.code(404).send({ error: 'Episode not found' });
     return { items: await ensureSubtitlesOnPlay(paths, 'episode', id) };
   });
+
+  // Free TMDB Trailers (per movie, per series, and Latest 15 Trailers from TMDB)
+  app.get<{ Params: { id: string } }>('/api/tv/movies/:id/trailers', async (request, reply) => {
+    const id = Number(request.params.id);
+    if (!getTvMovie(id)) return reply.code(404).send({ error: 'Movie not found' });
+    return { items: await getTrailersForMedia('movie', id) };
+  });
+
+  app.get<{ Params: { id: string } }>('/api/tv/series/:id/trailers', async (request, reply) => {
+    const id = Number(request.params.id);
+    if (!getTvSeries(id)) return reply.code(404).send({ error: 'Series not found' });
+    return { items: await getTrailersForMedia('series', id) };
+  });
+
+  app.get('/api/tv/trailers/latest', async () => ({
+    items: await getLatestTrailers(15),
+  }));
 
   app.get<{ Params: { id: string } }>('/api/subtitles/:id', async (request, reply) => {
     const filePath = getSubtitleFilePath(Number(request.params.id));

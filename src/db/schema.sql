@@ -143,6 +143,15 @@ CREATE TABLE IF NOT EXISTS profile_watch_state (
   PRIMARY KEY (profile_id, media_type, media_id)
 );
 
+CREATE TABLE IF NOT EXISTS trailers_cache (
+  media_type TEXT NOT NULL CHECK (media_type IN ('movie', 'series')),
+  media_id INTEGER NOT NULL,
+  tmdb_id INTEGER,
+  videos_json TEXT NOT NULL,
+  fetched_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (media_type, media_id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_movies_title ON movies(sort_title, title);
 CREATE INDEX IF NOT EXISTS idx_movies_year ON movies(year);
 CREATE INDEX IF NOT EXISTS idx_episodes_series ON episodes(series_id, season_number, episode_number);

@@ -5,6 +5,11 @@ const playerTitle = document.getElementById('player-title');
 const playerBack = document.getElementById('player-back');
 const playerCc = document.getElementById('player-cc');
 const playerError = document.getElementById('player-error');
+const trailerShell = document.getElementById('trailer-shell');
+const trailerBack = document.getElementById('trailer-back');
+const trailerTitle = document.getElementById('trailer-title');
+const trailerNext = document.getElementById('trailer-next');
+const trailerFrame = document.getElementById('trailer-frame');
 const splash = document.getElementById('splash');
 const splashHint = document.getElementById('splash-hint');
 const appRoot = document.getElementById('app');
@@ -519,6 +524,14 @@ function renderHero(item, { showOverview = true } = {}) {
                 )
               : ''
           }
+          ${
+            item.type === 'movie' || item.type === 'series'
+              ? `<button class="btn btn-secondary" type="button" data-trailer-type="${escapeHtml(item.type)}" data-trailer-id="${item.id}" data-trailer-title="${escapeHtml(displayTitle(item.title))}" tabindex="0">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V4h-4z"/></svg>
+                  Trailer
+                </button>`
+              : ''
+          }
           <button class="btn btn-secondary" type="button" data-open-type="${escapeHtml(item.type)}" data-open-id="${item.id}" tabindex="0">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
             More Info
@@ -878,6 +891,15 @@ function bindHeroActions(root) {
     });
   });
 
+  root.querySelectorAll('[data-trailer-type]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const kind = button.dataset.trailerType === 'series' ? 'series' : 'movie';
+      const id = Number(button.dataset.trailerId);
+      const title = button.dataset.trailerTitle || 'Trailer';
+      void playTrailerForMedia(kind, id, title, button);
+    });
+  });
+
   bindPosterClicks(root);
   syncSoundToggle();
 }
@@ -1057,6 +1079,225 @@ async function showHome() {
         /* ignore transient refresh errors */
       }
     });
+  }
+
+  // Append Latest 15 Trailers row asynchronously so Home never waits on external TMDB requests.
+  void appendLatestTrailersRowToHome();
+}
+
+let activeTrailerClips = [];
+let activeTrailerIndex = 0;
+let activeTrailerTitle = '';
+let trailerReturnFocus = null;
+let cachedLatestTrailers = [];
+
+function isTrailerOpen() {
+  return Boolean(trailerShell && !trailerShell.classList.contains('hidden'));
+}
+
+function renderActiveTrailerClip() {
+  const clip = activeTrailerClips[activeTrailerIndex];
+  if (!clip || !trailerFrame) return;
+  if (trailerTitle) {
+    const suffix = clip.name && !clip.name.toLowerCase().includes(activeTrailerTitle.toLowerCase())
+      ? ` — ${clip.name}`
+      : '';
+    const counter = activeTrailerClips.length > 1
+      ? ` (${activeTrailerIndex + 1}/${activeTrailerClips.length})`
+      : '';
+    trailerTitle.textContent = `${activeTrailerTitle}${suffix}${counter}`;
+  }
+  if (trailerNext) {
+    trailerNext.hidden = activeTrailerClips.length <= 1;
+  }
+  trailerFrame.src = clip.embedUrl;
+}
+
+function openTrailerClips(title, clips) {
+  if (!trailerShell || !trailerFrame || !Array.isArray(clips) || !clips.length) return;
+  trailerReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  activeTrailerTitle = title || 'Trailer';
+  activeTrailerClips = clips;
+  activeTrailerIndex = 0;
+  trailerShell.classList.remove('hidden');
+  trailerShell.setAttribute('aria-hidden', 'false');
+  renderActiveTrailerClip();
+  trailerBack?.focus();
+}
+
+function closeTrailer() {
+  if (!trailerShell || !trailerFrame) return;
+  trailerFrame.src = 'about:blank';
+  trailerShell.classList.add('hidden');
+  trailerShell.setAttribute('aria-hidden', 'true');
+  activeTrailerClips = [];
+  if (trailerReturnFocus && document.contains(trailerReturnFocus)) {
+    trailerReturnFocus.focus();
+  }
+  trailerReturnFocus = null;
+}
+
+async function playTrailerForMedia(kind, id, title, triggerBtn = null) {
+  const originalHtml = triggerBtn ? triggerBtn.innerHTML : null;
+  if (triggerBtn) {
+    triggerBtn.disabled = true;
+    triggerBtn.textContent = 'Loading trailer…';
+  }
+  try {
+    const endpoint = kind === 'series' ? `/api/tv/series/${id}/trailers` : `/api/tv/movies/${id}/trailers`;
+    const data = await fetchJson(endpoint);
+    const clips = data.items || [];
+    if (!clips.length) {
+      if (triggerBtn) {
+        triggerBtn.textContent = 'No trailer found';
+        window.setTimeout(() => {
+          if (originalHtml !== null) triggerBtn.innerHTML = originalHtml;
+          triggerBtn.disabled = false;
+        }, 2200);
+      }
+      return;
+    }
+    if (triggerBtn) {
+      if (originalHtml !== null) triggerBtn.innerHTML = originalHtml;
+      triggerBtn.disabled = false;
+    }
+    openTrailerClips(title, clips);
+  } catch {
+    if (triggerBtn) {
+      triggerBtn.textContent = 'Trailer unavailable';
+      window.setTimeout(() => {
+        if (originalHtml !== null) triggerBtn.innerHTML = originalHtml;
+        triggerBtn.disabled = false;
+      }, 2200);
+    }
+  }
+}
+
+function trailerCardHtml(item, idx) {
+  const art = item.backdropUrl || item.posterUrl || '';
+  const kindLabel = item.mediaType === 'series' ? 'TV Series' : 'Movie';
+  const badgeLabel = item.trailer?.official ? `Official ${item.trailer.type || 'Trailer'}` : (item.trailer?.type || 'Trailer');
+  const subBits = [kindLabel, item.year, item.trailer?.name].filter(Boolean).join(' · ');
+  return `
+    <button class="trailer-card" type="button" data-latest-trailer-idx="${idx}" tabindex="0">
+      <div class="trailer-card-frame">
+        ${art ? `<img src="${escapeHtml(art)}" alt="${escapeHtml(item.title)}" loading="lazy" />` : ''}
+        <div class="trailer-card-shade"></div>
+        <span class="trailer-card-badge">${escapeHtml(badgeLabel)}</span>
+        <span class="trailer-card-play" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
+        </span>
+        <div class="trailer-card-title">${escapeHtml(item.title)}</div>
+      </div>
+      <div class="trailer-card-sub">${escapeHtml(subBits)}</div>
+    </button>
+  `;
+}
+
+function bindLatestTrailerCards(root, items) {
+  root.querySelectorAll('[data-latest-trailer-idx]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.latestTrailerIdx);
+      const item = items[idx];
+      if (!item) return;
+      const clips = item.clips && item.clips.length ? item.clips : [item.trailer];
+      openTrailerClips(item.title, clips);
+    });
+  });
+}
+
+async function appendLatestTrailersRowToHome() {
+  try {
+    const data = await fetchJson('/api/tv/trailers/latest');
+    const items = (data.items || []).slice(0, 15);
+    cachedLatestTrailers = items;
+    if (!items.length || currentNav !== 'home' || isProfileGateOpen()) return;
+    if (screen.querySelector('.row-latest-trailers')) return;
+
+    const section = document.createElement('section');
+    section.className = 'row row-latest-trailers';
+    section.innerHTML = `
+      <div class="row-heading">
+        <h2 class="row-title">Latest Trailers</h2>
+        <span class="row-pill">Top ${items.length} from TMDB</span>
+      </div>
+      <div class="rail">
+        ${items.map((item, idx) => trailerCardHtml(item, idx)).join('')}
+      </div>
+    `;
+    screen.appendChild(section);
+    bindLatestTrailerCards(section, items);
+  } catch {
+    /* keep home clean if offline */
+  }
+}
+
+async function showLatestTrailers() {
+  stopDownloadRefresh();
+  setActiveNav('trailers');
+  screen.innerHTML = `<div class="empty">Loading latest 15 trailers…</div>`;
+  try {
+    const data = await fetchJson('/api/tv/trailers/latest');
+    const items = (data.items || []).slice(0, 15);
+    cachedLatestTrailers = items;
+    if (!items.length) {
+      screen.innerHTML = `
+        <section class="row">
+          <div class="row-heading">
+            <h1 class="row-title">Latest Trailers</h1>
+          </div>
+          <div class="empty">No trailers available right now. Check your internet connection or TMDB API key in Admin Settings.</div>
+        </section>`;
+      return;
+    }
+
+    const lead = items[0];
+    const leadArt = lead.backdropUrl || lead.posterUrl || '';
+    const leadMeta = [
+      lead.mediaType === 'series' ? 'TV Series' : 'Movie',
+      lead.year,
+      lead.trailer?.name || 'Official Trailer',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    screen.innerHTML = `
+      <section class="hero">
+        ${
+          leadArt
+            ? `<img class="hero-backdrop" src="${escapeHtml(leadArt)}" alt="" />`
+            : `<div class="hero-backdrop hero-backdrop-fallback"></div>`
+        }
+        <img class="hero-brand-badge" src="/newflix_n.png" alt="" />
+        <div class="hero-copy">
+          <h1>${escapeHtml(lead.title)}</h1>
+          <div class="hero-meta">${escapeHtml(leadMeta)}</div>
+          ${lead.overview ? `<p>${escapeHtml(lead.overview)}</p>` : ''}
+          <div class="hero-actions">
+            <button class="btn btn-primary" type="button" data-latest-trailer-idx="0" tabindex="0">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
+              Watch Trailer
+            </button>
+          </div>
+        </div>
+      </section>
+      <section class="row row-latest-trailers">
+        <div class="row-heading">
+          <h2 class="row-title">Latest Trailers</h2>
+          <span class="row-pill">Latest ${items.length} from TMDB</span>
+        </div>
+        <div class="trailer-grid">
+          ${items.map((item, idx) => trailerCardHtml(item, idx)).join('')}
+        </div>
+      </section>
+    `;
+
+    bindLatestTrailerCards(screen, items);
+    window.scrollTo(0, 0);
+    const firstBtn = screen.querySelector('.hero .btn-primary') || screen.querySelector('.trailer-card');
+    firstBtn?.focus({ preventScroll: true });
+  } catch (error) {
+    screen.innerHTML = `<div class="empty">Could not load trailers: ${escapeHtml(error.message)}</div>`;
   }
 }
 
@@ -1249,6 +1490,10 @@ async function showMovie(id) {
             ${escapeHtml(playText)}
           </button>
           ${canRestartFromStart(movie) ? playFromStartButton('id="detail-play-start"') : ''}
+          <button class="btn btn-secondary" type="button" id="detail-trailer" tabindex="0">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V4h-4z"/></svg>
+            Trailer
+          </button>
           <button class="btn btn-secondary" type="button" id="detail-watched" tabindex="0">
             ${movie.watched ? 'Mark unwatched' : 'Mark watched'}
           </button>
@@ -1264,6 +1509,9 @@ async function showMovie(id) {
   });
   document.getElementById('detail-play-start')?.addEventListener('click', () => {
     void playMovie(movie.id, movie, { fromStart: true });
+  });
+  document.getElementById('detail-trailer')?.addEventListener('click', (event) => {
+    void playTrailerForMedia('movie', movie.id, displayTitle(movie.title), event.currentTarget);
   });
   document.getElementById('detail-watched').addEventListener('click', async () => {
     await setWatched('movie', movie.id, !movie.watched);
@@ -1415,6 +1663,10 @@ async function showSeries(id) {
               ? playFromStartButton('id="detail-play-start"')
               : ''
           }
+          <button class="btn btn-secondary" type="button" id="detail-trailer" tabindex="0">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V4h-4z"/></svg>
+            Trailer
+          </button>
         </div>
         <h2 class="row-title series-episodes-title">Episodes</h2>
         ${listings}
@@ -1431,6 +1683,9 @@ async function showSeries(id) {
   });
   document.getElementById('detail-play-start')?.addEventListener('click', () => {
     playEpisode(playEpisodeItem, displayTitle(series.title), { fromStart: true });
+  });
+  document.getElementById('detail-trailer')?.addEventListener('click', (event) => {
+    void playTrailerForMedia('series', series.id, displayTitle(series.title), event.currentTarget);
   });
   screen.querySelectorAll('[data-play-episode]').forEach((button) => {
     button.addEventListener('click', () => {
@@ -1687,6 +1942,7 @@ function goNav(name) {
   if (name === 'movies') return showMovies();
   if (name === 'series') return showSeriesList();
   if (name === 'new') return showNewPopular();
+  if (name === 'trailers') return showLatestTrailers();
   if (name === 'search') return showSearch();
   return showHome();
 }
@@ -1699,11 +1955,23 @@ document.querySelectorAll('[data-nav]').forEach((el) => {
 
 playerBack.addEventListener('click', closePlayer);
 
+trailerBack?.addEventListener('click', closeTrailer);
+trailerNext?.addEventListener('click', () => {
+  if (activeTrailerClips.length <= 1) return;
+  activeTrailerIndex = (activeTrailerIndex + 1) % activeTrailerClips.length;
+  renderActiveTrailerClip();
+});
+
 playerCc?.addEventListener('click', () => {
   setSubtitlesEnabled(!isSubtitlesEnabled());
 });
 
 function listFocusables() {
+  if (isTrailerOpen() && trailerShell) {
+    return [...trailerShell.querySelectorAll('button, [tabindex="0"]')].filter(
+      (node) => !node.disabled && node.offsetParent !== null,
+    );
+  }
   if (isProfileGateOpen() && profileGate) {
     return [...profileGate.querySelectorAll('button, input, [tabindex="0"]')].filter(
       (node) => !node.disabled && node.offsetParent !== null,
@@ -1715,7 +1983,8 @@ function listFocusables() {
       node.offsetParent !== null &&
       !playerShell.contains(node) &&
       !node.closest('.splash') &&
-      !node.closest('.profile-gate'),
+      !node.closest('.profile-gate') &&
+      !node.closest('.trailer-shell'),
   );
 }
 
@@ -1806,6 +2075,12 @@ function findSpatialFocusTarget(current, key) {
 }
 
 document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && isTrailerOpen()) {
+    event.preventDefault();
+    closeTrailer();
+    return;
+  }
+
   if (event.key === 'Escape' && !playerShell.classList.contains('hidden')) {
     event.preventDefault();
     closePlayer();
