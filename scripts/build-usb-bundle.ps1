@@ -132,19 +132,54 @@ if errorlevel 1 (
   netsh advfirewall firewall add rule name="Newflix Media Manager" dir=in action=allow protocol=TCP localport=8787 >nul 2>&1
 )
 
-echo Creating Desktop shortcut...
-powershell -NoProfile -Command "$ws=New-Object -ComObject WScript.Shell; $s=$ws.CreateShortcut([Environment]::GetFolderPath('Desktop')+'\Start Newflix.lnk'); $s.TargetPath='%TARGET%\START-NEWFLIX.bat'; $s.WorkingDirectory='%TARGET%'; $s.Save()"
+echo Creating Desktop and Windows Startup shortcuts...
+powershell -NoProfile -Command "$ws=New-Object -ComObject WScript.Shell; $d=$ws.CreateShortcut([Environment]::GetFolderPath('Desktop')+'\Start Newflix.lnk'); $d.TargetPath='%TARGET%\START-NEWFLIX.bat'; $d.WorkingDirectory='%TARGET%'; $d.Save(); $u=$ws.CreateShortcut([Environment]::GetFolderPath('Startup')+'\Newflix Media Manager.lnk'); $u.TargetPath='%TARGET%\START-NEWFLIX.bat'; $u.WorkingDirectory='%TARGET%'; $u.WindowStyle=7; $u.Save()"
 
 echo.
 echo Install complete! Launching Newflix...
 echo In the Admin UI that opens:
-echo   1. Go to Settings -^> select your PROD Incoming, Completed, Movies, and TV folders.
-echo   2. Go to Fire TV  -^> add your PROD Fire Stick IP and click Install ^& Configure.
+echo   1. Go to Settings -^> select your Synology Incoming, Completed, Movies, and TV folders.
+echo   2. Go to Processing Queue -^> click "Scan all library folders" to catalog your existing videos.
+echo   3. Go to Fire TV  -^> enter your PROD Fire Stick IP and click "Install ^& Configure".
 echo.
 start "" "%TARGET%\START-NEWFLIX.bat"
 pause
 '@
 Set-Content -Path (Join-Path $OutDir "INSTALL-PROD.bat") -Value $installBat -Encoding ASCII
+
+# 8. Write plain-English quick-start card at USB root
+$readmeProd = @'
+======================================================
+  NEWFLIX PROD INSTALL — QUICK START
+======================================================
+
+1. Plug this USB stick into your PROD Windows laptop.
+2. Right-click "INSTALL-PROD.bat" -> "Run as administrator".
+   - Copies Newflix to C:\Newflix
+   - Opens Windows Firewall port 8787 (so Fire Sticks can connect)
+   - Adds Desktop shortcut + Windows Startup auto-launch
+   - Starts Newflix and opens the Admin page in your browser
+
+3. Set your Synology folders (Admin -> Settings):
+   - Use Browse... (or type your mapped drive/UNC path like Z:\Movies or \\SYNOLOGY\video\Movies)
+   - Set Incoming, Completed, Movies, and TV folders
+   - Change Environment to "production" and click "Save & Apply Folders"
+
+4. Import your existing Synology videos (Admin -> Processing Queue):
+   - Click "Scan all library folders" (runs in background, ~5-8 min for 600 videos)
+   - Subtitles only download on first play, so your OpenSubtitles quota is safe.
+
+5. Install Newflix on your PROD Fire Stick (Admin -> Fire TV):
+   - On the Fire Stick (one time only):
+     Settings -> My Fire TV -> About -> click device name 7 times
+     -> Developer Options -> turn ON "ADB debugging"
+     -> Note the Fire Stick's IP under About -> Network
+   - Back on the laptop in Admin -> Fire TV:
+     Add the Fire Stick IP -> click "Install & Configure"
+     Look at the TV -> tick "Always allow" -> click Allow.
+   - Newflix installs and opens ALREADY pointed at your PROD laptop!
+'@
+Set-Content -Path (Join-Path $OutDir "README-PROD-STEPS.txt") -Value $readmeProd -Encoding UTF8
 
 Write-Host ""
 Write-Host "USB bundle ready at: $OutDir" -ForegroundColor Green

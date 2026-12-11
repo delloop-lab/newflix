@@ -794,6 +794,30 @@ function renderRows(rows) {
     .join('');
 }
 
+function updateDownloadCardsInPlace(downloading = []) {
+  const byId = new Map(downloading.map((item) => [String(item.id), item]));
+  const cards = [...screen.querySelectorAll('[data-download-id]')];
+  let allMatched = cards.length === downloading.length;
+
+  for (const card of cards) {
+    const id = card.getAttribute('data-download-id');
+    const item = id ? byId.get(id) : null;
+    if (!item) {
+      allMatched = false;
+      continue;
+    }
+    const percent = Math.max(0, Math.min(100, Math.round(Number(item.progressPercent) || 0)));
+    card.title = `Downloading ${percent}%`;
+    const badge = card.querySelector('.badge');
+    if (badge) badge.textContent = `Downloading ${percent}%`;
+    const fill = card.querySelector('.download-bar-fill');
+    if (fill) fill.style.width = `${percent}%`;
+    const sub = card.querySelector('.poster-caption span');
+    if (sub) sub.textContent = item.subtitle || `${percent}% complete`;
+  }
+  return allMatched;
+}
+
 async function showHome() {
   setActiveNav('home');
   stopDownloadRefresh();
@@ -817,13 +841,15 @@ async function showHome() {
     startDownloadRefresh(async () => {
       if (currentNav !== 'home') return;
       try {
-        const next = await fetchJson('/api/tv/home');
-        const rowsMount = [...screen.querySelectorAll('.row')];
-        // Keep hero; refresh rows only
-        const hero = screen.querySelector('.hero');
-        screen.innerHTML = (hero ? hero.outerHTML : '') + renderRows(next.rows);
-        bindHeroActions(screen);
-        if (!(next.downloading || []).length) stopDownloadRefresh();
+        const next = await fetchJson('/api/tv/downloads');
+        const items = next.items || [];
+        // Update progress bars in-place without moving focus or scroll!
+        if (!items.length) {
+          stopDownloadRefresh();
+          screen.querySelector('.row-downloading')?.remove();
+          return;
+        }
+        updateDownloadCardsInPlace(items);
       } catch {
         /* ignore transient refresh errors */
       }
@@ -842,7 +868,20 @@ async function showMovies() {
     emptyText: 'No movies in the catalogue yet.',
   });
   if ((data.downloading || []).length) {
-    startDownloadRefresh(() => showMovies());
+    startDownloadRefresh(async () => {
+      if (currentNav !== 'movies') return;
+      try {
+        const next = await fetchJson('/api/tv/downloads');
+        const movieDownloads = (next.items || []).filter((i) => i.type === 'movie');
+        if (!movieDownloads.length) {
+          stopDownloadRefresh();
+          return;
+        }
+        updateDownloadCardsInPlace(movieDownloads);
+      } catch {
+        /* ignore transient refresh errors */
+      }
+    });
   }
 }
 
@@ -873,7 +912,20 @@ async function showSeriesList() {
     emptyText: 'No series imported yet.',
   });
   if ((data.downloading || []).length) {
-    startDownloadRefresh(() => showSeriesList());
+    startDownloadRefresh(async () => {
+      if (currentNav !== 'series') return;
+      try {
+        const next = await fetchJson('/api/tv/downloads');
+        const showDownloads = (next.items || []).filter((i) => i.type === 'series');
+        if (!showDownloads.length) {
+          stopDownloadRefresh();
+          return;
+        }
+        updateDownloadCardsInPlace(showDownloads);
+      } catch {
+        /* ignore transient refresh errors */
+      }
+    });
   }
 }
 
@@ -947,10 +999,8 @@ async function playSeries(id, { fromStart = false } = {}) {
   playEpisode(pickSeriesPlayEpisode(series), displayTitle(series.title), { fromStart });
 }
 
-function playbackWarning(item) {
-  if (!item || item.browserPlayable !== false) return '';
-  const kind = String(item.container || 'this format').toUpperCase();
-  return `<div class="playback-note">Browser preview may not play ${escapeHtml(kind)} files. The Fire TV app will handle these later. Try Edge if Chrome fails.</div>`;
+function playbackWarning(_item) {
+  return '';
 }
 
 async function setWatched(kind, id, watched) {
@@ -963,6 +1013,7 @@ async function setWatched(kind, id, watched) {
 }
 
 async function showMovie(id) {
+  stopDownloadRefresh();
   const movie = await fetchJson(`/api/tv/movies/${id}`);
   const subs = await fetchJson(`/api/tv/movies/${id}/subtitles`).catch(() => ({ items: [] }));
   const preferredSub = (subs.items || []).find((item) => item.preferred) || (subs.items || [])[0];
@@ -1131,6 +1182,7 @@ function renderEpisodeListings(series, primaryEpisodeId = null) {
 }
 
 async function showSeries(id) {
+  stopDownloadRefresh();
   const series = await fetchJson(`/api/tv/series/${id}`);
   const playEpisodeItem = pickSeriesPlayEpisode(series);
   const playText = playEpisodeItem && resumeLabel(playEpisodeItem) ? resumeLabel(playEpisodeItem) : 'Play';
