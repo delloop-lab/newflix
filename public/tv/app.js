@@ -42,6 +42,7 @@ const PROFILE_PREF_KEY = 'newflix.activeProfileId';
 let activeProfile = null;
 let profilesList = [];
 let profileGateAllowCancel = false;
+let profileSelectionPending = true;
 let preferredSubtitleIndex = 0;
 const INTRO_SOUND_URL = '/sounds/newflix_sound.mp3';
 const UNLOCK_EVENTS = ['pointerdown', 'keydown', 'touchstart', 'click', 'mousedown'];
@@ -748,6 +749,7 @@ async function loadProfiles() {
 
 async function selectProfile(profile, { loadHome = true } = {}) {
   activeProfile = profile;
+  profileSelectionPending = false;
   try {
     localStorage.setItem(PROFILE_PREF_KEY, String(profile.id));
   } catch {
@@ -755,6 +757,7 @@ async function selectProfile(profile, { loadHome = true } = {}) {
   }
   updateProfileNavButton();
   closeProfileGate();
+  appRoot?.classList.add('is-ready');
   // Notify server so native Fire TV ExoPlayer also reports watch progress under this profile.
   void fetch('/api/tv/profiles/active', {
     method: 'POST',
@@ -831,14 +834,16 @@ function renderProfileGateTiles() {
   }
 }
 
-async function openProfileGate({ allowCancel = false } = {}) {
+async function openProfileGate({ allowCancel = false, skipReload = false } = {}) {
   if (!profileGate) return;
   stopDownloadRefresh();
   profileGateAllowCancel = allowCancel;
-  try {
-    await loadProfiles();
-  } catch {
-    /* keep cached list if offline */
+  if (!skipReload) {
+    try {
+      await loadProfiles();
+    } catch {
+      /* keep cached list if offline */
+    }
   }
   if (profileGateAddForm) profileGateAddForm.hidden = true;
   if (profileGateAddError) profileGateAddError.textContent = '';
@@ -1099,7 +1104,7 @@ function updateDownloadCardsInPlace(downloading = []) {
 }
 
 async function showHome() {
-  if (isProfileGateOpen()) return;
+  if (isProfileGateOpen() || profileSelectionPending) return;
   setActiveNav('home');
   stopDownloadRefresh();
   const data = await fetchJson('/api/tv/home');
@@ -2375,10 +2380,11 @@ async function boot() {
     document.querySelector('.preview-tag')?.remove();
   }
 
-  // Warm-load / decode newflix_sound.mp3 early (playback is reversed)
+  // Warm-load / decode newflix_sound.mp3 and profiles in parallel during splash
   void ensureReversedIntroBuffer().catch(() => {
     /* ignore — gesture path will retry */
   });
+  const profilesPromise = loadProfiles().catch(() => []);
 
   try {
     // Do not race-timeout the splash: browsers often need a click/key before audio
@@ -2386,21 +2392,28 @@ async function boot() {
     await runSplashIntro();
   } catch (error) {
     console.error('Boot splash error', error);
-  } finally {
-    finishSplash();
-    appRoot?.classList.add('is-ready');
   }
 
+  await profilesPromise;
+
   try {
-    await loadProfiles();
     if (profilesList.length > 1) {
-      await openProfileGate({ allowCancel: false });
+      // Mount "Who's watching?" BEFORE hiding splash so Hero never flashes beforehand.
+      await openProfileGate({ allowCancel: false, skipReload: true });
+      finishSplash();
     } else if (profilesList.length === 1) {
+      finishSplash();
       await selectProfile(profilesList[0], { loadHome: true });
     } else {
+      profileSelectionPending = false;
+      finishSplash();
+      appRoot?.classList.add('is-ready');
       await showHome();
     }
   } catch (error) {
+    profileSelectionPending = false;
+    finishSplash();
+    appRoot?.classList.add('is-ready');
     screen.innerHTML = `<div class="empty">Could not load TV preview: ${escapeHtml(error.message)}</div>`;
   }
 }
