@@ -54,13 +54,20 @@ function seedDefaults(database: Database.Database, paths: AppPaths): void {
       upsert.run({ key, value });
     }
 
+    // Ensure profiles.avatar column exists on existing SQLite databases.
+    const profileCols = database.prepare(`PRAGMA table_info(profiles)`).all() as Array<{ name: string }>;
+    if (!profileCols.some((c) => c.name === 'avatar')) {
+      database.exec(`ALTER TABLE profiles ADD COLUMN avatar TEXT`);
+      database.exec(`UPDATE profiles SET avatar = 'preset:classic' WHERE avatar IS NULL`);
+    }
+
     // Ensure at least one default user profile exists and migrate legacy watch progress once.
     const profileCount = (
       database.prepare('SELECT COUNT(*) AS count FROM profiles').get() as { count: number }
     ).count;
     if (profileCount === 0) {
       const info = database
-        .prepare(`INSERT INTO profiles (name, color) VALUES ('Main', '#e50914')`)
+        .prepare(`INSERT INTO profiles (name, color, avatar) VALUES ('Main', '#e50914', 'preset:classic')`)
         .run();
       const defaultProfileId = Number(info.lastInsertRowid);
 

@@ -918,6 +918,197 @@ function renderEnvSettings(envData) {
 
 let selectedProfileColor = '#2563eb';
 let lastUpdateCheck = null;
+let latestProfilesMeta = { items: [], palette: [], presetAvatars: [] };
+
+function profileAvatarInner(profile) {
+  const initial = String(profile.name || '?').trim().charAt(0).toUpperCase() || '?';
+  if (profile.avatarUrl) {
+    return `<img src="${escapeHtml(profile.avatarUrl)}" alt="${escapeHtml(profile.name)}" class="${profile.isPhotoAvatar ? 'is-photo' : ''}" />`;
+  }
+  return escapeHtml(initial);
+}
+
+/** Resize & center-crop any uploaded photo to a crisp 320x320 square JPEG data URL. */
+function resizeImageFileToSquareDataUrl(file, size = 320) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read selected file.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Selected file is not a valid image.'));
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(String(reader.result));
+          return;
+        }
+        const side = Math.min(img.width, img.height);
+        const sx = (img.width - side) / 2;
+        const sy = (img.height - side) / 2;
+        ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+        resolve(canvas.toDataURL('image/jpeg', 0.88));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function openProfileAvatarModal(profile) {
+  const palette = latestProfilesMeta.palette.length
+    ? latestProfilesMeta.palette
+    : ['#e50914', '#2563eb', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4', '#f97316'];
+  const presets = latestProfilesMeta.presetAvatars || [];
+  let chosenColor = profile.color || palette[0];
+  let chosenAvatar = profile.avatar || '';
+  const initial = String(profile.name || '?').trim().charAt(0).toUpperCase() || '?';
+
+  const presetTiles = [
+    `
+      <button type="button" class="avatar-option ${!chosenAvatar ? 'is-selected' : ''}" data-avatar-val="">
+        <span class="avatar-option-box" style="background:${escapeHtml(chosenColor)}">${escapeHtml(initial)}</span>
+        <span>Initial</span>
+      </button>
+    `,
+    ...presets.map(
+      (a) => `
+      <button type="button" class="avatar-option ${chosenAvatar === a.id ? 'is-selected' : ''}" data-avatar-val="${escapeHtml(a.id)}">
+        <span class="avatar-option-box" style="background:${escapeHtml(chosenColor)}">
+          <img src="${escapeHtml(a.url)}" alt="${escapeHtml(a.label)}" />
+        </span>
+        <span>${escapeHtml(a.label)}</span>
+      </button>
+    `,
+    ),
+  ].join('');
+
+  openAdminModal(
+    `Avatar & Photo — ${profile.name}`,
+    `
+      <div class="avatar-upload-box">
+        <div id="modal-avatar-preview" class="avatar-preview-lg" style="background:${escapeHtml(chosenColor)}">
+          ${profileAvatarInner(profile)}
+        </div>
+        <div style="flex:1; min-width: 180px;">
+          <strong>Upload custom photo</strong>
+          <div class="meta" style="margin-bottom:8px;">JPG, PNG, or WebP — automatically cropped to a crisp square for Fire TV.</div>
+          <input id="modal-photo-file" type="file" accept="image/*" />
+        </div>
+      </div>
+
+      <div class="form-row" style="margin-bottom: 10px;">
+        <label>Tile background color</label>
+        <div id="modal-color-swatches" class="swatch-row">
+          ${palette
+            .map(
+              (hex) =>
+                `<button type="button" class="color-swatch ${hex.toLowerCase() === chosenColor.toLowerCase() ? 'is-selected' : ''}" data-color="${escapeHtml(hex)}" style="background:${escapeHtml(hex)}"></button>`,
+            )
+            .join('')}
+        </div>
+      </div>
+
+      <label>Or choose a built-in avatar</label>
+      <div id="modal-avatar-grid" class="avatar-picker-grid">${presetTiles}</div>
+
+      <div class="queue-toolbar" style="margin-bottom: 0;">
+        <button id="modal-avatar-save" type="button">Save Avatar</button>
+        <button id="modal-avatar-cancel" type="button" class="btn-secondary">Cancel</button>
+        <span id="modal-avatar-status" class="muted"></span>
+      </div>
+    `,
+  );
+
+  const preview = el('modal-avatar-preview');
+  const status = el('modal-avatar-status');
+
+  const refreshPreview = () => {
+    if (!preview) return;
+    preview.style.background = chosenColor;
+    el('modal-avatar-grid')?.querySelectorAll('.avatar-option-box').forEach((box) => {
+      box.style.background = chosenColor;
+    });
+    if (!chosenAvatar) {
+      preview.innerHTML = escapeHtml(initial);
+    } else if (chosenAvatar.startsWith('preset:')) {
+      const found = presets.find((p) => p.id === chosenAvatar);
+      preview.innerHTML = found
+        ? `<img src="${escapeHtml(found.url)}" alt="${escapeHtml(found.label)}" />`
+        : escapeHtml(initial);
+    }
+  };
+
+  el('modal-color-swatches')?.querySelectorAll('.color-swatch').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      chosenColor = btn.dataset.color || palette[0];
+      el('modal-color-swatches')?.querySelectorAll('.color-swatch').forEach((b) => {
+        b.classList.toggle('is-selected', b === btn);
+      });
+      refreshPreview();
+    });
+  });
+
+  el('modal-avatar-grid')?.querySelectorAll('.avatar-option').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      chosenAvatar = btn.dataset.avatarVal || '';
+      el('modal-avatar-grid')?.querySelectorAll('.avatar-option').forEach((b) => {
+        b.classList.toggle('is-selected', b === btn);
+      });
+      refreshPreview();
+    });
+  });
+
+  el('modal-photo-file')?.addEventListener('change', async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (status) status.textContent = 'Processing & uploading photo…';
+    try {
+      const dataUrl = await resizeImageFileToSquareDataUrl(file, 320);
+      const res = await fetch(`/api/profiles/${profile.id}/avatar`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dataUrl }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Photo upload failed');
+      closeAdminModal();
+      if (el('profile-status')) el('profile-status').textContent = `Uploaded photo for "${profile.name}".`;
+      await refresh();
+    } catch (error) {
+      if (status) status.textContent = error instanceof Error ? error.message : String(error);
+    }
+  });
+
+  el('modal-avatar-cancel')?.addEventListener('click', closeAdminModal);
+
+  el('modal-avatar-save')?.addEventListener('click', async () => {
+    const saveBtn = el('modal-avatar-save');
+    if (saveBtn) saveBtn.disabled = true;
+    if (status) status.textContent = 'Saving…';
+    try {
+      const payload = { color: chosenColor };
+      if (!chosenAvatar.startsWith('file:')) {
+        payload.avatar = chosenAvatar || null;
+      }
+      const res = await fetch(`/api/profiles/${profile.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to update avatar');
+      closeAdminModal();
+      if (el('profile-status')) el('profile-status').textContent = `Updated avatar for "${profile.name}".`;
+      await refresh();
+    } catch (error) {
+      if (status) status.textContent = error instanceof Error ? error.message : String(error);
+      if (saveBtn) saveBtn.disabled = false;
+    }
+  });
+}
 
 function renderProfilesAdmin(profilesData) {
   const listMount = el('profiles-list');
@@ -935,6 +1126,11 @@ function renderProfilesAdmin(profilesData) {
     '#06b6d4',
     '#f97316',
   ];
+  latestProfilesMeta = {
+    items,
+    palette,
+    presetAvatars: profilesData?.presetAvatars || [],
+  };
 
   if (swatchMount && !swatchMount.dataset.ready) {
     swatchMount.dataset.ready = '1';
@@ -962,19 +1158,19 @@ function renderProfilesAdmin(profilesData) {
 
   listMount.innerHTML = items
     .map((p) => {
-      const initial = String(p.name || '?').trim().charAt(0).toUpperCase() || '?';
       const stats = [
         `${p.watchedCount ?? 0} watched`,
         `${p.inProgressCount ?? 0} in progress`,
       ].join(' · ');
       return `
         <div class="row profile-admin-row">
-          <div class="profile-chip" style="background:${escapeHtml(p.color || '#e50914')}">${escapeHtml(initial)}</div>
+          <div class="profile-chip" style="background:${escapeHtml(p.color || '#e50914')}">${profileAvatarInner(p)}</div>
           <div>
             <strong>${escapeHtml(p.name)}</strong>
             <div class="meta">${escapeHtml(stats)}</div>
           </div>
           <div class="queue-actions" style="margin-top:0;">
+            <button type="button" class="btn-tiny profile-avatar-btn" data-id="${p.id}">Avatar / Photo</button>
             <button type="button" class="btn-tiny profile-rename-btn" data-id="${p.id}" data-name="${escapeHtml(p.name)}">Rename</button>
             ${
               items.length > 1
@@ -986,6 +1182,14 @@ function renderProfilesAdmin(profilesData) {
       `;
     })
     .join('');
+
+  listMount.querySelectorAll('.profile-avatar-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = Number(btn.dataset.id);
+      const found = items.find((p) => p.id === id);
+      if (found) openProfileAvatarModal(found);
+    });
+  });
 
   listMount.querySelectorAll('.profile-rename-btn').forEach((btn) => {
     btn.addEventListener('click', async () => {

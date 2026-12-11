@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <path d="M26 52 L22 20 L50 38 Z" fill="#ffffff"/>
+  <path d="M102 52 L106 20 L78 38 Z" fill="#ffffff"/>
+  <ellipse cx="64" cy="70" rx="40" ry="34" fill="#ffffff"/>
+  <circle cx="48" cy="64" r="6" fill="#111827"/>
+  <circle cx="80" cy="64" r="6" fill="#111827"/>
+  <polygon points="64,72 58,78 70,78" fill="#f43f5e"/>
+  <path d="M52 84q6 6 12 0q6 6 12 0" fill="none" stroke="#111827" stroke-width="4" stroke-linecap="round"/>
+  <line x1="20" y1="70" x2="38" y2="72" stroke="#111827" stroke-width="3.5" stroke-linecap="round"/>
+  <line x1="20" y1="79" x2="38" y2="77" stroke="#111827" stroke-width="3.5" stroke-linecap="round"/>
+  <line x1="108" y1="70" x2="90" y2="72" stroke="#111827" stroke-width="3.5" stroke-linecap="round"/>
+  <line x1="108" y1="79" x2="90" y2="77" stroke="#111827" stroke-width="3.5" stroke-linecap="round"/>
+</svg>

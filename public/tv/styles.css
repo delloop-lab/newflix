@@ -1388,6 +1388,19 @@ body.firetv .genre-select {
   color: #ffffff;
   font-size: 0.82rem;
   font-weight: 800;
+  overflow: hidden;
+}
+
+.profile-nav-chip img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: 3px;
+}
+
+.profile-nav-chip img.is-photo {
+  object-fit: cover;
+  padding: 0;
 }
 
 .profile-nav-name {
@@ -1462,6 +1475,19 @@ body.firetv .genre-select {
   border: 3px solid transparent;
   box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
   transition: border-color 0.16s ease, box-shadow 0.16s ease;
+  overflow: hidden;
+}
+
+.profile-tile-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: 14px;
+}
+
+.profile-tile-box img.is-photo {
+  object-fit: cover;
+  padding: 0;
 }
 
 .profile-tile-add .profile-tile-box {

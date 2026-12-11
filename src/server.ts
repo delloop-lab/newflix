@@ -7,6 +7,7 @@ import { loadEnv, getEnvSummary, saveEnvKeys } from './config/loadEnv.js';
 import { loadPaths, saveLocalPaths, getProjectRoot, getLocalConfigFile } from './config/loadPaths.js';
 import { initDatabase, logActivity, setSetting } from './db/database.js';
 import {
+  PRESET_AVATARS,
   PROFILE_PALETTE,
   createProfile,
   deleteProfile,
@@ -14,6 +15,7 @@ import {
   rememberActiveProfileForIp,
   resolveProfileId,
   updateProfile,
+  uploadProfilePhoto,
 } from './services/profiles.js';
 import { applyGitHubUpdate, checkForGitHubUpdate } from './services/selfUpdate.js';
 import {
@@ -86,7 +88,7 @@ async function main(): Promise<void> {
   initDatabase(paths);
   ensureMediaFolders(paths);
 
-  const app = Fastify({ logger: true });
+  const app = Fastify({ logger: true, bodyLimit: 8 * 1024 * 1024 });
   await app.register(cors, { origin: true });
   await app.register(fastifyStatic, {
     root: path.join(getProjectRoot(), 'public'),
@@ -443,27 +445,54 @@ async function main(): Promise<void> {
   app.get('/api/profiles', async () => ({
     items: listProfiles(),
     palette: PROFILE_PALETTE,
+    presetAvatars: PRESET_AVATARS,
   }));
 
-  app.post<{ Body: { name?: string; color?: string } }>('/api/profiles', async (request, reply) => {
-    try {
-      const profile = createProfile(request.body?.name ?? '', request.body?.color);
-      return { ok: true, profile };
-    } catch (error) {
-      return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
-    }
-  });
+  app.post<{ Body: { name?: string; color?: string; avatar?: string | null } }>(
+    '/api/profiles',
+    async (request, reply) => {
+      try {
+        const profile = createProfile(
+          request.body?.name ?? '',
+          request.body?.color,
+          request.body?.avatar,
+        );
+        return { ok: true, profile };
+      } catch (error) {
+        return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
+      }
+    },
+  );
 
-  app.put<{ Params: { id: string }; Body: { name?: string; color?: string } }>(
+  app.put<{ Params: { id: string }; Body: { name?: string; color?: string; avatar?: string | null } }>(
     '/api/profiles/:id',
     async (request, reply) => {
       const id = Number(request.params.id);
       if (!Number.isFinite(id)) return reply.code(400).send({ error: 'Invalid profile id' });
       try {
-        const profile = updateProfile(id, {
-          name: request.body?.name,
-          color: request.body?.color,
-        });
+        const profile = updateProfile(
+          id,
+          {
+            name: request.body?.name,
+            color: request.body?.color,
+            avatar: request.body?.avatar,
+          },
+          paths,
+        );
+        return { ok: true, profile };
+      } catch (error) {
+        return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
+      }
+    },
+  );
+
+  app.post<{ Params: { id: string }; Body: { dataUrl?: string } }>(
+    '/api/profiles/:id/avatar',
+    async (request, reply) => {
+      const id = Number(request.params.id);
+      if (!Number.isFinite(id)) return reply.code(400).send({ error: 'Invalid profile id' });
+      try {
+        const profile = uploadProfilePhoto(paths, id, request.body?.dataUrl ?? '');
         return { ok: true, profile };
       } catch (error) {
         return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
@@ -475,7 +504,7 @@ async function main(): Promise<void> {
     const id = Number(request.params.id);
     if (!Number.isFinite(id)) return reply.code(400).send({ error: 'Invalid profile id' });
     try {
-      return deleteProfile(id);
+      return deleteProfile(id, paths);
     } catch (error) {
       return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
     }
@@ -521,6 +550,7 @@ async function main(): Promise<void> {
   app.get('/api/tv/profiles', async () => ({
     items: listProfiles(),
     palette: PROFILE_PALETTE,
+    presetAvatars: PRESET_AVATARS,
   }));
   app.post<{ Body: { profileId?: number } }>('/api/tv/profiles/active', async (request, reply) => {
     const pid = Number(request.body?.profileId);

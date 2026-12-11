@@ -691,15 +691,22 @@ function isProfileGateOpen() {
   return Boolean(profileGate && !profileGate.classList.contains('hidden'));
 }
 
+function profileVisualHtml(profile) {
+  const initial = String(profile?.name || '?').trim().charAt(0).toUpperCase() || '?';
+  if (profile?.avatarUrl) {
+    return `<img src="${escapeHtml(profile.avatarUrl)}" alt="${escapeHtml(profile.name)}" class="${profile.isPhotoAvatar ? 'is-photo' : ''}" />`;
+  }
+  return escapeHtml(initial);
+}
+
 function updateProfileNavButton() {
   if (!profileBtn) return;
   if (!activeProfile) {
     profileBtn.hidden = true;
     return;
   }
-  const initial = String(activeProfile.name || '?').trim().charAt(0).toUpperCase() || '?';
   if (profileBtnChip) {
-    profileBtnChip.textContent = initial;
+    profileBtnChip.innerHTML = profileVisualHtml(activeProfile);
     profileBtnChip.style.background = activeProfile.color || '#e50914';
   }
   if (profileBtnName) {
@@ -750,7 +757,6 @@ function renderProfileGateTiles() {
   const savedId = Number(activeProfile?.id || localStorage.getItem(PROFILE_PREF_KEY) || 0);
   const tiles = profilesList
     .map((p) => {
-      const initial = String(p.name || '?').trim().charAt(0).toUpperCase() || '?';
       const isCurrent = p.id === savedId;
       return `
         <button
@@ -759,7 +765,7 @@ function renderProfileGateTiles() {
           data-profile-id="${p.id}"
           tabindex="0"
         >
-          <span class="profile-tile-box" style="background:${escapeHtml(p.color || '#e50914')}">${escapeHtml(initial)}</span>
+          <span class="profile-tile-box" style="background:${escapeHtml(p.color || '#e50914')}">${profileVisualHtml(p)}</span>
           <span class="profile-tile-label">${escapeHtml(p.name)}</span>
         </button>
       `;
