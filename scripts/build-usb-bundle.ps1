@@ -134,7 +134,7 @@ console.log(`SEEDED_PROFILES:${cleaned.map((p) => p.name).join(', ')} (${copiedA
   $env:SEED_PROJECT_ROOT = $Root
   $env:SEED_OUT_FILE = $seedOutFile
   $env:SEED_AVATARS_DEST = $seedAvatarsDest
-  $seedResult = & $nodeCmdForSeed -e $seedScript 2>$null
+  $seedResult = & $nodeCmdForSeed --no-warnings -e $seedScript
   Remove-Item Env:\SEED_PROJECT_ROOT, Env:\SEED_OUT_FILE, Env:\SEED_AVATARS_DEST -ErrorAction SilentlyContinue
   if ($seedResult) {
     $line = ($seedResult | Select-Object -Last 1) -replace '^SEEDED_PROFILES:', ''
