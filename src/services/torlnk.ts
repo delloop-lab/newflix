@@ -383,6 +383,260 @@ export async function searchTorlnk(options: {
   };
 }
 
+const TORLNK_DEFAULT_TRACKERS = [
+  'udp://tracker.opentrackr.org:1337/announce',
+  'udp://open.demonii.com:1337/announce',
+  'udp://tracker.openbittorrent.com:6969/announce',
+  'udp://tracker.torrent.eu.org:451/announce',
+  'udp://exodus.desync.com:6969/announce',
+  'udp://open.stealth.si:80/announce',
+  'udp://tracker.dler.org:6969/announce',
+  'http://tracker.opentrackr.org:1337/announce',
+  'http://tracker.openbittorrent.com:80/announce',
+  'http://tracker.dler.org:6969/announce',
+  'https://tracker.tamersunion.org:443/announce',
+];
+
+const YTS_DOMAINS = ['yts.mx', 'yts.am', 'yts.rs'];
+const TOP_CACHE_TTL_MS = 3 * 60 * 1000;
+const topCache = new Map<'movies' | 'tv', { at: number; response: TorlnkSearchResponse }>();
+
+function buildMagnet(infoHash: string, name: string): string {
+  const hash = infoHash.trim().toLowerCase();
+  const tr = TORLNK_DEFAULT_TRACKERS.map((t) => `&tr=${encodeURIComponent(t)}`).join('');
+  return `magnet:?xt=urn:btih:${hash}&dn=${encodeURIComponent(name)}${tr}`;
+}
+
+type RawBrowseEntry = {
+  infoHash: string;
+  name: string;
+  sizeBytes: number;
+  seeders: number;
+  leechers: number;
+  numFiles: number;
+  source: string;
+  magnet: string;
+  added?: number;
+};
+
+async function fetchTpbTop100(category: 'movies' | 'tv'): Promise<RawBrowseEntry[]> {
+  const url =
+    category === 'movies'
+      ? 'https://apibay.org/precompiled/data_top100_207.json'
+      : 'https://apibay.org/precompiled/data_top100_208.json';
+  const sourceId = category === 'movies' ? 'tpb-movies' : 'tpb-tv';
+  const res = await fetch(url, {
+    headers: { 'User-Agent': 'torlink/1.12' },
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!res.ok) throw new Error(`TPB returned ${res.status}`);
+  const rows = (await res.json()) as Array<{
+    id?: string;
+    info_hash?: string;
+    name?: string;
+    size?: string | number;
+    seeders?: string | number;
+    leechers?: string | number;
+    num_files?: string | number;
+    added?: string | number;
+  }>;
+  if (!Array.isArray(rows)) return [];
+  const items: RawBrowseEntry[] = [];
+  for (const row of rows) {
+    const hash = String(row.info_hash || '').trim().toLowerCase();
+    if (!hash || hash === '0000000000000000000000000000000000000000' || row.id === '0') continue;
+    const name = String(row.name || 'Unknown').trim();
+    items.push({
+      infoHash: hash,
+      name,
+      sizeBytes: Number(row.size) || 0,
+      seeders: Number(row.seeders) || 0,
+      leechers: Number(row.leechers) || 0,
+      numFiles: Math.max(1, Number(row.num_files) || 1),
+      source: sourceId,
+      magnet: buildMagnet(hash, name),
+      added: Number(row.added) || undefined,
+    });
+  }
+  return items;
+}
+
+async function fetchYtsLatestMovies(): Promise<RawBrowseEntry[]> {
+  let lastErr: unknown = new Error('YTS unreachable');
+  for (const domain of YTS_DOMAINS) {
+    try {
+      const res = await fetch(
+        `https://${domain}/api/v2/list_movies.json?limit=50&sort_by=date_added`,
+        {
+          headers: { 'User-Agent': 'torlink/1.12' },
+          signal: AbortSignal.timeout(8000),
+        },
+      );
+      if (!res.ok) {
+        lastErr = new Error(`YTS returned ${res.status}`);
+        continue;
+      }
+      const data = (await res.json()) as {
+        data?: {
+          movies?: Array<{
+            title_long?: string;
+            title?: string;
+            torrents?: Array<{
+              hash?: string;
+              quality?: string;
+              type?: string;
+              size_bytes?: number;
+              seeds?: number;
+              peers?: number;
+              date_uploaded_unix?: number;
+            }>;
+          }>;
+        };
+      };
+      const items: RawBrowseEntry[] = [];
+      for (const movie of data.data?.movies ?? []) {
+        const baseTitle = movie.title_long || movie.title || 'Unknown';
+        for (const t of movie.torrents ?? []) {
+          const hash = String(t.hash || '').trim().toLowerCase();
+          if (!hash) continue;
+          const label = [baseTitle, t.quality, t.type].filter(Boolean).join(' ');
+          items.push({
+            infoHash: hash,
+            name: label,
+            sizeBytes: Number(t.size_bytes) || 0,
+            seeders: Number(t.seeds) || 0,
+            leechers: Number(t.peers) || 0,
+            numFiles: 1,
+            source: 'yts',
+            magnet: buildMagnet(hash, label),
+            added: Number(t.date_uploaded_unix) || undefined,
+          });
+        }
+      }
+      return items;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('YTS unreachable');
+}
+
+async function fetchEztvLatestTv(): Promise<RawBrowseEntry[]> {
+  const res = await fetch('https://eztvx.to/api/get-torrents?limit=100&page=1', {
+    headers: { 'User-Agent': 'torlink/1.12' },
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!res.ok) throw new Error(`EZTV returned ${res.status}`);
+  const data = (await res.json()) as {
+    torrents?: Array<{
+      hash?: string;
+      filename?: string;
+      title?: string;
+      magnet_url?: string;
+      size_bytes?: string | number;
+      seeds?: number;
+      peers?: number;
+      date_released_unix?: number;
+    }>;
+  };
+  const items: RawBrowseEntry[] = [];
+  for (const row of data.torrents ?? []) {
+    const hash = String(row.hash || '').trim().toLowerCase();
+    const name = String(row.filename || row.title || '').trim();
+    if (!hash || !name) continue;
+    items.push({
+      infoHash: hash,
+      name,
+      sizeBytes: Number(row.size_bytes) || 0,
+      seeders: Number(row.seeds) || 0,
+      leechers: Number(row.peers) || 0,
+      numFiles: 1,
+      source: 'eztv',
+      magnet: row.magnet_url || buildMagnet(hash, name),
+      added: Number(row.date_released_unix) || undefined,
+    });
+  }
+  return items;
+}
+
+export async function browseTorlnkTop(
+  categoryInput: string,
+  refresh = false,
+): Promise<TorlnkSearchResponse> {
+  const category: 'movies' | 'tv' = categoryInput === 'tv' ? 'tv' : 'movies';
+  const cached = topCache.get(category);
+  const libIndex = buildLibraryIndex();
+  if (!refresh && cached && Date.now() - cached.at < TOP_CACHE_TTL_MS) {
+    // Re-evaluate In Library badges fresh against SQLite in case something was just imported
+    const refreshedResults = cached.response.results.map((item) => {
+      const libraryMatch = checkLibraryMatch(item.name, category, libIndex);
+      return { ...item, inLibrary: Boolean(libraryMatch), libraryMatch };
+    });
+    return { ...cached.response, durationMs: 0, results: refreshedResults };
+  }
+
+  const startedAt = Date.now();
+  const tasks: Array<{ name: string; run: () => Promise<RawBrowseEntry[]> }> =
+    category === 'movies'
+      ? [
+          { name: 'tpb-movies', run: () => fetchTpbTop100('movies') },
+          { name: 'yts', run: () => fetchYtsLatestMovies() },
+        ]
+      : [
+          { name: 'tpb-tv', run: () => fetchTpbTop100('tv') },
+          { name: 'eztv', run: () => fetchEztvLatestTv() },
+        ];
+
+  const settled = await Promise.allSettled(tasks.map((t) => t.run()));
+  const sources: Record<string, TorlnkSourceReport> = {};
+  const failedSources: Array<{ name: string; error: string }> = [];
+  const byHash = new Map<string, RawBrowseEntry>();
+
+  settled.forEach((outcome, idx) => {
+    const name = tasks[idx].name;
+    if (outcome.status === 'fulfilled') {
+      sources[name] = { ok: true, count: outcome.value.length, error: null, code: null };
+      for (const entry of outcome.value) {
+        const prev = byHash.get(entry.infoHash);
+        if (!prev || entry.seeders > prev.seeders) {
+          byHash.set(entry.infoHash, entry);
+        }
+      }
+    } else {
+      const msg = outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason);
+      sources[name] = { ok: false, count: 0, error: msg, code: 'error' };
+      failedSources.push({ name, error: msg });
+    }
+  });
+
+  const results: TorlnkSearchItem[] = [...byHash.values()]
+    .map((item) => {
+      const libraryMatch = checkLibraryMatch(item.name, category, libIndex);
+      return {
+        ...item,
+        inLibrary: Boolean(libraryMatch),
+        libraryMatch,
+      };
+    })
+    .sort((a, b) => b.seeders - a.seeders || b.sizeBytes - a.sizeBytes)
+    .slice(0, 120);
+
+  const response: TorlnkSearchResponse = {
+    query: category === 'movies' ? 'Top Movies' : 'Top TV Shows',
+    category,
+    count: results.length,
+    durationMs: Date.now() - startedAt,
+    sources,
+    failedSources,
+    results,
+  };
+
+  if (results.length > 0) {
+    topCache.set(category, { at: Date.now(), response });
+  }
+  return response;
+}
+
 type RawTorlnkDownload = {
   id?: string;
   infoHash?: string;

@@ -38,6 +38,7 @@ import { getSyncDatesStatus, startSyncAddedDates } from './services/freshness.js
 import { getCollectionBackfillStatus, startCollectionBackfill } from './services/collections.js';
 import {
   addToTorlnk,
+  browseTorlnkTop,
   controlTorlnkDownload,
   ensureTorlnkServe,
   getTorlnkDownloads,
@@ -202,6 +203,18 @@ async function main(): Promise<void> {
       return reply.code(500).send({ error: error instanceof Error ? error.message : String(error) });
     }
   });
+  app.get<{ Querystring: { category?: string; refresh?: string } }>(
+    '/api/torlnk/top',
+    async (request, reply) => {
+      try {
+        const category = request.query?.category === 'tv' ? 'tv' : 'movies';
+        const refresh = request.query?.refresh === '1' || request.query?.refresh === 'true';
+        return await browseTorlnkTop(category, refresh);
+      } catch (error) {
+        return reply.code(500).send({ error: error instanceof Error ? error.message : String(error) });
+      }
+    },
+  );
   app.post<{ Body: { query?: string; category?: string; timeoutSec?: number } }>(
     '/api/torlnk/search',
     async (request, reply) => {

@@ -968,7 +968,22 @@ select:focus {
   grid-template-columns: minmax(0, 1fr) 150px auto;
   gap: 10px;
   align-items: center;
+  margin-bottom: 10px;
+}
+
+.torlnk-browse-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   margin-bottom: 12px;
+  font-size: 0.86rem;
+}
+
+.torlnk-chart-btn.is-active {
+  border-color: rgba(229, 9, 20, 0.7);
+  background: rgba(229, 9, 20, 0.16);
+  color: #fff;
 }
 
 .torlnk-bulk-bar {

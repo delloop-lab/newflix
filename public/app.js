@@ -2598,6 +2598,8 @@ el('torlnk-search-form')?.addEventListener('submit', async (event) => {
   const notes = el('torlnk-sources-note');
   if (!query) return;
 
+  el('torlnk-top-movies-btn')?.classList.remove('is-active');
+  el('torlnk-top-tv-btn')?.classList.remove('is-active');
   if (btn) btn.disabled = true;
   if (feedback) feedback.textContent = `Searching ${category === 'all' ? 'all categories' : category} for "${query}" (15s timeout)…`;
   if (notes) notes.textContent = '';
@@ -2627,6 +2629,58 @@ el('torlnk-search-form')?.addEventListener('submit', async (event) => {
   } finally {
     if (btn) btn.disabled = false;
   }
+});
+
+async function loadTorlnkTopChart(category) {
+  const moviesBtn = el('torlnk-top-movies-btn');
+  const tvBtn = el('torlnk-top-tv-btn');
+  const feedback = el('torlnk-feedback');
+  const notes = el('torlnk-sources-note');
+  const label = category === 'tv' ? 'Top TV Shows' : 'Top Movies';
+
+  if (moviesBtn) {
+    moviesBtn.disabled = true;
+    moviesBtn.classList.toggle('is-active', category === 'movies');
+  }
+  if (tvBtn) {
+    tvBtn.disabled = true;
+    tvBtn.classList.toggle('is-active', category === 'tv');
+  }
+  if (el('torlnk-category')) el('torlnk-category').value = category;
+  if (feedback) feedback.textContent = `Loading ${label} (TPB Top 100 + ${category === 'tv' ? 'EZTV' : 'YTS'})…`;
+  if (notes) notes.textContent = '';
+
+  try {
+    const res = await fetch(`/api/torlnk/top?category=${encodeURIComponent(category)}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `Could not load ${label}`);
+
+    torlnkState.results = data.results || [];
+    torlnkState.selectedKeys.clear();
+    renderTorlnkResults();
+
+    const secs = ((data.durationMs || 0) / 1000).toFixed(1);
+    const speedNote = data.durationMs ? ` in ${secs}s` : ' (cached)';
+    if (feedback) {
+      feedback.textContent = `${data.count.toLocaleString()} ${label} sorted by seeders${speedNote}.`;
+    }
+    if (notes && Array.isArray(data.failedSources) && data.failedSources.length) {
+      notes.textContent = `Unavailable sources: ${data.failedSources.map((s) => `${s.name} (${s.error})`).join(' · ')}`;
+    }
+  } catch (error) {
+    if (feedback) feedback.textContent = error instanceof Error ? error.message : String(error);
+  } finally {
+    if (moviesBtn) moviesBtn.disabled = false;
+    if (tvBtn) tvBtn.disabled = false;
+  }
+}
+
+el('torlnk-top-movies-btn')?.addEventListener('click', () => {
+  void loadTorlnkTopChart('movies');
+});
+
+el('torlnk-top-tv-btn')?.addEventListener('click', () => {
+  void loadTorlnkTopChart('tv');
 });
 
 el('torlnk-download-selected-btn')?.addEventListener('click', async () => {
