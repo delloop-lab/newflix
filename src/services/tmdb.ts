@@ -17,6 +17,12 @@ export type TmdbMovieResult = {
 export type TmdbMovieDetails = TmdbMovieResult & {
   runtime?: number | null;
   genres?: Array<{ id: number; name: string }>;
+  belongs_to_collection?: {
+    id: number;
+    name: string;
+    poster_path?: string | null;
+    backdrop_path?: string | null;
+  } | null;
 };
 
 export type RichMovieInfo = {

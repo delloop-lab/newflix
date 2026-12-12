@@ -157,6 +157,8 @@ export async function importMovieFromFile(
     poster_path: localPoster,
     backdrop_path: localBackdrop,
     tmdb_id: details.id,
+    collection_id: details.belongs_to_collection?.id ?? 0,
+    collection_name: details.belongs_to_collection?.name ?? null,
     file_path: finalPath,
     file_size: stats.size,
     container: path.extname(finalPath).replace('.', '').toLowerCase(),
@@ -180,6 +182,8 @@ export async function importMovieFromFile(
         poster_path = @poster_path,
         backdrop_path = @backdrop_path,
         tmdb_id = @tmdb_id,
+        collection_id = @collection_id,
+        collection_name = @collection_name,
         file_path = @file_path,
         file_size = @file_size,
         container = @container,
@@ -194,11 +198,13 @@ export async function importMovieFromFile(
       .prepare(
         `INSERT INTO movies (
           title, sort_title, year, overview, runtime_minutes, rating, genres,
-          poster_path, backdrop_path, tmdb_id, file_path, file_size, container,
+          poster_path, backdrop_path, tmdb_id, collection_id, collection_name,
+          file_path, file_size, container,
           date_added, import_source, identified, notes
         ) VALUES (
           @title, @sort_title, @year, @overview, @runtime_minutes, @rating, @genres,
-          @poster_path, @backdrop_path, @tmdb_id, @file_path, @file_size, @container,
+          @poster_path, @backdrop_path, @tmdb_id, @collection_id, @collection_name,
+          @file_path, @file_size, @container,
           @date_added, @import_source, @identified, @notes
         )`,
       )

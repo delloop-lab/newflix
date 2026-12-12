@@ -1702,6 +1702,73 @@ el('sync-dates-btn')?.addEventListener('click', async () => {
   }
 });
 
+let collectionsPollTimer = null;
+
+function renderCollectionsStatus(s) {
+  const btn = el('sync-collections-btn');
+  const status = el('sync-collections-status');
+  if (!s) return;
+  if (s.running) {
+    if (btn) btn.disabled = true;
+    const pct = s.total > 0 ? Math.round((s.processed / s.total) * 100) : 0;
+    if (status) {
+      status.textContent = `Syncing collections… ${s.processed}/${s.total} (${pct}%) · ${s.matchedCollections} grouped`;
+    }
+  } else {
+    if (btn) btn.disabled = false;
+    if (status) {
+      const parts = [
+        `${s.collectionsInLibrary || 0} collections (${s.moviesInCollections || 0} movies)`,
+      ];
+      if (s.uncheckedMovies > 0) parts.push(`${s.uncheckedMovies} not yet checked`);
+      status.textContent = parts.join(' · ');
+    }
+  }
+}
+
+async function pollCollectionsStatus() {
+  try {
+    const res = await fetch('/api/library/backfill-collections/status');
+    if (!res.ok) return;
+    const s = await res.json();
+    renderCollectionsStatus(s);
+    if (s.running) {
+      if (!collectionsPollTimer) {
+        collectionsPollTimer = setInterval(pollCollectionsStatus, 1200);
+      }
+    } else if (collectionsPollTimer) {
+      clearInterval(collectionsPollTimer);
+      collectionsPollTimer = null;
+    }
+  } catch {
+    /* ignore transient errors */
+  }
+}
+
+el('sync-collections-btn')?.addEventListener('click', async () => {
+  const btn = el('sync-collections-btn');
+  const status = el('sync-collections-status');
+  if (btn) btn.disabled = true;
+  if (status) status.textContent = 'Starting TMDB collection sync…';
+  try {
+    const res = await fetch('/api/library/backfill-collections', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ forceAll: false }),
+    });
+    const payload = await res.json();
+    renderCollectionsStatus(payload.status);
+    if (payload.status?.running && !collectionsPollTimer) {
+      collectionsPollTimer = setInterval(pollCollectionsStatus, 1200);
+    }
+  } catch (error) {
+    if (status) status.textContent = error instanceof Error ? error.message : String(error);
+    if (btn) btn.disabled = false;
+  }
+});
+
+void pollCollectionsStatus();
+
 el('movie-search')?.addEventListener('input', () => {
   if (latest) renderLibrary(latest);
 });

@@ -19,6 +19,8 @@ CREATE TABLE IF NOT EXISTS movies (
   poster_path TEXT,
   backdrop_path TEXT,
   tmdb_id INTEGER,
+  collection_id INTEGER,
+  collection_name TEXT,
   file_path TEXT NOT NULL UNIQUE,
   file_size INTEGER,
   file_hash TEXT,
@@ -141,6 +143,15 @@ CREATE TABLE IF NOT EXISTS profile_watch_state (
   media_id INTEGER NOT NULL,
   watched INTEGER NOT NULL DEFAULT 0,
   resume_position_seconds REAL NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (profile_id, media_type, media_id)
+);
+
+CREATE TABLE IF NOT EXISTS profile_ratings (
+  profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  media_type TEXT NOT NULL CHECK (media_type IN ('movie', 'series')),
+  media_id INTEGER NOT NULL,
+  rating TEXT NOT NULL CHECK (rating IN ('okay', 'good', 'great')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (profile_id, media_type, media_id)
 );

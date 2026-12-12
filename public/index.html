@@ -4,8 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Newflix Admin</title>
-    <link rel="stylesheet" href="/styles.css?v=20261212i" />
-    <link rel="stylesheet" href="/glass-buttons.css?v=20261212i" />
+    <link rel="stylesheet" href="/styles.css?v=20261212j" />
+    <link rel="stylesheet" href="/glass-buttons.css?v=20261212j" />
   </head>
   <body>
     <div class="app">
@@ -381,6 +381,16 @@
             </div>
           </div>
           <div class="card">
+            <h2>Movie collections (franchises)</h2>
+            <p class="muted">
+              Groups franchise movies (such as <strong>James Bond</strong>, <strong>The Godfather</strong>, or <strong>Lord of the Rings</strong>) using TMDB collections so Search lists them together in chronological order and Movie Details show <em>More in this Collection</em>.
+            </p>
+            <div class="queue-toolbar" style="margin-bottom: 0;">
+              <button id="sync-collections-btn" type="button" class="btn-secondary">Sync Movie Collections</button>
+              <span id="sync-collections-status" class="muted"></span>
+            </div>
+          </div>
+          <div class="card">
             <h2>Tools and database</h2>
             <div id="system-tools" class="list"></div>
           </div>
@@ -400,6 +410,6 @@
         <div id="modal-body"></div>
       </div>
     </div>
-    <script src="/app.js?v=20261212i"></script>
+    <script src="/app.js?v=20261212j"></script>
   </body>
 </html>

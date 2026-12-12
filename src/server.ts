@@ -31,6 +31,7 @@ import {
 } from './services/libraryManage.js';
 import { getLastLibraryHealthReport, scanLibraryHealth } from './services/mediaHealth.js';
 import { syncAddedDatesFromFiles } from './services/freshness.js';
+import { getCollectionBackfillStatus, startCollectionBackfill } from './services/collections.js';
 import { ensureMediaFolders } from './services/ensureFolders.js';
 import { getOverview } from './services/systemStatus.js';
 import { DownloadMonitor } from './services/downloadMonitor.js';
@@ -66,6 +67,8 @@ import {
   updateEpisodeProgress,
   setMovieWatched,
   setEpisodeWatched,
+  setMediaRating,
+  type UserRatingValue,
 } from './services/tvCatalog.js';
 import { streamMediaFile } from './services/mediaStream.js';
 import {
@@ -170,6 +173,10 @@ async function main(): Promise<void> {
   });
 
   app.post('/api/library/sync-dates', async () => syncAddedDatesFromFiles(paths));
+  app.get('/api/library/backfill-collections/status', async () => getCollectionBackfillStatus());
+  app.post<{ Body: { forceAll?: boolean } }>('/api/library/backfill-collections', async (request) =>
+    startCollectionBackfill(Boolean(request.body?.forceAll)),
+  );
 
   // Admin Library management: Delete (with explicit deleteFiles opt-in) & Fix TMDB Match
   app.delete<{ Params: { id: string }; Querystring: { deleteFiles?: string } }>(
@@ -755,12 +762,36 @@ async function main(): Promise<void> {
       return { ok: true, watched: Boolean(request.body?.watched) };
     },
   );
+  app.post<{ Params: { id: string }; Body: { rating?: string | null } }>(
+    '/api/tv/movies/:id/rating',
+    async (request, reply) => {
+      const id = Number(request.params.id);
+      const pid = reqProfileId(request);
+      if (!getTvMovie(id, pid)) return reply.code(404).send({ error: 'Movie not found' });
+      const raw = request.body?.rating ?? null;
+      const valid: UserRatingValue | null =
+        raw === 'okay' || raw === 'good' || raw === 'great' ? raw : null;
+      return { ok: true, ...setMediaRating('movie', id, valid, pid) };
+    },
+  );
   app.get('/api/tv/series', async () => getTvSeriesList(paths));
   app.get<{ Params: { id: string } }>('/api/tv/series/:id', async (request, reply) => {
     const series = getTvSeries(Number(request.params.id), reqProfileId(request));
     if (!series) return reply.code(404).send({ error: 'Series not found' });
     return series;
   });
+  app.post<{ Params: { id: string }; Body: { rating?: string | null } }>(
+    '/api/tv/series/:id/rating',
+    async (request, reply) => {
+      const id = Number(request.params.id);
+      const pid = reqProfileId(request);
+      if (!getTvSeries(id, pid)) return reply.code(404).send({ error: 'Series not found' });
+      const raw = request.body?.rating ?? null;
+      const valid: UserRatingValue | null =
+        raw === 'okay' || raw === 'good' || raw === 'great' ? raw : null;
+      return { ok: true, ...setMediaRating('series', id, valid, pid) };
+    },
+  );
   app.get<{ Params: { id: string } }>('/api/tv/episodes/:id', async (request, reply) => {
     const pid = reqProfileId(request);
     const episode = getEpisode(Number(request.params.id), pid);

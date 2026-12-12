@@ -70,11 +70,18 @@ function seedDefaults(database: Database.Database, paths: AppPaths): void {
       database.exec(`UPDATE profiles SET avatar = 'preset:classic' WHERE avatar IS NULL`);
     }
 
-    // Ensure import_source column exists on movies and episodes for existing SQLite databases.
+    // Ensure import_source, collection_id, and collection_name columns exist on movies for existing SQLite databases.
     const movieCols = database.prepare(`PRAGMA table_info(movies)`).all() as Array<{ name: string }>;
     if (!movieCols.some((c) => c.name === 'import_source')) {
       database.exec(`ALTER TABLE movies ADD COLUMN import_source TEXT NOT NULL DEFAULT 'download'`);
     }
+    if (!movieCols.some((c) => c.name === 'collection_id')) {
+      database.exec(`ALTER TABLE movies ADD COLUMN collection_id INTEGER`);
+    }
+    if (!movieCols.some((c) => c.name === 'collection_name')) {
+      database.exec(`ALTER TABLE movies ADD COLUMN collection_name TEXT`);
+    }
+    database.exec(`CREATE INDEX IF NOT EXISTS idx_movies_collection ON movies(collection_id)`);
     const episodeCols = database.prepare(`PRAGMA table_info(episodes)`).all() as Array<{ name: string }>;
     if (!episodeCols.some((c) => c.name === 'import_source')) {
       database.exec(`ALTER TABLE episodes ADD COLUMN import_source TEXT NOT NULL DEFAULT 'download'`);

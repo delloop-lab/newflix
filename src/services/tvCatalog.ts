@@ -35,7 +35,51 @@ type MovieRow = {
   duration_seconds: number | null;
   container?: string | null;
   import_source?: string | null;
+  collection_id?: number | null;
+  collection_name?: string | null;
 };
+
+export type UserRatingValue = 'okay' | 'good' | 'great';
+
+function getUserRating(
+  profileId: number,
+  mediaType: 'movie' | 'series',
+  mediaId: number,
+): UserRatingValue | null {
+  const row = getDb()
+    .prepare(
+      `SELECT rating FROM profile_ratings WHERE profile_id = ? AND media_type = ? AND media_id = ?`,
+    )
+    .get(profileId, mediaType, mediaId) as { rating: string } | undefined;
+  if (row?.rating === 'okay' || row?.rating === 'good' || row?.rating === 'great') {
+    return row.rating;
+  }
+  return null;
+}
+
+export function setMediaRating(
+  mediaType: 'movie' | 'series',
+  mediaId: number,
+  rating: UserRatingValue | null,
+  profileId?: number,
+): { rating: UserRatingValue | null } {
+  const pid = effectiveProfileId(profileId);
+  const db = getDb();
+  if (!rating) {
+    db.prepare(
+      `DELETE FROM profile_ratings WHERE profile_id = ? AND media_type = ? AND media_id = ?`,
+    ).run(pid, mediaType, mediaId);
+    return { rating: null };
+  }
+  db.prepare(
+    `INSERT INTO profile_ratings (profile_id, media_type, media_id, rating, updated_at)
+     VALUES (?, ?, ?, ?, datetime('now'))
+     ON CONFLICT(profile_id, media_type, media_id) DO UPDATE SET
+       rating = excluded.rating,
+       updated_at = datetime('now')`,
+  ).run(pid, mediaType, mediaId, rating);
+  return { rating };
+}
 
 type SeriesRow = {
   id: number;
@@ -113,6 +157,8 @@ function mapMovie(movie: MovieRow, paths?: AppPaths) {
     container,
     browserPlayable: fastBrowserPlayable(movie.file_path, movie.container),
     playUrl: `/media/movie/${movie.id}`,
+    collectionId: movie.collection_id && movie.collection_id > 0 ? movie.collection_id : null,
+    collectionName: movie.collection_id && movie.collection_id > 0 ? movie.collection_name ?? null : null,
     isNew: isItemNew({
       dateAdded: movie.date_added,
       watched,
@@ -256,7 +302,89 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
     };
   });
 
-  const continueWatching = [...continueMovies, ...continueEpisodes]
+  // Also surface "Up Next" episodes for series where this profile finished an episode
+  // and has a subsequent unwatched episode (when no episode is already mid-resume for that show).
+  const activeSeriesIds = new Set(continueEpisodes.map((ep) => ep.seriesId));
+  const recentlyWatchedSeries = db
+    .prepare(
+      `SELECT e.series_id, MAX(datetime(w.updated_at)) AS last_watched_at
+       FROM profile_watch_state w
+       JOIN episodes e ON e.id = w.media_id
+       WHERE w.profile_id = ? AND w.media_type = 'episode' AND w.watched = 1
+       GROUP BY e.series_id
+       ORDER BY last_watched_at DESC
+       LIMIT 20`,
+    )
+    .all(pid) as Array<{ series_id: number; last_watched_at: string }>;
+
+  const upNextEpisodes: typeof continueEpisodes = [];
+  for (const entry of recentlyWatchedSeries) {
+    if (activeSeriesIds.has(entry.series_id)) continue;
+    const nextRow = db
+      .prepare(
+        `SELECT e.id AS episode_id, e.season_number, e.episode_number, e.title AS episode_title,
+                e.overview AS episode_overview, e.runtime_minutes,
+                0 AS watched, 0 AS resume_position_seconds,
+                e.file_path, e.date_added,
+                s.id AS series_id, s.title AS series_title, s.year, s.genres,
+                s.poster_path, s.backdrop_path
+         FROM episodes e
+         JOIN series s ON s.id = e.series_id
+         LEFT JOIN profile_watch_state w
+           ON w.profile_id = ? AND w.media_type = 'episode' AND w.media_id = e.id
+         WHERE e.series_id = ? AND COALESCE(w.watched, 0) = 0
+         ORDER BY e.season_number ASC, e.episode_number ASC
+         LIMIT 1`,
+      )
+      .get(pid, entry.series_id) as
+      | {
+          episode_id: number;
+          season_number: number;
+          episode_number: number;
+          episode_title: string | null;
+          episode_overview: string | null;
+          runtime_minutes: number | null;
+          watched: number;
+          resume_position_seconds: number;
+          file_path: string;
+          date_added: string;
+          series_id: number;
+          series_title: string;
+          year: number | null;
+          genres: string | null;
+          poster_path: string | null;
+          backdrop_path: string | null;
+        }
+      | undefined;
+    if (!nextRow) continue;
+    const container = fastContainer(nextRow.file_path);
+    const code = `S${String(nextRow.season_number).padStart(2, '0')}E${String(nextRow.episode_number).padStart(2, '0')}`;
+    upNextEpisodes.push({
+      id: nextRow.episode_id,
+      type: 'episode' as const,
+      seriesId: nextRow.series_id,
+      title: nextRow.series_title,
+      episodeTitle: nextRow.episode_title,
+      season: nextRow.season_number,
+      episode: nextRow.episode_number,
+      year: nextRow.year,
+      overview: nextRow.episode_overview,
+      genres: nextRow.genres,
+      runtimeMinutes: nextRow.runtime_minutes,
+      posterUrl: artworkUrl(nextRow.poster_path),
+      backdropUrl: artworkUrl(nextRow.backdrop_path),
+      dateAdded: nextRow.date_added,
+      watchUpdatedAt: entry.last_watched_at || nextRow.date_added,
+      watched: false,
+      resumePositionSeconds: 0,
+      container,
+      browserPlayable: container === 'mp4' || container === 'm4v' || container === 'webm',
+      playUrl: `/media/episode/${nextRow.episode_id}`,
+      subtitle: `Up Next · ${code}${nextRow.episode_title ? ` · ${nextRow.episode_title}` : ''}`,
+    });
+  }
+
+  const continueWatching = [...continueMovies, ...continueEpisodes, ...upNextEpisodes]
     .sort((a, b) => {
       const aTime = Date.parse(String(a.watchUpdatedAt || a.dateAdded).replace(' ', 'T') + 'Z') || 0;
       const bTime = Date.parse(String(b.watchUpdatedAt || b.dateAdded).replace(' ', 'T') + 'Z') || 0;
@@ -595,7 +723,7 @@ export function getTvMovie(id: number, profileId?: number) {
     .prepare(
       `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
               m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds,
-              m.tmdb_id, m.file_size, m.container,
+              m.tmdb_id, m.file_size, m.container, m.collection_id, m.collection_name,
               COALESCE(w.watched, 0) AS watched,
               COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds
        FROM movies m
@@ -608,12 +736,54 @@ export function getTvMovie(id: number, profileId?: number) {
     | undefined;
   if (!movie) return null;
   const resolvedContainer = mediaContainer(movie.file_path, movie.container);
+
+  let collection: {
+    id: number;
+    name: string;
+    items: Array<ReturnType<typeof mapMovie>>;
+  } | null = null;
+  let nextInCollection: ReturnType<typeof mapMovie> | null = null;
+
+  if (movie.collection_id && movie.collection_id > 0) {
+    const colRows = (
+      db
+        .prepare(
+          `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
+                  m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds,
+                  m.import_source, m.collection_id, m.collection_name,
+                  COALESCE(w.watched, 0) AS watched,
+                  COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds
+           FROM movies m
+           LEFT JOIN profile_watch_state w
+             ON w.profile_id = ? AND w.media_type = 'movie' AND w.media_id = m.id
+           WHERE m.collection_id = ?
+           ORDER BY COALESCE(m.year, 9999) ASC, m.sort_title COLLATE NOCASE ASC`,
+        )
+        .all(pid, movie.collection_id) as MovieRow[]
+    ).map((m) => mapMovie(m));
+
+    if (colRows.length > 1) {
+      collection = {
+        id: movie.collection_id,
+        name: movie.collection_name || 'Collection',
+        items: colRows,
+      };
+      const curIdx = colRows.findIndex((m) => m.id === movie.id);
+      if (curIdx >= 0 && curIdx + 1 < colRows.length) {
+        nextInCollection = colRows[curIdx + 1];
+      }
+    }
+  }
+
   return {
     ...mapMovie(movie),
     tmdbId: movie.tmdb_id ?? null,
     fileSize: movie.file_size ?? null,
     container: resolvedContainer || movie.container || null,
     browserPlayable: browserPlayableFor(movie.file_path, movie.container),
+    userRating: getUserRating(pid, 'movie', movie.id),
+    collection,
+    nextInCollection,
   };
 }
 
@@ -661,6 +831,7 @@ export function getTvSeries(id: number, profileId?: number) {
 
   return {
     ...mapSeries(series),
+    userRating: getUserRating(pid, 'series', series.id),
     episodes: episodes.map((episode) => {
       const filePath = String(episode.file_path || '');
       const container = fastContainer(filePath);
@@ -715,7 +886,8 @@ export function searchTvCatalog(
   const allMovieRows = db
     .prepare(
       `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
-              m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds, m.import_source,
+              m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds,
+              m.import_source, m.collection_id, m.collection_name,
               COALESCE(w.watched, 0) AS watched,
               COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds
        FROM movies m
@@ -757,21 +929,30 @@ export function searchTvCatalog(
   const decadeOrder = ['2020s', '2010s', '2000s', '1990s', 'classic'];
   const decades = decadeOrder.filter((d) => (decadeCounts.get(d) ?? 0) > 0);
 
-  const rankItem = (title: string, year: number | null, genresStr: string | null, overview: string | null): number => {
-    if (!qLower) return 1;
+  const rankItem = (
+    title: string,
+    year: number | null,
+    genresStr: string | null,
+    overview: string | null,
+    collectionName?: string | null,
+  ): { rank: number; viaCollection: boolean } => {
+    if (!qLower) return { rank: 1, viaCollection: false };
     const t = title.toLowerCase();
+    const c = (collectionName || '').toLowerCase();
     const g = (genresStr || '').toLowerCase();
     const o = (overview || '').toLowerCase();
     const y = year != null ? String(year) : '';
-    if (t === qLower) return 0;
-    if (t.startsWith(qLower)) return 1;
+    const colMatches = Boolean(c && (c.includes(qLower) || (qLower.length >= 3 && c.split(/[\s:–—-]+/).some((w) => w.startsWith(qLower)))));
+    if (t === qLower) return { rank: 0, viaCollection: colMatches };
+    if (t.startsWith(qLower)) return { rank: 1, viaCollection: colMatches };
+    if (colMatches) return { rank: 1.5, viaCollection: true };
     // Word-boundary prefix match (e.g. "advocate" matches "The Devil's Advocate")
-    if (t.split(/[\s:–—-]+/).some((word) => word.startsWith(qLower))) return 2;
-    if (t.includes(qLower)) return 3;
-    if (y === qLower || y.startsWith(qLower)) return 4;
-    if (g.includes(qLower)) return 5;
-    if (o.includes(qLower)) return 6;
-    return -1;
+    if (t.split(/[\s:–—-]+/).some((word) => word.startsWith(qLower))) return { rank: 2, viaCollection: false };
+    if (t.includes(qLower)) return { rank: 3, viaCollection: false };
+    if (y === qLower || y.startsWith(qLower)) return { rank: 4, viaCollection: false };
+    if (g.includes(qLower)) return { rank: 5, viaCollection: false };
+    if (o.includes(qLower)) return { rank: 6, viaCollection: false };
+    return { rank: -1, viaCollection: false };
   };
 
   const passesFacets = (genresStr: string | null, year: number | null): boolean => {
@@ -786,18 +967,33 @@ export function searchTvCatalog(
   };
 
   type MappedItem = ReturnType<typeof mapMovie> | ReturnType<typeof mapSeries>;
-  const scored: Array<{ rank: number; rating: number; title: string; item: MappedItem }> = [];
+  const scored: Array<{
+    rank: number;
+    rating: number;
+    year: number;
+    title: string;
+    viaCollection: boolean;
+    collectionName: string | null;
+    item: MappedItem;
+  }> = [];
+  const collectionHits = new Map<string, number>();
 
   if (hasFilters) {
     if (type === 'all' || type === 'movie') {
       for (const m of allMovieRows) {
         if (!passesFacets(m.genres, m.year)) continue;
-        const rank = rankItem(m.title, m.year, m.genres, m.overview);
+        const { rank, viaCollection } = rankItem(m.title, m.year, m.genres, m.overview, m.collection_name);
         if (rank < 0) continue;
+        if (viaCollection && m.collection_name) {
+          collectionHits.set(m.collection_name, (collectionHits.get(m.collection_name) ?? 0) + 1);
+        }
         scored.push({
           rank,
           rating: m.rating ?? 0,
+          year: m.year ?? 9999,
           title: m.title,
+          viaCollection,
+          collectionName: m.collection_name ?? null,
           item: mapMovie(m, options.paths),
         });
       }
@@ -805,18 +1001,37 @@ export function searchTvCatalog(
     if (type === 'all' || type === 'series') {
       for (const s of allSeriesRows) {
         if (!passesFacets(s.genres, s.year)) continue;
-        const rank = rankItem(s.title, s.year, s.genres, s.overview);
+        const { rank } = rankItem(s.title, s.year, s.genres, s.overview);
         if (rank < 0) continue;
         scored.push({
           rank,
           rating: 7.2,
+          year: s.year ?? 9999,
           title: s.title,
+          viaCollection: false,
+          collectionName: null,
           item: mapSeries(s),
         });
       }
     }
-    scored.sort((a, b) => a.rank - b.rank || b.rating - a.rating || a.title.localeCompare(b.title));
+    // If multiple items match a franchise/collection (e.g. "James Bond" or "Godfather"),
+    // sort collection entries chronologically by year ASC so Part I -> Part II -> Part III line up!
+    const hasCollectionGroup = [...collectionHits.values()].some((count) => count >= 2);
+    scored.sort((a, b) => {
+      if (hasCollectionGroup && a.viaCollection && b.viaCollection) {
+        if (a.collectionName && b.collectionName && a.collectionName !== b.collectionName) {
+          return a.collectionName.localeCompare(b.collectionName);
+        }
+        return a.year - b.year || a.title.localeCompare(b.title);
+      }
+      return a.rank - b.rank || b.rating - a.rating || a.title.localeCompare(b.title);
+    });
   }
+
+  const matchedCollections = [...collectionHits.entries()]
+    .filter(([, count]) => count >= 2)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([name, count]) => ({ name, count }));
 
   const totalMatches = scored.length;
   const items = scored.slice(0, 80).map((entry) => entry.item);
@@ -849,6 +1064,7 @@ export function searchTvCatalog(
     },
     genres,
     decades,
+    matchedCollections,
     items,
     suggestions,
   };
@@ -954,13 +1170,18 @@ export function setEpisodeWatched(id: number, watched: boolean, profileId?: numb
 
 export function getEpisode(id: number, profileId?: number) {
   const pid = effectiveProfileId(profileId);
-  const row = getDb()
+  const db = getDb();
+  const row = db
     .prepare(
       `SELECT e.id, e.series_id, e.season_number, e.episode_number, e.title, e.overview, e.runtime_minutes,
               COALESCE(w.watched, 0) AS watched,
               COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds,
-              e.file_path
+              e.file_path,
+              s.title AS series_title,
+              s.backdrop_path AS series_backdrop_path,
+              s.poster_path AS series_poster_path
        FROM episodes e
+       JOIN series s ON s.id = e.series_id
        LEFT JOIN profile_watch_state w
          ON w.profile_id = ? AND w.media_type = 'episode' AND w.media_id = e.id
        WHERE e.id = ?`,
@@ -977,13 +1198,48 @@ export function getEpisode(id: number, profileId?: number) {
         watched: number;
         resume_position_seconds: number;
         file_path: string;
+        series_title: string;
+        series_backdrop_path: string | null;
+        series_poster_path: string | null;
       }
     | undefined;
   if (!row) return null;
+
+  const nextRow = db
+    .prepare(
+      `SELECT e.id, e.season_number, e.episode_number, e.title, e.overview, e.runtime_minutes,
+              COALESCE(w.watched, 0) AS watched,
+              COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds,
+              e.file_path
+       FROM episodes e
+       LEFT JOIN profile_watch_state w
+         ON w.profile_id = ? AND w.media_type = 'episode' AND w.media_id = e.id
+       WHERE e.series_id = ?
+         AND (e.season_number > ? OR (e.season_number = ? AND e.episode_number > ?))
+       ORDER BY e.season_number ASC, e.episode_number ASC
+       LIMIT 1`,
+    )
+    .get(pid, row.series_id, row.season_number, row.season_number, row.episode_number) as
+    | {
+        id: number;
+        season_number: number;
+        episode_number: number;
+        title: string | null;
+        overview: string | null;
+        runtime_minutes: number | null;
+        watched: number;
+        resume_position_seconds: number;
+        file_path: string;
+      }
+    | undefined;
+
   const container = mediaContainer(row.file_path);
   return {
     id: row.id,
     seriesId: row.series_id,
+    seriesTitle: row.series_title,
+    backdropUrl: artworkUrl(row.series_backdrop_path),
+    posterUrl: artworkUrl(row.series_poster_path),
     season: row.season_number,
     episode: row.episode_number,
     title: row.title,
@@ -994,6 +1250,24 @@ export function getEpisode(id: number, profileId?: number) {
     container,
     browserPlayable: browserPlayableFor(row.file_path),
     playUrl: `/media/episode/${row.id}`,
+    userRating: getUserRating(pid, 'series', row.series_id),
+    nextEpisode: nextRow
+      ? {
+          id: nextRow.id,
+          seriesId: row.series_id,
+          seriesTitle: row.series_title,
+          season: nextRow.season_number,
+          episode: nextRow.episode_number,
+          title: nextRow.title,
+          overview: nextRow.overview,
+          runtimeMinutes: nextRow.runtime_minutes,
+          watched: Boolean(nextRow.watched),
+          resumePositionSeconds: nextRow.resume_position_seconds ?? 0,
+          container: fastContainer(nextRow.file_path),
+          browserPlayable: fastBrowserPlayable(nextRow.file_path),
+          playUrl: `/media/episode/${nextRow.id}`,
+        }
+      : null,
   };
 }
 

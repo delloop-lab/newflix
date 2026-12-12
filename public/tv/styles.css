@@ -3600,3 +3600,314 @@ html.firetv .nav-download-dot {
     grid-template-columns: 1fr;
   }
 }
+
+/* Search Franchise Collection Banner & Movie Detail Collection Rail */
+.nf-search-collection-banner {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.nf-collection-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  background: rgba(229, 9, 20, 0.16);
+  border: 1px solid rgba(229, 9, 20, 0.42);
+  color: #f8fafc;
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.nf-collection-chip svg {
+  width: 14px;
+  height: 14px;
+  color: #f87171;
+}
+
+.detail-collection-row {
+  margin-top: 28px;
+}
+
+.poster.is-current-collection .poster-frame {
+  border-color: rgba(229, 9, 20, 0.85);
+  box-shadow: 0 0 0 2px rgba(229, 9, 20, 0.35);
+}
+
+.poster-viewing-badge {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  z-index: 3;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(229, 9, 20, 0.9);
+  color: #ffffff;
+  font-size: 0.56rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* Detail Screen Per-Profile Rating Strip ("It's Okay" / "Good" / "Great") */
+.detail-rating-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin-top: 14px;
+}
+
+.detail-rating-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(186, 198, 214, 0.68);
+}
+
+.detail-rating-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rating-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.055);
+  color: rgba(241, 245, 249, 0.86);
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  outline: none;
+  transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.rating-pill svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.rating-pill--great svg {
+  width: 19px;
+}
+
+.rating-pill:hover,
+.rating-pill:focus {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.42);
+  color: #ffffff;
+  transform: scale(1.06);
+}
+
+.rating-pill.is-active {
+  background: #e50914;
+  border-color: #ff4757;
+  color: #ffffff;
+  box-shadow: 0 6px 18px rgba(229, 9, 20, 0.35);
+}
+
+/* End-of-Video Overlay (Rate This Title + Up Next) */
+.player-end-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px;
+  background: rgba(6, 9, 14, 0.88);
+  backdrop-filter: blur(18px);
+}
+
+.player-end-overlay.hidden {
+  display: none;
+}
+
+.player-end-backdrop {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+  opacity: 0.24;
+  filter: blur(22px) scale(1.08);
+  pointer-events: none;
+}
+
+.player-end-card {
+  position: relative;
+  z-index: 2;
+  width: min(740px, 100%);
+  padding: 28px 30px 26px;
+  border-radius: 20px;
+  background: rgba(14, 18, 26, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.72);
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.player-end-kicker {
+  display: inline-block;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #f87171;
+  margin-bottom: 6px;
+}
+
+.player-end-title {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.2;
+}
+
+.player-end-sub {
+  margin: 6px 0 0;
+  font-size: 0.86rem;
+  color: rgba(186, 198, 214, 0.78);
+}
+
+.player-end-ratings {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.end-rate-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 18px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #f1f5f9;
+  font: inherit;
+  cursor: pointer;
+  outline: none;
+  transition: transform 0.16s ease, background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.end-rate-icon {
+  width: 46px;
+  height: 46px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.end-rate-icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+.end-rate-btn--great .end-rate-icon svg {
+  width: 28px;
+  height: 24px;
+}
+
+.end-rate-label {
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.end-rate-btn:hover,
+.end-rate-btn:focus {
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(255, 255, 255, 0.45);
+  transform: scale(1.05);
+}
+
+.end-rate-btn.is-active {
+  background: rgba(229, 9, 20, 0.22);
+  border-color: #e50914;
+  box-shadow: 0 10px 28px rgba(229, 9, 20, 0.32);
+}
+
+.end-rate-btn.is-active .end-rate-icon {
+  background: #e50914;
+  border-color: #ff6b78;
+  color: #ffffff;
+}
+
+.player-end-upnext {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 18px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.player-end-upnext .btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.player-end-upnext-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.player-end-upnext-kicker {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #34d399;
+}
+
+.player-end-upnext-title {
+  font-size: 0.98rem;
+  color: #ffffff;
+}
+
+.player-end-upnext-overview {
+  margin: 2px 0 0;
+  font-size: 0.76rem;
+  color: rgba(186, 198, 214, 0.74);
+  line-height: 1.4;
+}
+
+.player-end-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+@media (max-width: 680px) {
+  .player-end-ratings {
+    grid-template-columns: 1fr;
+  }
+  .player-end-upnext {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

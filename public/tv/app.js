@@ -5,6 +5,7 @@ const playerTitle = document.getElementById('player-title');
 const playerBack = document.getElementById('player-back');
 const playerCc = document.getElementById('player-cc');
 const playerError = document.getElementById('player-error');
+const playerEndOverlay = document.getElementById('player-end-overlay');
 const trailerShell = document.getElementById('trailer-shell');
 const trailerBack = document.getElementById('trailer-back');
 const trailerTitle = document.getElementById('trailer-title');
@@ -2755,8 +2756,22 @@ async function showSearch() {
       }
 
       if ((data.items || []).length > 0) {
+        const matchedCols = Array.isArray(data.matchedCollections) ? data.matchedCollections : [];
+        const collectionBanner = matchedCols.length
+          ? `<div class="nf-search-collection-banner">
+               ${matchedCols
+                 .map(
+                   (col) =>
+                     `<span class="nf-collection-chip">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 6h16v2H4V6zm2-4h12v2H6V2zm14 8H4a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2zm0 10H4v-8h16v8z"/></svg>
+                        <span>${escapeHtml(col.name)} · ${col.count} movies · Release order</span>
+                      </span>`,
+                 )
+                 .join('')}
+             </div>`
+          : '';
         if (resultsEl) {
-          resultsEl.innerHTML = data.items.map((item) => posterButton(item)).join('');
+          resultsEl.innerHTML = collectionBanner + data.items.map((item) => posterButton(item)).join('');
           bindPosterClicks(resultsEl);
         }
         if (suggestionsWrap) suggestionsWrap.hidden = true;
@@ -2879,7 +2894,10 @@ async function showSearch() {
 
 async function playSeries(id, { fromStart = false } = {}) {
   const series = await fetchJson(`/api/tv/series/${id}`);
-  playEpisode(pickSeriesPlayEpisode(series), displayTitle(series.title), { fromStart });
+  playEpisode(pickSeriesPlayEpisode(series), displayTitle(series.title), {
+    fromStart,
+    series,
+  });
 }
 
 function playbackWarning(_item) {
@@ -2892,6 +2910,85 @@ async function setWatched(kind, id, watched) {
     method: 'POST',
     headers: tvHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ watched }),
+  });
+}
+
+const RATING_OPTIONS = [
+  { value: 'okay', label: "It's Okay" },
+  { value: 'good', label: 'Good' },
+  { value: 'great', label: 'Great' },
+];
+
+function ratingThumbSvg(tier) {
+  if (tier === 'okay') {
+    // Clean outline single thumb-up ("It's Okay")
+    return `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M7 10v10H4a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3zm0 0 3.2-6.1A1.6 1.6 0 0 1 13.1 5l-.8 4.2h6.4a2 2 0 0 1 1.95 2.45l-1.4 6A2.2 2.2 0 0 1 17.1 20H7"/></svg>`;
+  }
+  if (tier === 'good') {
+    // Solid filled thumb-up ("Good")
+    return `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M2 21h4V9H2v12zm20-11c0-1.1-.9-2-2-2h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L13.17 1 6.59 7.59C6.22 7.95 6 8.45 6 9v10c0 1.1.9 2 2 2h9c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2z"/></svg>`;
+  }
+  // Netflix-style double thumbs-up ("Great")
+  return `<svg viewBox="0 0 28 24" aria-hidden="true"><path fill="currentColor" opacity="0.62" d="M2 20h3V10H2v10zm13.4-9.8h-4.6l.7-3.4.02-.25c0-.3-.12-.58-.33-.78L10.4 5 5.6 9.8c-.27.27-.43.63-.43 1.04V18c0 .83.67 1.5 1.5 1.5h6.5c.62 0 1.15-.37 1.37-.9l2.22-5.2c.07-.17.1-.35.1-.55v-1.15c0-.83-.67-1.5-1.46-1.5z"/><path fill="currentColor" d="M10.5 21h3.2V10.5h-3.2V21zm15.2-10.3c0-.9-.73-1.65-1.65-1.65h-5.2l.78-3.77.03-.27c0-.34-.14-.65-.36-.88L18.42 3 13 8.42c-.3.3-.5.72-.5 1.18v8.25c0 .9.74 1.65 1.65 1.65h7.42c.68 0 1.27-.42 1.52-1.01l2.5-5.82c.07-.18.11-.38.11-.6v-1.37z"/></svg>`;
+}
+
+async function saveUserRating(kind, id, rating) {
+  const endpoint = kind === 'series' ? `/api/tv/series/${id}/rating` : `/api/tv/movies/${id}/rating`;
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: tvHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ rating }),
+  });
+  if (!res.ok) throw new Error('Could not save rating');
+  return res.json();
+}
+
+function renderDetailRatingStrip(kind, id, currentRating = null) {
+  return `
+    <div class="detail-rating-bar" data-rating-kind="${escapeHtml(kind)}" data-rating-id="${id}" data-current-rating="${escapeHtml(currentRating || '')}" role="group" aria-label="Rate this title">
+      <span class="detail-rating-label">Your Rating</span>
+      <div class="detail-rating-pills">
+        ${RATING_OPTIONS.map(
+          (opt) => `
+          <button
+            type="button"
+            class="rating-pill rating-pill--${opt.value}${currentRating === opt.value ? ' is-active' : ''}"
+            data-rate-value="${opt.value}"
+            aria-pressed="${currentRating === opt.value ? 'true' : 'false'}"
+            tabindex="0"
+          >
+            ${ratingThumbSvg(opt.value)}
+            <span>${escapeHtml(opt.label)}</span>
+          </button>`,
+        ).join('')}
+      </div>
+    </div>`;
+}
+
+function bindRatingContainer(container, { onSaved } = {}) {
+  if (!container) return;
+  const kind = container.dataset.ratingKind === 'series' ? 'series' : 'movie';
+  const id = Number(container.dataset.ratingId);
+  if (!id) return;
+
+  container.querySelectorAll('[data-rate-value]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const value = btn.dataset.rateValue;
+      const current = container.dataset.currentRating || '';
+      const next = current === value ? null : value;
+      container.dataset.currentRating = next || '';
+      container.querySelectorAll('[data-rate-value]').forEach((b) => {
+        const active = b.dataset.rateValue === next;
+        b.classList.toggle('is-active', active);
+        b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+      try {
+        await saveUserRating(kind, id, next);
+        if (typeof onSaved === 'function') onSaved(next);
+      } catch {
+        /* ignore transient errors */
+      }
+    });
   });
 }
 
@@ -3055,6 +3152,7 @@ async function showMovie(id) {
             ${movie.watched ? 'Mark unwatched' : 'Mark watched'}
           </button>
         </div>
+        ${renderDetailRatingStrip('movie', movie.id, movie.userRating || null)}
         <div class="detail-panels ${hasCreditsPanel ? '' : 'detail-panels--single'}">
           ${
             hasCreditsPanel
@@ -3109,7 +3207,36 @@ async function showMovie(id) {
           </div>
         </div>
       </div>
-    </section>`;
+    </section>
+    ${
+      movie.collection && Array.isArray(movie.collection.items) && movie.collection.items.length > 1
+        ? `<section class="row detail-collection-row">
+             <div class="row-heading">
+               <h2 class="row-title">More in ${escapeHtml(movie.collection.name)}</h2>
+               <span class="row-pill row-pill-soft">${movie.collection.items.length} movies · Release order</span>
+             </div>
+             <div class="rail">
+               ${movie.collection.items
+                 .map((item) => {
+                   const isCurrent = item.id === movie.id;
+                   const cardHtml = posterButton(item, { showNewBadge: false });
+                   if (!isCurrent) return cardHtml;
+                   return cardHtml
+                     .replace('class="poster ', 'class="poster is-current-collection ')
+                     .replace('<div class="poster-frame">', '<div class="poster-frame"><span class="poster-viewing-badge">Viewing</span>');
+                 })
+                 .join('')}
+             </div>
+           </section>`
+        : ''
+    }`;
+
+  bindRatingContainer(screen.querySelector('.detail-rating-bar'), {
+    onSaved: (val) => {
+      movie.userRating = val;
+    },
+  });
+  bindPosterClicks(screen);
 
   document.getElementById('detail-back').addEventListener('click', () => {
     void showHome();
@@ -3152,11 +3279,44 @@ function effectiveStartAt(item) {
   return pos;
 }
 
-function playEpisode(episode, seriesTitle, { fromStart = false } = {}) {
+function episodeCode(episode) {
+  if (!episode) return '';
+  return `S${String(episode.season).padStart(2, '0')}E${String(episode.episode).padStart(2, '0')}`;
+}
+
+function findNextEpisodeInSeries(series, currentEpisode) {
+  const episodes = series?.episodes || [];
+  if (!episodes.length || !currentEpisode) return null;
+  const idx = episodes.findIndex((e) => e.id === currentEpisode.id);
+  if (idx >= 0 && idx + 1 < episodes.length) return episodes[idx + 1];
+  return null;
+}
+
+function playEpisode(episode, seriesTitle, { fromStart = false, series = null, nextEpisode = null } = {}) {
   if (!episode) return;
-  const label = `S${String(episode.season).padStart(2, '0')}E${String(episode.episode).padStart(2, '0')} — ${episode.title || seriesTitle || 'Episode'}`;
+  const code = episodeCode(episode);
+  const label = `${code} — ${episode.title || seriesTitle || 'Episode'}`;
+  const resolvedNext = nextEpisode || (series ? findNextEpisodeInSeries(series, episode) : null);
+  const resolvedSeriesId = series?.id || episode.seriesId || null;
+  const resolvedSeriesTitle = displayTitle(series?.title || seriesTitle || episode.seriesTitle || 'TV Series');
   openPlayer(label, episode.playUrl || `/media/episode/${episode.id}`, {
     episodeId: episode.id,
+    seriesId: resolvedSeriesId,
+    seriesTitle: resolvedSeriesTitle,
+    mediaTitle: resolvedSeriesTitle,
+    episodeLabel: `${code}${episode.title ? ` · ${episode.title}` : ''}`,
+    ratingKind: resolvedSeriesId ? 'series' : null,
+    ratingId: resolvedSeriesId,
+    userRating: series?.userRating ?? episode.userRating ?? null,
+    backdropUrl: series?.backdropUrl || episode.backdropUrl || series?.posterUrl || episode.posterUrl || null,
+    nextEpisode: resolvedNext
+      ? {
+          ...resolvedNext,
+          seriesId: resolvedSeriesId,
+          seriesTitle: resolvedSeriesTitle,
+        }
+      : null,
+    series,
     startAt: fromStart ? 0 : effectiveStartAt(episode),
     container: episode.container,
     browserPlayable: episode.browserPlayable,
@@ -3169,6 +3329,8 @@ async function resumeEpisode(id) {
   playEpisode(
     {
       id: episode.id,
+      seriesId: episode.seriesId,
+      seriesTitle: episode.seriesTitle,
       season: episode.season,
       episode: episode.episode,
       title: episode.title,
@@ -3176,8 +3338,12 @@ async function resumeEpisode(id) {
       resumePositionSeconds: episode.resumePositionSeconds,
       container: episode.container,
       browserPlayable: episode.browserPlayable,
+      backdropUrl: episode.backdropUrl,
+      posterUrl: episode.posterUrl,
+      userRating: episode.userRating ?? null,
     },
     episode.seriesTitle,
+    { nextEpisode: episode.nextEpisode || null },
   );
 }
 
@@ -3246,7 +3412,13 @@ async function showSeries(id) {
   stopDownloadRefresh();
   const series = await fetchJson(`/api/tv/series/${id}`);
   const playEpisodeItem = pickSeriesPlayEpisode(series);
-  const playText = playEpisodeItem && resumeLabel(playEpisodeItem) ? resumeLabel(playEpisodeItem) : 'Play';
+  const epCode = episodeCode(playEpisodeItem);
+  const resumeText = playEpisodeItem ? resumeLabel(playEpisodeItem) : '';
+  const playText = playEpisodeItem
+    ? resumeText
+      ? `Resume ${epCode} (${formatClock(effectiveStartAt(playEpisodeItem))})`
+      : `Play ${epCode}`
+    : 'Play';
   const episodeCount = (series.episodes || []).length;
   const listings = renderEpisodeListings(series, playEpisodeItem?.id ?? null);
 
@@ -3278,10 +3450,17 @@ async function showSeries(id) {
             Trailer
           </button>
         </div>
+        ${renderDetailRatingStrip('series', series.id, series.userRating || null)}
         <h2 class="row-title series-episodes-title">Episodes</h2>
         ${listings}
       </div>
     </section>`;
+
+  bindRatingContainer(screen.querySelector('.detail-rating-bar'), {
+    onSaved: (val) => {
+      series.userRating = val;
+    },
+  });
 
   document.getElementById('detail-back').addEventListener('click', () => {
     if (currentNav === 'series') void showSeriesList();
@@ -3289,10 +3468,10 @@ async function showSeries(id) {
     else void showHome();
   });
   document.getElementById('detail-play')?.addEventListener('click', () => {
-    playEpisode(playEpisodeItem, displayTitle(series.title));
+    playEpisode(playEpisodeItem, displayTitle(series.title), { series });
   });
   document.getElementById('detail-play-start')?.addEventListener('click', () => {
-    playEpisode(playEpisodeItem, displayTitle(series.title), { fromStart: true });
+    playEpisode(playEpisodeItem, displayTitle(series.title), { fromStart: true, series });
   });
   document.getElementById('detail-trailer')?.addEventListener('click', (event) => {
     void playTrailerForMedia('series', series.id, displayTitle(series.title), event.currentTarget, series);
@@ -3301,7 +3480,7 @@ async function showSeries(id) {
     button.addEventListener('click', () => {
       const episode = (series.episodes || []).find((item) => String(item.id) === String(button.dataset.playEpisode));
       const fromStart = button.dataset.playFromStart === '1';
-      if (episode) playEpisode(episode, displayTitle(series.title), { fromStart });
+      if (episode) playEpisode(episode, displayTitle(series.title), { fromStart, series });
     });
   });
   screen.querySelectorAll('[data-watched-episode]').forEach((button) => {
@@ -3319,6 +3498,13 @@ async function playMovie(id, movieData, { fromStart = false } = {}) {
   const movie = movieData || (await fetchJson(`/api/tv/movies/${id}`));
   openPlayer(displayTitle(movie.title), movie.playUrl, {
     movieId: movie.id,
+    mediaTitle: displayTitle(movie.title),
+    ratingKind: 'movie',
+    ratingId: movie.id,
+    userRating: movie.userRating ?? null,
+    backdropUrl: movie.backdropUrl || movie.posterUrl || null,
+    nextInCollection: movie.nextInCollection || null,
+    collectionName: movie.collection?.name || movie.collectionName || null,
     startAt: fromStart ? 0 : effectiveStartAt(movie),
     container: movie.container,
     browserPlayable: movie.browserPlayable,
@@ -3452,11 +3638,247 @@ function showPlayerError(message) {
   playerError.classList.remove('hidden');
 }
 
+let activePlaybackContext = null;
+let endCountdownTimer = null;
+let pendingNativePlayback = null;
+
+function isPlayerEndOverlayOpen() {
+  return Boolean(playerEndOverlay && !playerEndOverlay.classList.contains('hidden'));
+}
+
+function clearEndCountdown() {
+  if (endCountdownTimer) {
+    window.clearInterval(endCountdownTimer);
+    endCountdownTimer = null;
+  }
+}
+
+function hidePlayerEndOverlay() {
+  clearEndCountdown();
+  if (!playerEndOverlay) return;
+  playerEndOverlay.classList.add('hidden');
+  playerEndOverlay.setAttribute('aria-hidden', 'true');
+  playerEndOverlay.innerHTML = '';
+}
+
+function showPlayerEndOverlay(ctx, { standalone = false } = {}) {
+  if (!playerEndOverlay || !ctx) return;
+  clearEndCountdown();
+
+  const title = ctx.mediaTitle || ctx.title || 'this video';
+  const kindLabel = ctx.ratingKind === 'series' ? 'TV show' : 'movie';
+  const nextEp = ctx.nextEpisode || null;
+  const nextCol = !nextEp ? ctx.nextInCollection || null : null;
+  const nextCode = nextEp ? episodeCode(nextEp) : '';
+  const hasAutoNext = Boolean(nextEp);
+  let secondsLeft = 10;
+
+  if (standalone && playerShell) {
+    // Fire TV return after native ExoPlayer finishes: show the end-of-video card over a blurred backdrop
+    playerShell.classList.remove('hidden');
+    playerShell.setAttribute('aria-hidden', 'false');
+    playerTitle.textContent = ctx.title || title;
+  }
+
+  playerEndOverlay.innerHTML = `
+    <div class="player-end-backdrop"${ctx.backdropUrl ? ` style="background-image:url('${escapeHtml(ctx.backdropUrl)}')"` : ''}></div>
+    <div class="player-end-card">
+      <div class="player-end-head">
+        <span class="player-end-kicker">${ctx.episodeLabel ? `Finished · ${escapeHtml(ctx.episodeLabel)}` : 'Finished Watching'}</span>
+        <h2 class="player-end-title">How did you rate ${escapeHtml(title)}?</h2>
+        <p class="player-end-sub" id="player-end-rating-status">${
+          ctx.userRating
+            ? `Your rating: ${escapeHtml(RATING_OPTIONS.find((o) => o.value === ctx.userRating)?.label || ctx.userRating)}`
+            : `Tap a rating for this ${kindLabel} — saved for ${escapeHtml(activeProfile?.name || 'your profile')}.`
+        }</p>
+      </div>
+
+      ${
+        ctx.ratingKind && ctx.ratingId
+          ? `<div class="player-end-ratings" data-rating-kind="${escapeHtml(ctx.ratingKind)}" data-rating-id="${ctx.ratingId}" data-current-rating="${escapeHtml(ctx.userRating || '')}" role="group" aria-label="Rate this ${kindLabel}">
+               ${RATING_OPTIONS.map(
+                 (opt) => `
+                 <button
+                   type="button"
+                   class="end-rate-btn end-rate-btn--${opt.value}${ctx.userRating === opt.value ? ' is-active' : ''}"
+                   data-rate-value="${opt.value}"
+                   aria-pressed="${ctx.userRating === opt.value ? 'true' : 'false'}"
+                   tabindex="0"
+                 >
+                   <span class="end-rate-icon">${ratingThumbSvg(opt.value)}</span>
+                   <span class="end-rate-label">${escapeHtml(opt.label)}</span>
+                 </button>`,
+               ).join('')}
+             </div>`
+          : ''
+      }
+
+      ${
+        nextEp
+          ? `<div class="player-end-upnext">
+               <div class="player-end-upnext-copy">
+                 <span class="player-end-upnext-kicker" id="player-end-countdown">Up Next in ${secondsLeft}s</span>
+                 <strong class="player-end-upnext-title">${escapeHtml(nextCode)}${nextEp.title ? ` · ${escapeHtml(nextEp.title)}` : ''}</strong>
+                 ${nextEp.overview ? `<p class="player-end-upnext-overview">${escapeHtml(nextEp.overview.slice(0, 140))}${nextEp.overview.length > 140 ? '…' : ''}</p>` : ''}
+               </div>
+               <button id="player-end-play-next" class="btn btn-primary" type="button" tabindex="0">
+                 <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
+                 Play ${escapeHtml(nextCode)}
+               </button>
+             </div>`
+          : nextCol
+            ? `<div class="player-end-upnext">
+                 <div class="player-end-upnext-copy">
+                   <span class="player-end-upnext-kicker">Next in ${escapeHtml(ctx.collectionName || 'Collection')}</span>
+                   <strong class="player-end-upnext-title">${escapeHtml(displayTitle(nextCol.title))}${nextCol.year ? ` (${nextCol.year})` : ''}</strong>
+                 </div>
+                 <button id="player-end-play-next-movie" class="btn btn-primary" type="button" tabindex="0">
+                   <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
+                   Play Next Movie
+                 </button>
+               </div>`
+            : ''
+      }
+
+      <div class="player-end-footer">
+        ${
+          !standalone
+            ? `<button id="player-end-replay" class="btn btn-secondary" type="button" tabindex="0">
+                 <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z"/></svg>
+                 Replay
+               </button>`
+            : ''
+        }
+        <button id="player-end-done" class="btn btn-secondary" type="button" tabindex="0">Done</button>
+      </div>
+    </div>`;
+
+  playerEndOverlay.classList.remove('hidden');
+  playerEndOverlay.setAttribute('aria-hidden', 'false');
+
+  const statusEl = document.getElementById('player-end-rating-status');
+  const countdownEl = document.getElementById('player-end-countdown');
+
+  const pauseCountdown = () => {
+    if (endCountdownTimer) {
+      clearEndCountdown();
+      if (countdownEl) countdownEl.textContent = 'Up Next';
+    }
+  };
+
+  bindRatingContainer(playerEndOverlay.querySelector('.player-end-ratings'), {
+    onSaved: (val) => {
+      pauseCountdown();
+      ctx.userRating = val;
+      if (statusEl) {
+        const label = RATING_OPTIONS.find((o) => o.value === val)?.label;
+        statusEl.textContent = label ? `Saved: ${label}` : 'Rating cleared.';
+      }
+    },
+  });
+
+  const launchNextEpisode = () => {
+    clearEndCountdown();
+    hidePlayerEndOverlay();
+    if (!nextEp) return;
+    playEpisode(nextEp, ctx.seriesTitle || title, {
+      fromStart: true,
+      series: ctx.series || null,
+    });
+  };
+
+  document.getElementById('player-end-play-next')?.addEventListener('click', launchNextEpisode);
+
+  document.getElementById('player-end-play-next-movie')?.addEventListener('click', () => {
+    clearEndCountdown();
+    hidePlayerEndOverlay();
+    if (nextCol) void playMovie(nextCol.id, null, { fromStart: true });
+  });
+
+  document.getElementById('player-end-replay')?.addEventListener('click', () => {
+    clearEndCountdown();
+    hidePlayerEndOverlay();
+    player.currentTime = 0;
+    void player.play().catch(() => {});
+  });
+
+  document.getElementById('player-end-done')?.addEventListener('click', () => {
+    closePlayer();
+  });
+
+  if (hasAutoNext) {
+    endCountdownTimer = window.setInterval(() => {
+      secondsLeft -= 1;
+      if (countdownEl) countdownEl.textContent = `Up Next in ${Math.max(0, secondsLeft)}s`;
+      if (secondsLeft <= 0) {
+        launchNextEpisode();
+      }
+    }, 1000);
+  }
+
+  const initialFocus =
+    playerEndOverlay.querySelector('.end-rate-btn--good') ||
+    document.getElementById('player-end-play-next') ||
+    document.getElementById('player-end-done');
+  initialFocus?.focus({ preventScroll: true });
+}
+
+// Fire TV native ExoPlayer return hook: if the user finished watching a movie/episode
+// in ExoPlayer and returned to Newflix, prompt for rating + Up Next seamlessly.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !pendingNativePlayback) return;
+  const ctx = pendingNativePlayback;
+  pendingNativePlayback = null;
+  if (Date.now() - ctx.startedAt < 10_000) return;
+  void (async () => {
+    try {
+      if (ctx.movieId) {
+        const fresh = await fetchJson(`/api/tv/movies/${ctx.movieId}`);
+        if (fresh?.watched) {
+          showPlayerEndOverlay(
+            {
+              ...ctx,
+              userRating: fresh.userRating ?? ctx.userRating,
+              nextInCollection: fresh.nextInCollection ?? ctx.nextInCollection,
+            },
+            { standalone: true },
+          );
+        }
+      } else if (ctx.episodeId) {
+        const fresh = await fetchJson(`/api/tv/episodes/${ctx.episodeId}`);
+        if (fresh?.watched) {
+          showPlayerEndOverlay(
+            {
+              ...ctx,
+              userRating: fresh.userRating ?? ctx.userRating,
+              nextEpisode: fresh.nextEpisode ?? ctx.nextEpisode,
+            },
+            { standalone: true },
+          );
+        }
+      }
+    } catch {
+      /* ignore transient refresh errors */
+    }
+  })();
+});
+
 function openPlayer(title, src, options = {}) {
+  hidePlayerEndOverlay();
+  activePlaybackContext = {
+    title,
+    src,
+    ...options,
+  };
+
   // Fire TV native app: hand off to ExoPlayer so MKV plays reliably.
   if (window.NewflixNative && typeof window.NewflixNative.play === 'function') {
     const kind = options.episodeId ? 'episode' : 'movie';
     const id = options.episodeId || options.movieId || 0;
+    pendingNativePlayback = {
+      ...activePlaybackContext,
+      startedAt: Date.now(),
+    };
     window.NewflixNative.play(
       String(title || ''),
       String(src || ''),
@@ -3503,6 +3925,24 @@ function openPlayer(title, src, options = {}) {
     : options.episodeId
       ? `/api/tv/episodes/${options.episodeId}/progress`
       : null;
+
+  player.onended = () => {
+    if (progressUrl) {
+      const dur = Math.floor(player.duration || 0);
+      void fetch(progressUrl, {
+        method: 'POST',
+        headers: tvHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          positionSeconds: dur > 0 ? dur : Math.floor(player.currentTime || 0),
+          durationSeconds: dur,
+        }),
+      });
+    }
+    if (activePlaybackContext) {
+      showPlayerEndOverlay(activePlaybackContext);
+    }
+  };
+
   if (progressUrl) {
     progressTimer = setInterval(() => {
       if (player.paused || Number.isNaN(player.currentTime)) return;
@@ -3528,6 +3968,9 @@ function pathExt(src) {
 
 function closePlayer() {
   if (progressTimer) clearInterval(progressTimer);
+  hidePlayerEndOverlay();
+  activePlaybackContext = null;
+  player.onended = null;
   player.pause();
   clearSubtitleTracks();
   player.removeAttribute('src');
@@ -3627,6 +4070,11 @@ playerCc?.addEventListener('click', () => {
 });
 
 function listFocusables() {
+  if (isPlayerEndOverlayOpen() && playerEndOverlay) {
+    return [...playerEndOverlay.querySelectorAll('button, [tabindex="0"]')].filter(
+      (node) => !node.disabled && node.offsetParent !== null,
+    );
+  }
   if (isTrailerOpen() && trailerShell) {
     return [...trailerShell.querySelectorAll('button, [tabindex="0"]')].filter(
       (node) => !node.disabled && node.offsetParent !== null,
