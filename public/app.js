@@ -1681,6 +1681,27 @@ el('series-health-btn')?.addEventListener('click', () => {
   void runMediaHealthScan({ switchToStatus: true });
 });
 
+el('sync-dates-btn')?.addEventListener('click', async () => {
+  const btn = el('sync-dates-btn');
+  const status = el('sync-dates-status');
+  if (btn) btn.disabled = true;
+  if (status) status.textContent = 'Reading file timestamps from disk…';
+  try {
+    const response = await fetch('/api/library/sync-dates', { method: 'POST' });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || 'Timestamp sync failed');
+    const secs = ((payload.durationMs || 0) / 1000).toFixed(1);
+    if (status) {
+      status.textContent = `Synced ${payload.updatedMovies} movie(s) and ${payload.updatedEpisodes} episode(s) in ${secs}s — ${payload.freshWithinWindow} added within last ${payload.windowDays} days.`;
+    }
+    await refresh();
+  } catch (error) {
+    if (status) status.textContent = error instanceof Error ? error.message : String(error);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
 el('movie-search')?.addEventListener('input', () => {
   if (latest) renderLibrary(latest);
 });

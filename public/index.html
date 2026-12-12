@@ -4,8 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Newflix Admin</title>
-    <link rel="stylesheet" href="/styles.css?v=20261212h" />
-    <link rel="stylesheet" href="/glass-buttons.css?v=20261212h" />
+    <link rel="stylesheet" href="/styles.css?v=20261212i" />
+    <link rel="stylesheet" href="/glass-buttons.css?v=20261212i" />
   </head>
   <body>
     <div class="app">
@@ -371,6 +371,16 @@
             <div id="media-health-list" class="list"></div>
           </div>
           <div class="card">
+            <h2>Catalog added dates</h2>
+            <p class="muted">
+              Syncs each movie and episode&apos;s added date from its actual file timestamp on disk so older NAS archive titles settle into the back catalog instead of flooding <strong>New Releases</strong>.
+            </p>
+            <div class="queue-toolbar" style="margin-bottom: 0;">
+              <button id="sync-dates-btn" type="button" class="btn-secondary">Sync Added Dates from File Timestamps</button>
+              <span id="sync-dates-status" class="muted"></span>
+            </div>
+          </div>
+          <div class="card">
             <h2>Tools and database</h2>
             <div id="system-tools" class="list"></div>
           </div>
@@ -390,6 +400,6 @@
         <div id="modal-body"></div>
       </div>
     </div>
-    <script src="/app.js?v=20261212h"></script>
+    <script src="/app.js?v=20261212i"></script>
   </body>
 </html>

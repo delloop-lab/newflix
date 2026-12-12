@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS movies (
   resume_position_seconds REAL NOT NULL DEFAULT 0,
   date_added TEXT NOT NULL DEFAULT (datetime('now')),
   date_modified TEXT,
+  import_source TEXT NOT NULL DEFAULT 'download',
   identified INTEGER NOT NULL DEFAULT 0,
   notes TEXT
 );
@@ -65,6 +66,7 @@ CREATE TABLE IF NOT EXISTS episodes (
   watched INTEGER NOT NULL DEFAULT 0,
   resume_position_seconds REAL NOT NULL DEFAULT 0,
   date_added TEXT NOT NULL DEFAULT (datetime('now')),
+  import_source TEXT NOT NULL DEFAULT 'download',
   UNIQUE(series_id, season_number, episode_number, file_path)
 );
 

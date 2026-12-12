@@ -70,6 +70,16 @@ function seedDefaults(database: Database.Database, paths: AppPaths): void {
       database.exec(`UPDATE profiles SET avatar = 'preset:classic' WHERE avatar IS NULL`);
     }
 
+    // Ensure import_source column exists on movies and episodes for existing SQLite databases.
+    const movieCols = database.prepare(`PRAGMA table_info(movies)`).all() as Array<{ name: string }>;
+    if (!movieCols.some((c) => c.name === 'import_source')) {
+      database.exec(`ALTER TABLE movies ADD COLUMN import_source TEXT NOT NULL DEFAULT 'download'`);
+    }
+    const episodeCols = database.prepare(`PRAGMA table_info(episodes)`).all() as Array<{ name: string }>;
+    if (!episodeCols.some((c) => c.name === 'import_source')) {
+      database.exec(`ALTER TABLE episodes ADD COLUMN import_source TEXT NOT NULL DEFAULT 'download'`);
+    }
+
     // Ensure at least one default user profile exists and migrate legacy watch progress once.
     const profileCount = (
       database.prepare('SELECT COUNT(*) AS count FROM profiles').get() as { count: number }

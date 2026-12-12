@@ -738,7 +738,8 @@ function posterButton(item, { showNewBadge = false, layout = 'poster' } = {}) {
             </button>`;
 }
 
-function categoryBarMarkup(title, genres, selectedGenre = 'all') {
+function categoryBarMarkup(title, genres, selectedGenre = 'all', options = {}) {
+  const { totalCount = null, sort = null, showSearchJump = false } = options;
   const activeLabel = selectedGenre && selectedGenre !== 'all' ? selectedGenre : 'Genres';
   const hasGenres = genres.length > 0;
   const allOptions = [
@@ -748,6 +749,23 @@ function categoryBarMarkup(title, genres, selectedGenre = 'all') {
         `<button class="genre-option${selectedGenre === genre ? ' is-active' : ''}" type="button" data-genre-value="${escapeHtml(genre)}" tabindex="0">${escapeHtml(genre)}</button>`,
     ),
   ].join('');
+  const sortPills = sort
+    ? `<div class="category-sort-pills" role="group" aria-label="Sort movies">
+         <button class="category-pill${sort === 'alpha' ? ' is-active' : ''}" type="button" data-sort="alpha" tabindex="0">A–Z</button>
+         <button class="category-pill${sort === 'recent' ? ' is-active' : ''}" type="button" data-sort="recent" tabindex="0">Newest</button>
+         <button class="category-pill${sort === 'rating' ? ' is-active' : ''}" type="button" data-sort="rating" tabindex="0">Top Rated</button>
+       </div>`
+    : '';
+  const countChip =
+    typeof totalCount === 'number' && totalCount > 0
+      ? `<span class="category-count">${totalCount.toLocaleString()} ${totalCount === 1 ? 'title' : 'titles'}</span>`
+      : '';
+  const searchJump = showSearchJump
+    ? `<button id="category-search-jump" class="category-pill category-pill--search" type="button" tabindex="0">
+         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-3.5-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+         <span>Search</span>
+       </button>`
+    : '';
   return `
     <div class="category-bar">
       <h1>${escapeHtml(title)}</h1>
@@ -777,6 +795,9 @@ function categoryBarMarkup(title, genres, selectedGenre = 'all') {
             </div>`
           : ''
       }
+      ${sortPills}
+      ${searchJump}
+      ${countChip}
     </div>`;
 }
 
@@ -1036,7 +1057,10 @@ async function openProfileGate({ allowCancel = false, skipReload = false } = {})
 }
 
 function bindPosterClicks(root) {
+  if (!root) return;
   root.querySelectorAll('[data-open-type]').forEach((button) => {
+    if (button.dataset.clickBound) return;
+    button.dataset.clickBound = '1';
     button.addEventListener('click', () => {
       const type = button.dataset.openType;
       const id = Number(button.dataset.openId);
@@ -1047,6 +1071,8 @@ function bindPosterClicks(root) {
   });
 
   root.querySelectorAll('[data-download-id]').forEach((button) => {
+    if (button.dataset.clickBound) return;
+    button.dataset.clickBound = '1';
     button.addEventListener('click', () => {
       button.classList.add('is-nudge');
       window.setTimeout(() => button.classList.remove('is-nudge'), 450);
@@ -1106,24 +1132,102 @@ function pickFeaturedItem(items) {
   return ready.find((item) => item.backdropUrl) || ready[0] || null;
 }
 
-function renderCategoryPage({ nav, title, items, selectedGenre = 'all', emptyText }) {
+let categoryScrollObserver = null;
+
+function sortCategoryItems(items, sort = 'alpha') {
+  const downloading = items.filter((item) => item.isDownloading);
+  const rest = items.filter((item) => !item.isDownloading);
+  if (sort === 'recent') {
+    rest.sort((a, b) => {
+      const aTime = Date.parse(String(a.dateAdded || '').replace(' ', 'T') + 'Z') || 0;
+      const bTime = Date.parse(String(b.dateAdded || '').replace(' ', 'T') + 'Z') || 0;
+      return bTime - aTime || displayTitle(a.title).localeCompare(displayTitle(b.title));
+    });
+  } else if (sort === 'rating') {
+    rest.sort(
+      (a, b) =>
+        (Number(b.rating) || 0) - (Number(a.rating) || 0) ||
+        displayTitle(a.title).localeCompare(displayTitle(b.title)),
+    );
+  } else {
+    rest.sort((a, b) =>
+      displayTitle(a.title).replace(/^(The|A|An)\s+/i, '').localeCompare(
+        displayTitle(b.title).replace(/^(The|A|An)\s+/i, ''),
+      ),
+    );
+  }
+  return [...downloading, ...rest];
+}
+
+function renderCategoryPage({ nav, title, items, selectedGenre = 'all', sort = null, emptyText }) {
+  if (categoryScrollObserver) {
+    categoryScrollObserver.disconnect();
+    categoryScrollObserver = null;
+  }
   const genres = collectGenres(items);
-  const filtered = filterByGenre(items, selectedGenre);
+  const sorted = sort ? sortCategoryItems(items, sort) : items;
+  const filtered = filterByGenre(sorted, selectedGenre);
   const featured = pickFeaturedItem(filtered);
   const gridItems = filtered.filter((item) => !(featured && item.type === featured.type && item.id === featured.id));
 
+  const CHUNK_SIZE = 72;
+  let renderedCount = Math.min(CHUNK_SIZE, gridItems.length);
+
   screen.innerHTML = `
-    ${categoryBarMarkup(title, genres, selectedGenre)}
+    ${categoryBarMarkup(title, genres, selectedGenre, {
+      totalCount: filtered.length,
+      sort,
+      showSearchJump: nav === 'movies' || nav === 'series',
+    })}
     ${featured ? renderHero(featured) : ''}
     <div class="grid" id="category-grid">
       ${
-        gridItems.length
-          ? gridItems.map((item) => posterButton(item)).join('')
+        renderedCount > 0
+          ? gridItems.slice(0, renderedCount).map((item) => posterButton(item)).join('')
           : filtered.length
             ? ''
             : `<div class="empty">${escapeHtml(emptyText)}</div>`
       }
+    </div>
+    <div id="category-load-more-wrap" class="category-load-more" ${renderedCount < gridItems.length ? '' : 'hidden'}>
+      <button id="category-load-more-btn" class="btn btn-secondary" type="button" tabindex="0">
+        Show more (${renderedCount.toLocaleString()} of ${gridItems.length.toLocaleString()})
+      </button>
     </div>`;
+
+  const gridEl = document.getElementById('category-grid');
+  const loadWrap = document.getElementById('category-load-more-wrap');
+  const loadBtn = document.getElementById('category-load-more-btn');
+
+  const appendNextChunk = () => {
+    if (!gridEl || renderedCount >= gridItems.length) return;
+    const nextEnd = Math.min(gridItems.length, renderedCount + CHUNK_SIZE);
+    const slice = gridItems.slice(renderedCount, nextEnd);
+    gridEl.insertAdjacentHTML('beforeend', slice.map((item) => posterButton(item)).join(''));
+    bindPosterClicks(gridEl);
+    renderedCount = nextEnd;
+    if (loadBtn) {
+      loadBtn.textContent = `Show more (${renderedCount.toLocaleString()} of ${gridItems.length.toLocaleString()})`;
+    }
+    if (renderedCount >= gridItems.length) {
+      if (loadWrap) loadWrap.hidden = true;
+      if (categoryScrollObserver) {
+        categoryScrollObserver.disconnect();
+        categoryScrollObserver = null;
+      }
+    }
+  };
+
+  loadBtn?.addEventListener('click', appendNextChunk);
+  if (loadWrap && renderedCount < gridItems.length && 'IntersectionObserver' in window) {
+    categoryScrollObserver = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) appendNextChunk();
+      },
+      { rootMargin: '420px 0px' },
+    );
+    categoryScrollObserver.observe(loadWrap);
+  }
 
   bindHeroActions(screen);
   bindGenrePicker((selected) => {
@@ -1132,9 +1236,31 @@ function renderCategoryPage({ nav, title, items, selectedGenre = 'all', emptyTex
       title,
       items,
       selectedGenre: selected,
+      sort,
       emptyText,
     });
   });
+
+  screen.querySelectorAll('.category-sort-pills [data-sort]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextSort = btn.dataset.sort || 'alpha';
+      if (nextSort === sort) return;
+      renderCategoryPage({
+        nav,
+        title,
+        items,
+        selectedGenre,
+        sort: nextSort,
+        emptyText,
+      });
+    });
+  });
+
+  document.getElementById('category-search-jump')?.addEventListener('click', () => {
+    searchState.type = nav === 'series' ? 'series' : nav === 'movies' ? 'movie' : 'all';
+    void showSearch();
+  });
+
   setActiveNav(nav);
   focusFirst();
 }
@@ -1755,6 +1881,7 @@ async function showMovies() {
     nav: 'movies',
     title: 'Movies',
     items,
+    sort: 'alpha',
     emptyText: 'No movies in the catalogue yet.',
   });
   if ((data.downloading || []).length) {
@@ -1853,35 +1980,380 @@ async function showNewPopular() {
   renderNewPopularPage(newRow?.items || []);
 }
 
+const RECENT_SEARCHES_KEY = 'newflix.tv.recentSearches';
+const searchState = {
+  query: '',
+  type: 'all',
+  genre: 'all',
+  decade: 'all',
+};
+
+function loadRecentSearches() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(RECENT_SEARCHES_KEY) || '[]');
+    return Array.isArray(raw) ? raw.filter((x) => typeof x === 'string' && x.trim()).slice(0, 6) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentSearch(term) {
+  const clean = String(term || '').trim();
+  if (clean.length < 2) return;
+  const list = loadRecentSearches().filter((x) => x.toLowerCase() !== clean.toLowerCase());
+  list.unshift(clean);
+  try {
+    localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(list.slice(0, 6)));
+  } catch {
+    /* ignore storage quota */
+  }
+}
+
+function decadeLabel(code) {
+  if (code === 'classic') return 'Pre-1990';
+  return code;
+}
+
+const NETFLIX_KBD_KEYS = [
+  'a', 'b', 'c', 'd', 'e', 'f',
+  'g', 'h', 'i', 'j', 'k', 'l',
+  'm', 'n', 'o', 'p', 'q', 'r',
+  's', 't', 'u', 'v', 'w', 'x',
+  'y', 'z', '1', '2', '3', '4',
+  '5', '6', '7', '8', '9', '0',
+];
+
 async function showSearch() {
+  stopDownloadRefresh();
   setActiveNav('search');
+
+  const kbdKeysHtml = NETFLIX_KBD_KEYS.map(
+    (ch) => `<button class="nf-kbd-key" type="button" data-kbd-char="${ch}" tabindex="0">${ch}</button>`,
+  ).join('');
+
   screen.innerHTML = `
-    <h1 class="row-title">Search</h1>
-    <div class="search-box">
-      <input id="search-input" type="search" placeholder="Search movies and series" tabindex="0" />
-    </div>
-    <div id="search-results" class="grid"></div>`;
+    <div class="nf-search-layout">
+      <aside class="nf-search-sidebar" aria-label="Search controls">
+        <div class="nf-search-input-wrap">
+          <svg class="nf-search-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/>
+            <path d="M20 20l-3.5-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+          <input
+            id="search-input"
+            type="text"
+            value="${escapeHtml(searchState.query)}"
+            placeholder="Title, genre, year…"
+            autocomplete="off"
+            spellcheck="false"
+            tabindex="0"
+          />
+          <button id="search-clear-btn" class="nf-search-clear" type="button" aria-label="Clear search" tabindex="0"${searchState.query ? '' : ' hidden'}>×</button>
+        </div>
+
+        <div class="nf-kbd" role="group" aria-label="On-screen keyboard">
+          <div class="nf-kbd-actions">
+            <button class="nf-kbd-key nf-kbd-key--wide" type="button" data-kbd-action="space" tabindex="0">Space</button>
+            <button class="nf-kbd-key nf-kbd-key--med" type="button" data-kbd-action="backspace" tabindex="0" aria-label="Backspace">⌫</button>
+            <button class="nf-kbd-key nf-kbd-key--clear" type="button" data-kbd-action="clear" tabindex="0">Clear</button>
+          </div>
+          <div class="nf-kbd-grid">${kbdKeysHtml}</div>
+        </div>
+
+        <div class="nf-search-types" role="group" aria-label="Filter by type">
+          <button class="nf-chip${searchState.type === 'all' ? ' is-active' : ''}" type="button" data-search-type="all" tabindex="0">All</button>
+          <button class="nf-chip${searchState.type === 'movie' ? ' is-active' : ''}" type="button" data-search-type="movie" tabindex="0">Movies</button>
+          <button class="nf-chip${searchState.type === 'series' ? ' is-active' : ''}" type="button" data-search-type="series" tabindex="0">TV Shows</button>
+        </div>
+
+        <div id="nf-recent-wrap" class="nf-recent-wrap" hidden>
+          <div class="nf-recent-head">
+            <span>Recent searches</span>
+            <button id="nf-recent-clear" class="nf-link-btn" type="button" tabindex="0">Clear</button>
+          </div>
+          <div id="nf-recent-list" class="nf-recent-list"></div>
+        </div>
+      </aside>
+
+      <section class="nf-search-results-col">
+        <div id="nf-search-facets" class="nf-search-facets"></div>
+        <div class="nf-search-results-head">
+          <h1 id="nf-search-heading" class="nf-search-heading">Search</h1>
+          <span id="nf-search-count" class="nf-search-count"></span>
+        </div>
+        <div id="search-results" class="nf-search-grid"></div>
+        <div id="nf-search-suggestions-wrap" hidden>
+          <h2 class="nf-suggestions-title">You might also like</h2>
+          <div id="nf-search-suggestions" class="nf-search-grid"></div>
+        </div>
+      </section>
+    </div>`;
 
   const input = document.getElementById('search-input');
-  const results = document.getElementById('search-results');
-  input.focus();
+  const clearBtn = document.getElementById('search-clear-btn');
+  const facetsEl = document.getElementById('nf-search-facets');
+  const headingEl = document.getElementById('nf-search-heading');
+  const countEl = document.getElementById('nf-search-count');
+  const resultsEl = document.getElementById('search-results');
+  const suggestionsWrap = document.getElementById('nf-search-suggestions-wrap');
+  const suggestionsEl = document.getElementById('nf-search-suggestions');
+  const recentWrap = document.getElementById('nf-recent-wrap');
+  const recentList = document.getElementById('nf-recent-list');
 
-  let timer = null;
-  input.addEventListener('input', () => {
-    clearTimeout(timer);
-    timer = setTimeout(async () => {
-      const q = input.value.trim();
-      if (!q) {
-        results.innerHTML = '';
+  let requestSeq = 0;
+  let debounceTimer = null;
+
+  const renderRecents = () => {
+    const recents = loadRecentSearches();
+    if (!recentWrap || !recentList) return;
+    if (!recents.length) {
+      recentWrap.hidden = true;
+      recentList.innerHTML = '';
+      return;
+    }
+    recentWrap.hidden = false;
+    recentList.innerHTML = recents
+      .map(
+        (term) =>
+          `<button class="nf-recent-chip" type="button" data-recent-term="${escapeHtml(term)}" tabindex="0">${escapeHtml(term)}</button>`,
+      )
+      .join('');
+    recentList.querySelectorAll('[data-recent-term]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        searchState.query = btn.dataset.recentTerm || '';
+        if (input) input.value = searchState.query;
+        syncClearBtn();
+        void executeSearch();
+      });
+    });
+  };
+
+  const syncClearBtn = () => {
+    if (clearBtn) clearBtn.hidden = !searchState.query;
+  };
+
+  const renderFacets = (genres = [], decades = []) => {
+    if (!facetsEl) return;
+    const genrePills = [
+      `<button class="nf-facet-pill${searchState.genre === 'all' ? ' is-active' : ''}" type="button" data-facet-genre="all" tabindex="0">All Genres</button>`,
+      ...genres.map(
+        (g) =>
+          `<button class="nf-facet-pill${searchState.genre.toLowerCase() === g.name.toLowerCase() ? ' is-active' : ''}" type="button" data-facet-genre="${escapeHtml(g.name)}" tabindex="0">${escapeHtml(g.name)} <span class="nf-facet-count">${g.count}</span></button>`,
+      ),
+    ].join('');
+
+    const decadePills = decades.length
+      ? [
+          `<button class="nf-facet-pill nf-facet-pill--era${searchState.decade === 'all' ? ' is-active' : ''}" type="button" data-facet-decade="all" tabindex="0">Any Era</button>`,
+          ...decades.map(
+            (d) =>
+              `<button class="nf-facet-pill nf-facet-pill--era${searchState.decade === d ? ' is-active' : ''}" type="button" data-facet-decade="${escapeHtml(d)}" tabindex="0">${escapeHtml(decadeLabel(d))}</button>`,
+          ),
+        ].join('')
+      : '';
+
+    facetsEl.innerHTML = `
+      <div class="nf-facet-row" role="group" aria-label="Browse by genre">${genrePills}</div>
+      ${decadePills ? `<div class="nf-facet-row nf-facet-row--era" role="group" aria-label="Browse by decade">${decadePills}</div>` : ''}`;
+
+    facetsEl.querySelectorAll('[data-facet-genre]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.facetGenre || 'all';
+        searchState.genre = searchState.genre === next && next !== 'all' ? 'all' : next;
+        void executeSearch();
+      });
+    });
+    facetsEl.querySelectorAll('[data-facet-decade]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.facetDecade || 'all';
+        searchState.decade = searchState.decade === next && next !== 'all' ? 'all' : next;
+        void executeSearch();
+      });
+    });
+  };
+
+  const executeSearch = async ({ saveHistory = false } = {}) => {
+    const seq = ++requestSeq;
+    const params = new URLSearchParams();
+    if (searchState.query.trim()) params.set('q', searchState.query.trim());
+    if (searchState.type !== 'all') params.set('type', searchState.type);
+    if (searchState.genre !== 'all') params.set('genre', searchState.genre);
+    if (searchState.decade !== 'all') params.set('decade', searchState.decade);
+
+    try {
+      const data = await fetchJson(`/api/tv/search?${params.toString()}`);
+      if (seq !== requestSeq || currentNav !== 'search') return;
+
+      renderFacets(data.genres || [], data.decades || []);
+
+      const hasActiveFilters = Boolean(
+        searchState.query.trim() ||
+          searchState.type !== 'all' ||
+          searchState.genre !== 'all' ||
+          searchState.decade !== 'all',
+      );
+
+      if (!hasActiveFilters) {
+        const movieCount = data.totalLibrary?.movies ?? 0;
+        const seriesCount = data.totalLibrary?.series ?? 0;
+        if (headingEl) headingEl.textContent = 'Popular & Recently Added';
+        if (countEl) {
+          countEl.textContent = `${movieCount.toLocaleString()} ${movieCount === 1 ? 'movie' : 'movies'} · ${seriesCount.toLocaleString()} ${seriesCount === 1 ? 'show' : 'shows'}`;
+        }
+        const picks = data.suggestions || [];
+        if (resultsEl) {
+          resultsEl.innerHTML = picks.length
+            ? picks.map((item) => posterButton(item)).join('')
+            : '<div class="empty">Your library is empty.</div>';
+          bindPosterClicks(resultsEl);
+        }
+        if (suggestionsWrap) suggestionsWrap.hidden = true;
         return;
       }
-      const data = await fetchJson(`/api/tv/search?q=${encodeURIComponent(q)}`);
-      results.innerHTML = data.items.length
-        ? data.items.map(posterButton).join('')
-        : '<div class="empty">No matches</div>';
-      bindPosterClicks(results);
-    }, 200);
+
+      if (saveHistory && searchState.query.trim().length >= 2) {
+        saveRecentSearch(searchState.query.trim());
+        renderRecents();
+      }
+
+      const labelParts = [];
+      if (searchState.query.trim()) labelParts.push(`"${searchState.query.trim()}"`);
+      if (searchState.genre !== 'all') labelParts.push(searchState.genre);
+      if (searchState.decade !== 'all') labelParts.push(decadeLabel(searchState.decade));
+      if (searchState.type === 'movie') labelParts.push('Movies');
+      if (searchState.type === 'series') labelParts.push('TV Shows');
+
+      if (headingEl) headingEl.textContent = `Results for ${labelParts.join(' · ')}`;
+      const total = data.totalMatches ?? (data.items || []).length;
+      if (countEl) {
+        const shown = (data.items || []).length;
+        countEl.textContent =
+          total > shown
+            ? `Showing top ${shown} of ${total.toLocaleString()} matches`
+            : `${total.toLocaleString()} ${total === 1 ? 'match' : 'matches'}`;
+      }
+
+      if ((data.items || []).length > 0) {
+        if (resultsEl) {
+          resultsEl.innerHTML = data.items.map((item) => posterButton(item)).join('');
+          bindPosterClicks(resultsEl);
+        }
+        if (suggestionsWrap) suggestionsWrap.hidden = true;
+      } else {
+        if (resultsEl) {
+          resultsEl.innerHTML = `<div class="nf-search-empty">No matches for ${escapeHtml(labelParts.join(' · '))}. Try a different spelling, year, or genre.</div>`;
+        }
+        const fallback = data.suggestions || [];
+        if (suggestionsWrap && suggestionsEl && fallback.length) {
+          suggestionsWrap.hidden = false;
+          suggestionsEl.innerHTML = fallback.slice(0, 12).map((item) => posterButton(item)).join('');
+          bindPosterClicks(suggestionsEl);
+        } else if (suggestionsWrap) {
+          suggestionsWrap.hidden = true;
+        }
+      }
+    } catch (error) {
+      if (resultsEl) {
+        resultsEl.innerHTML = `<div class="empty">Search failed: ${escapeHtml(error.message)}</div>`;
+      }
+    }
+  };
+
+  const scheduleSearch = (saveHistory = false) => {
+    clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => {
+      void executeSearch({ saveHistory });
+    }, 140);
+  };
+
+  input?.addEventListener('input', () => {
+    searchState.query = input.value;
+    syncClearBtn();
+    scheduleSearch(false);
   });
+
+  input?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      clearTimeout(debounceTimer);
+      void executeSearch({ saveHistory: true });
+      const firstResult = resultsEl?.querySelector('.poster');
+      if (firstResult) firstResult.focus();
+    }
+  });
+
+  clearBtn?.addEventListener('click', () => {
+    searchState.query = '';
+    if (input) {
+      input.value = '';
+      input.focus();
+    }
+    syncClearBtn();
+    void executeSearch();
+  });
+
+  screen.querySelectorAll('[data-kbd-char]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      searchState.query = `${searchState.query}${btn.dataset.kbdChar || ''}`;
+      if (input) input.value = searchState.query;
+      syncClearBtn();
+      scheduleSearch(false);
+    });
+  });
+
+  screen.querySelectorAll('[data-kbd-action]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const action = btn.dataset.kbdAction;
+      if (action === 'space') {
+        if (searchState.query && !searchState.query.endsWith(' ')) {
+          searchState.query = `${searchState.query} `;
+        }
+      } else if (action === 'backspace') {
+        searchState.query = searchState.query.slice(0, -1);
+      } else if (action === 'clear') {
+        searchState.query = '';
+        searchState.genre = 'all';
+        searchState.decade = 'all';
+      }
+      if (input) input.value = searchState.query;
+      syncClearBtn();
+      scheduleSearch(false);
+    });
+  });
+
+  screen.querySelectorAll('[data-search-type]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      searchState.type = btn.dataset.searchType || 'all';
+      screen.querySelectorAll('[data-search-type]').forEach((b) => {
+        b.classList.toggle('is-active', b.dataset.searchType === searchState.type);
+      });
+      void executeSearch();
+    });
+  });
+
+  document.getElementById('nf-recent-clear')?.addEventListener('click', () => {
+    try {
+      localStorage.removeItem(RECENT_SEARCHES_KEY);
+    } catch {
+      /* ignore */
+    }
+    renderRecents();
+  });
+
+  // Save search term into Recent Searches whenever the user opens a search result
+  resultsEl?.addEventListener('click', () => {
+    if (searchState.query.trim().length >= 2) {
+      saveRecentSearch(searchState.query.trim());
+    }
+  });
+
+  renderRecents();
+  await executeSearch();
+  if (document.documentElement.classList.contains('firetv')) {
+    screen.querySelector('.nf-kbd-key')?.focus({ preventScroll: true });
+  } else {
+    input?.focus({ preventScroll: true });
+  }
 }
 
 async function playSeries(id, { fromStart = false } = {}) {
@@ -2781,8 +3253,31 @@ document.addEventListener('keydown', (event) => {
     return;
   }
 
+  if (
+    event.key === '/' &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    playerShell.classList.contains('hidden') &&
+    !isTrailerOpen() &&
+    !isProfileGateOpen() &&
+    !(document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName))
+  ) {
+    event.preventDefault();
+    void showSearch();
+    return;
+  }
+
   if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
   if (!playerShell.classList.contains('hidden')) return;
+
+  // Let left/right arrows move the text cursor naturally inside search/text inputs
+  if (
+    document.activeElement instanceof HTMLInputElement &&
+    (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
+  ) {
+    return;
+  }
 
   const current = document.activeElement;
   if (!(current instanceof HTMLElement) || !listFocusables().includes(current)) {

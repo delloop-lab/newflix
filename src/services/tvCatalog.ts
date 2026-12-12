@@ -9,6 +9,13 @@ import {
   probeMediaFile,
   resolvePlayablePath,
 } from './mediaCompat.js';
+import {
+  HERO_NEW_WINDOW_DAYS,
+  NEW_RELEASES_LIMIT,
+  isInArchiveFolder,
+  isItemNew,
+  parseSqliteDateMs,
+} from './freshness.js';
 
 type MovieRow = {
   id: number;
@@ -27,6 +34,7 @@ type MovieRow = {
   file_path: string;
   duration_seconds: number | null;
   container?: string | null;
+  import_source?: string | null;
 };
 
 type SeriesRow = {
@@ -56,13 +64,6 @@ function artworkUrl(artworkPath: string | null | undefined): string | null {
   return `/artwork/${encodeURIComponent(path.basename(artworkPath))}`;
 }
 
-function isFresh(dateAdded: string | null | undefined, withinDays = 7): boolean {
-  if (!dateAdded) return false;
-  const added = Date.parse(dateAdded.replace(' ', 'T') + 'Z');
-  if (Number.isNaN(added)) return false;
-  return Date.now() - added <= withinDays * 24 * 60 * 60 * 1000;
-}
-
 /** Pure DB/extension check — ZERO filesystem or ffprobe calls (safe for 1,000+ NAS catalog lists). */
 function fastContainer(filePath: string, container?: string | null): string {
   const fromDb = String(container || '').trim().toLowerCase();
@@ -90,8 +91,9 @@ function browserPlayableFor(filePath: string, _container?: string | null): boole
   return false;
 }
 
-function mapMovie(movie: MovieRow) {
+function mapMovie(movie: MovieRow, paths?: AppPaths) {
   const container = fastContainer(movie.file_path, movie.container);
+  const watched = Boolean(movie.watched);
   return {
     id: movie.id,
     type: 'movie' as const,
@@ -105,17 +107,25 @@ function mapMovie(movie: MovieRow) {
     backdropUrl: artworkUrl(movie.backdrop_path),
     dateAdded: movie.date_added,
     watchUpdatedAt: movie.watch_updated_at ?? movie.date_added,
-    watched: Boolean(movie.watched),
+    watched,
     resumePositionSeconds: movie.resume_position_seconds ?? 0,
     durationSeconds: movie.duration_seconds,
     container,
     browserPlayable: fastBrowserPlayable(movie.file_path, movie.container),
     playUrl: `/media/movie/${movie.id}`,
-    isNew: isFresh(movie.date_added),
+    isNew: isItemNew({
+      dateAdded: movie.date_added,
+      watched,
+      importSource: movie.import_source,
+      filePath: movie.file_path,
+      paths,
+    }),
+    isArchive: isInArchiveFolder(movie.file_path, paths),
   };
 }
 
 function mapSeries(series: SeriesRow) {
+  const watched = Boolean(series.watched);
   return {
     id: series.id,
     type: 'series' as const,
@@ -126,8 +136,11 @@ function mapSeries(series: SeriesRow) {
     posterUrl: artworkUrl(series.poster_path),
     backdropUrl: artworkUrl(series.backdrop_path),
     dateAdded: series.date_added,
-    watched: Boolean(series.watched),
-    isNew: isFresh(series.date_added),
+    watched,
+    isNew: isItemNew({
+      dateAdded: series.date_added,
+      watched,
+    }),
   };
 }
 
@@ -148,7 +161,7 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
     db
       .prepare(
         `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
-                m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds,
+                m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds, m.import_source,
                 COALESCE(w.watched, 0) AS watched,
                 COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds
          FROM movies m
@@ -158,13 +171,13 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
          ORDER BY datetime(m.date_added) DESC, m.id DESC`,
       )
       .all(pid) as MovieRow[]
-  ).map(mapMovie);
+  ).map((m) => mapMovie(m, paths));
 
   const continueMovies = (
     db
       .prepare(
         `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
-                m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds, m.container,
+                m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds, m.container, m.import_source,
                 w.watched AS watched,
                 w.resume_position_seconds AS resume_position_seconds,
                 w.updated_at AS watch_updated_at
@@ -176,7 +189,7 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
          LIMIT 20`,
       )
       .all(pid) as MovieRow[]
-  ).map(mapMovie);
+  ).map((m) => mapMovie(m, paths));
 
   const continueEpisodes = (
     db
@@ -255,17 +268,19 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
     db
       .prepare(
         `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
-                m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds,
+                m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds, m.import_source,
                 COALESCE(w.watched, 0) AS watched,
                 COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds
          FROM movies m
          LEFT JOIN profile_watch_state w
            ON w.profile_id = ? AND w.media_type = 'movie' AND w.media_id = m.id
          ORDER BY datetime(m.date_added) DESC
-         LIMIT 24`,
+         LIMIT 36`,
       )
       .all(pid) as MovieRow[]
-  ).map(mapMovie);
+  )
+    .map((m) => mapMovie(m, paths))
+    .filter((m) => m.isNew);
 
   // Series ordered by newest episode arrival (falls back to series date_added)
   const recentSeries = (
@@ -284,32 +299,110 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
          LIMIT 24`,
       )
       .all() as SeriesRow[]
-  ).map(mapSeries);
+  )
+    .map(mapSeries)
+    .filter((s) => s.isNew);
 
+  // Curated "New Releases" row: strictly genuinely recent & unwatched arrivals (capped).
+  // Automatically hides itself if nothing was added within NEW_WINDOW_DAYS.
   const newReleases = [...recentMovies, ...recentSeries]
-    .sort((a, b) => {
-      const aTime = Date.parse(String(a.dateAdded).replace(' ', 'T') + 'Z') || 0;
-      const bTime = Date.parse(String(b.dateAdded).replace(' ', 'T') + 'Z') || 0;
-      return bTime - aTime;
-    })
-    .slice(0, 24)
-    .map((item) => ({ ...item, isNew: isFresh(item.dateAdded, 7) }));
+    .sort((a, b) => (parseSqliteDateMs(b.dateAdded) || 0) - (parseSqliteDateMs(a.dateAdded) || 0))
+    .slice(0, NEW_RELEASES_LIMIT);
+
+  const totalMovieCount = (
+    db.prepare('SELECT COUNT(*) AS c FROM movies').get() as { c: number }
+  ).c;
 
   const movies = (
     db
       .prepare(
         `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
-                m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds,
+                m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds, m.import_source,
                 COALESCE(w.watched, 0) AS watched,
                 COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds
          FROM movies m
          LEFT JOIN profile_watch_state w
            ON w.profile_id = ? AND w.media_type = 'movie' AND w.media_id = m.id
-         ORDER BY m.sort_title COLLATE NOCASE ASC, m.title COLLATE NOCASE ASC
-         LIMIT 48`,
+         ORDER BY datetime(m.date_added) DESC, m.sort_title COLLATE NOCASE ASC
+         LIMIT 36`,
       )
       .all(pid) as MovieRow[]
-  ).map(mapMovie);
+  ).map((m) => mapMovie(m, paths));
+
+  // Top Rated Movies rail (for libraries with >= 12 movies, surfaces classics cleanly without NEW noise)
+  const topRatedMovies =
+    totalMovieCount >= 12
+      ? (
+          db
+            .prepare(
+              `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
+                      m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds, m.import_source,
+                      COALESCE(w.watched, 0) AS watched,
+                      COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds
+               FROM movies m
+               LEFT JOIN profile_watch_state w
+                 ON w.profile_id = ? AND w.media_type = 'movie' AND w.media_id = m.id
+               WHERE m.rating IS NOT NULL AND m.rating >= 6.8
+               ORDER BY m.rating DESC, m.year DESC
+               LIMIT 24`,
+            )
+            .all(pid) as MovieRow[]
+        ).map((m) => mapMovie(m, paths))
+      : [];
+
+  // Dynamic Genre Spotlight rails for large libraries (>= 40 movies): daily-rotated pair of top genres
+  const genreSpotlightRows: Array<{ id: string; title: string; items: ReturnType<typeof mapMovie>[] }> = [];
+  if (totalMovieCount >= 40) {
+    const genreCounts = new Map<string, number>();
+    const rawGenres = db
+      .prepare(`SELECT genres FROM movies WHERE genres IS NOT NULL AND genres != ''`)
+      .all() as Array<{ genres: string }>;
+    for (const row of rawGenres) {
+      for (const g of row.genres.split(',')) {
+        const clean = g.trim();
+        if (clean) genreCounts.set(clean, (genreCounts.get(clean) ?? 0) + 1);
+      }
+    }
+    const topGenres = [...genreCounts.entries()]
+      .filter(([, count]) => count >= 8)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .map(([name]) => name);
+
+    if (topGenres.length) {
+      const now = new Date();
+      const dayNumber = Math.floor(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86_400_000);
+      const chosen: string[] = [];
+      for (let i = 0; i < Math.min(2, topGenres.length); i += 1) {
+        chosen.push(topGenres[(dayNumber * 2 + i) % topGenres.length]);
+      }
+      for (const genreName of chosen) {
+        const genreItems = (
+          db
+            .prepare(
+              `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
+                      m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds, m.import_source,
+                      COALESCE(w.watched, 0) AS watched,
+                      COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds
+               FROM movies m
+               LEFT JOIN profile_watch_state w
+                 ON w.profile_id = ? AND w.media_type = 'movie' AND w.media_id = m.id
+               WHERE m.genres LIKE ?
+               ORDER BY COALESCE(m.rating, 0) DESC, datetime(m.date_added) DESC
+               LIMIT 24`,
+            )
+            .all(pid, `%${genreName}%`) as MovieRow[]
+        ).map((m) => mapMovie(m, paths));
+        if (genreItems.length) {
+          genreSpotlightRows.push({
+            id: `genre-${genreName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+            title: `${genreName} Movies`,
+            items: genreItems,
+          });
+        }
+      }
+    }
+  }
 
   // Newest episode first so just-finished downloads land at the front of this row.
   const series = (
@@ -330,38 +423,46 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
       .all() as SeriesRow[]
   ).map(mapSeries);
 
-  // Featured Hero: rotate daily across any NOT-YET-PLAYED movie downloaded in the last 14 days
-  // (preferring titles with a wide backdrop, with graceful fallbacks if none match).
+  // Featured Hero: rotate daily across genuinely fresh (within HERO_NEW_WINDOW_DAYS) unplayed movies
+  // first; if none are fresh, rotate across top-rated unplayed titles with backdrops (without NEW tag).
   const unplayedMovies = unwatchedMovies.filter((movie) => (movie.resumePositionSeconds ?? 0) <= 0);
-  const recentUnplayedMovies = unplayedMovies.filter((movie) => isFresh(movie.dateAdded, 14));
-  const recentUnplayedWithArt = recentUnplayedMovies.filter((movie) => movie.backdropUrl);
-  const unplayedWithArt = unplayedMovies.filter((movie) => movie.backdropUrl);
-  const unwatchedWithArt = unwatchedMovies.filter((movie) => movie.backdropUrl);
-  const heroPool = recentUnplayedWithArt.length
-    ? recentUnplayedWithArt
-    : recentUnplayedMovies.length
-      ? recentUnplayedMovies
-      : unplayedWithArt.length
-        ? unplayedWithArt
+  const nonArchiveUnplayed = unplayedMovies.filter((movie) => !movie.isArchive);
+  const freshUnplayed = nonArchiveUnplayed.filter((movie) =>
+    isItemNew({
+      dateAdded: movie.dateAdded,
+      watched: movie.watched,
+      windowDays: HERO_NEW_WINDOW_DAYS,
+    }),
+  );
+  const freshUnplayedWithArt = freshUnplayed.filter((movie) => movie.backdropUrl);
+  const topUnplayedWithArt = [...unplayedMovies]
+    .filter((movie) => movie.backdropUrl)
+    .sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0))
+    .slice(0, 30);
+  const heroPool = freshUnplayedWithArt.length
+    ? freshUnplayedWithArt
+    : freshUnplayed.length
+      ? freshUnplayed
+      : topUnplayedWithArt.length
+        ? topUnplayedWithArt
         : unplayedMovies.length
-          ? unplayedMovies
-          : unwatchedWithArt.length
-            ? unwatchedWithArt
-            : unwatchedMovies;
+          ? unplayedMovies.slice(0, 30)
+          : unwatchedMovies.slice(0, 30);
   const hero =
     pickDailyFeatured(heroPool) ??
     newReleases.find((item) => item.type === 'movie' && item.backdropUrl) ??
-    newReleases[0] ??
+    movies.find((item) => item.backdropUrl) ??
+    movies[0] ??
     null;
 
-  // Landscape "Your Next Watch": newest NOT-YET-PLAYED movies for this profile
-  // (never duplicates Continue Watching in-progress items or today's featured Hero)
-  const yourNextWatch = unplayedMovies
+  // Landscape "Your Next Watch": prefer non-archive unplayed movies (newest first),
+  // falling back to highest-rated unplayed titles if library is mostly back-catalog.
+  const nextPool = nonArchiveUnplayed.length ? nonArchiveUnplayed : unplayedMovies;
+  const yourNextWatch = nextPool
     .filter((movie) => !hero || movie.id !== hero.id)
     .slice(0, 16)
     .map((movie) => ({
       ...movie,
-      isNew: isFresh(movie.dateAdded),
       cardStyle: 'landscape' as const,
     }));
 
@@ -380,8 +481,10 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
       },
       { id: 'continue', title: 'Continue Watching', items: continueWatching },
       { id: 'new', title: 'New Releases', items: newReleases, emphasis: true },
-      { id: 'movies', title: 'Movies', items: movies },
+      { id: 'top-rated', title: 'Top Rated', items: topRatedMovies },
+      { id: 'movies', title: totalMovieCount >= 40 ? 'Recently Added Movies' : 'Movies', items: movies },
       { id: 'series', title: 'Television Series', items: series },
+      ...genreSpotlightRows,
       {
         id: 'downloading',
         title: 'Downloading',
@@ -393,7 +496,7 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
 }
 
 export async function getTvMovies(
-  sort: 'recent' | 'alpha' = 'alpha',
+  sort: 'recent' | 'alpha' | 'rating' = 'alpha',
   paths?: AppPaths,
   profileId?: number,
 ) {
@@ -401,13 +504,15 @@ export async function getTvMovies(
   const pid = effectiveProfileId(profileId);
   const order =
     sort === 'recent'
-      ? 'datetime(m.date_added) DESC'
-      : 'm.sort_title COLLATE NOCASE ASC, m.title COLLATE NOCASE ASC';
+      ? 'datetime(m.date_added) DESC, m.id DESC'
+      : sort === 'rating'
+        ? 'COALESCE(m.rating, 0) DESC, m.title COLLATE NOCASE ASC'
+        : 'm.sort_title COLLATE NOCASE ASC, m.title COLLATE NOCASE ASC';
   const movies = (
     db
       .prepare(
         `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
-                m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds,
+                m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds, m.import_source,
                 COALESCE(w.watched, 0) AS watched,
                 COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds
          FROM movies m
@@ -416,7 +521,7 @@ export async function getTvMovies(
          ORDER BY ${order}`,
       )
       .all(pid) as MovieRow[]
-  ).map(mapMovie);
+  ).map((m) => mapMovie(m, paths));
   const downloading = paths
     ? (await getActiveDownloads(paths)).filter((item) => item.type === 'movie')
     : [];
@@ -516,40 +621,177 @@ export function getTvSeries(id: number, profileId?: number) {
   };
 }
 
-export function searchTvCatalog(query: string, profileId?: number) {
-  const q = `%${query.trim()}%`;
+function matchesDecade(year: number | null | undefined, decade: string): boolean {
+  if (!decade || decade === 'all') return true;
+  if (!year || !Number.isFinite(year)) return false;
+  if (decade === 'classic') return year < 1990;
+  const start = Number(decade.replace(/s$/i, ''));
+  if (!Number.isFinite(start)) return true;
+  return year >= start && year < start + 10;
+}
+
+export type TvSearchOptions = {
+  type?: 'all' | 'movie' | 'series';
+  genre?: string;
+  decade?: string;
+  paths?: AppPaths;
+};
+
+export function searchTvCatalog(
+  query: string,
+  profileId?: number,
+  options: TvSearchOptions = {},
+) {
+  const rawQuery = query.trim();
+  const qLower = rawQuery.toLowerCase();
+  const type = options.type === 'movie' || options.type === 'series' ? options.type : 'all';
+  const genreFilter = (options.genre || '').trim().toLowerCase();
+  const decadeFilter = (options.decade || '').trim().toLowerCase();
+  const hasFilters = Boolean(rawQuery || (genreFilter && genreFilter !== 'all') || (decadeFilter && decadeFilter !== 'all') || type !== 'all');
+
   const db = getDb();
   const pid = effectiveProfileId(profileId);
-  const movies = (
-    db
-      .prepare(
-        `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
-                m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds,
-                COALESCE(w.watched, 0) AS watched,
-                COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds
-         FROM movies m
-         LEFT JOIN profile_watch_state w
-           ON w.profile_id = ? AND w.media_type = 'movie' AND w.media_id = m.id
-         WHERE m.title LIKE ? OR m.genres LIKE ? OR m.overview LIKE ?
-         ORDER BY m.title COLLATE NOCASE ASC
-         LIMIT 40`,
-      )
-      .all(pid, q, q, q) as MovieRow[]
-  ).map(mapMovie);
 
-  const series = (
-    db
-      .prepare(
-        `SELECT id, title, year, overview, genres, poster_path, backdrop_path, date_added, watched
-         FROM series
-         WHERE title LIKE ? OR genres LIKE ? OR overview LIKE ?
-         ORDER BY title COLLATE NOCASE ASC
-         LIMIT 40`,
-      )
-      .all(q, q, q) as SeriesRow[]
-  ).map(mapSeries);
+  const allMovieRows = db
+    .prepare(
+      `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
+              m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds, m.import_source,
+              COALESCE(w.watched, 0) AS watched,
+              COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds
+       FROM movies m
+       LEFT JOIN profile_watch_state w
+         ON w.profile_id = ? AND w.media_type = 'movie' AND w.media_id = m.id`,
+    )
+    .all(pid) as MovieRow[];
 
-  return { query, items: [...movies, ...series] };
+  const allSeriesRows = db
+    .prepare(
+      `SELECT id, title, year, overview, genres, poster_path, backdrop_path, date_added, watched
+       FROM series`,
+    )
+    .all() as SeriesRow[];
+
+  // Build genre counts & available decades across the whole catalog for instant discovery chips
+  const genreCounts = new Map<string, number>();
+  const decadeCounts = new Map<string, number>();
+  const tally = (genresStr: string | null, year: number | null) => {
+    if (genresStr) {
+      for (const g of genresStr.split(',')) {
+        const clean = g.trim();
+        if (clean) genreCounts.set(clean, (genreCounts.get(clean) ?? 0) + 1);
+      }
+    }
+    if (year && Number.isFinite(year)) {
+      const label = year < 1990 ? 'classic' : `${Math.floor(year / 10) * 10}s`;
+      decadeCounts.set(label, (decadeCounts.get(label) ?? 0) + 1);
+    }
+  };
+  for (const m of allMovieRows) tally(m.genres, m.year);
+  for (const s of allSeriesRows) tally(s.genres, s.year);
+
+  const genres = [...genreCounts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 16)
+    .map(([name, count]) => ({ name, count }));
+
+  const decadeOrder = ['2020s', '2010s', '2000s', '1990s', 'classic'];
+  const decades = decadeOrder.filter((d) => (decadeCounts.get(d) ?? 0) > 0);
+
+  const rankItem = (title: string, year: number | null, genresStr: string | null, overview: string | null): number => {
+    if (!qLower) return 1;
+    const t = title.toLowerCase();
+    const g = (genresStr || '').toLowerCase();
+    const o = (overview || '').toLowerCase();
+    const y = year != null ? String(year) : '';
+    if (t === qLower) return 0;
+    if (t.startsWith(qLower)) return 1;
+    // Word-boundary prefix match (e.g. "advocate" matches "The Devil's Advocate")
+    if (t.split(/[\s:–—-]+/).some((word) => word.startsWith(qLower))) return 2;
+    if (t.includes(qLower)) return 3;
+    if (y === qLower || y.startsWith(qLower)) return 4;
+    if (g.includes(qLower)) return 5;
+    if (o.includes(qLower)) return 6;
+    return -1;
+  };
+
+  const passesFacets = (genresStr: string | null, year: number | null): boolean => {
+    if (genreFilter && genreFilter !== 'all') {
+      const list = (genresStr || '').toLowerCase().split(',').map((s) => s.trim());
+      if (!list.includes(genreFilter)) return false;
+    }
+    if (decadeFilter && decadeFilter !== 'all' && !matchesDecade(year, decadeFilter)) {
+      return false;
+    }
+    return true;
+  };
+
+  type MappedItem = ReturnType<typeof mapMovie> | ReturnType<typeof mapSeries>;
+  const scored: Array<{ rank: number; rating: number; title: string; item: MappedItem }> = [];
+
+  if (hasFilters) {
+    if (type === 'all' || type === 'movie') {
+      for (const m of allMovieRows) {
+        if (!passesFacets(m.genres, m.year)) continue;
+        const rank = rankItem(m.title, m.year, m.genres, m.overview);
+        if (rank < 0) continue;
+        scored.push({
+          rank,
+          rating: m.rating ?? 0,
+          title: m.title,
+          item: mapMovie(m, options.paths),
+        });
+      }
+    }
+    if (type === 'all' || type === 'series') {
+      for (const s of allSeriesRows) {
+        if (!passesFacets(s.genres, s.year)) continue;
+        const rank = rankItem(s.title, s.year, s.genres, s.overview);
+        if (rank < 0) continue;
+        scored.push({
+          rank,
+          rating: 7.2,
+          title: s.title,
+          item: mapSeries(s),
+        });
+      }
+    }
+    scored.sort((a, b) => a.rank - b.rank || b.rating - a.rating || a.title.localeCompare(b.title));
+  }
+
+  const totalMatches = scored.length;
+  const items = scored.slice(0, 80).map((entry) => entry.item);
+
+  // Suggestions for empty search state OR zero-match fallback (mix of fresh arrivals + top-rated picks)
+  let suggestions: MappedItem[] = [];
+  if (!hasFilters || items.length === 0) {
+    const mappedMovies = allMovieRows.map((m) => mapMovie(m, options.paths));
+    const mappedSeries = allSeriesRows.map(mapSeries);
+    const pool = [...mappedMovies, ...mappedSeries].sort((a, b) => {
+      const aNew = a.isNew ? 1 : 0;
+      const bNew = b.isNew ? 1 : 0;
+      if (aNew !== bNew) return bNew - aNew;
+      const aRating = 'rating' in a && typeof a.rating === 'number' ? a.rating : 7;
+      const bRating = 'rating' in b && typeof b.rating === 'number' ? b.rating : 7;
+      return bRating - aRating || (parseSqliteDateMs(b.dateAdded) || 0) - (parseSqliteDateMs(a.dateAdded) || 0);
+    });
+    suggestions = pool.slice(0, 24);
+  }
+
+  return {
+    query: rawQuery,
+    type,
+    genre: options.genre || 'all',
+    decade: options.decade || 'all',
+    totalMatches,
+    totalLibrary: {
+      movies: allMovieRows.length,
+      series: allSeriesRows.length,
+    },
+    genres,
+    decades,
+    items,
+    suggestions,
+  };
 }
 
 export function getMovieFilePath(id: number): string | null {

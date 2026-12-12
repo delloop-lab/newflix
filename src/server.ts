@@ -30,6 +30,7 @@ import {
   searchTmdbForAdmin,
 } from './services/libraryManage.js';
 import { getLastLibraryHealthReport, scanLibraryHealth } from './services/mediaHealth.js';
+import { syncAddedDatesFromFiles } from './services/freshness.js';
 import { ensureMediaFolders } from './services/ensureFolders.js';
 import { getOverview } from './services/systemStatus.js';
 import { DownloadMonitor } from './services/downloadMonitor.js';
@@ -166,6 +167,8 @@ async function main(): Promise<void> {
     const report = await scanLibraryHealth();
     return { report };
   });
+
+  app.post('/api/library/sync-dates', async () => syncAddedDatesFromFiles(paths));
 
   // Admin Library management: Delete (with explicit deleteFiles opt-in) & Fix TMDB Match
   app.delete<{ Params: { id: string }; Querystring: { deleteFiles?: string } }>(
@@ -682,9 +685,15 @@ async function main(): Promise<void> {
       return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
     }
   });
-  app.get<{ Querystring: { sort?: string } }>('/api/tv/movies', async (request) =>
-    getTvMovies(request.query.sort === 'recent' ? 'recent' : 'alpha', paths, reqProfileId(request)),
-  );
+  app.get<{ Querystring: { sort?: string } }>('/api/tv/movies', async (request) => {
+    const sort =
+      request.query.sort === 'recent'
+        ? 'recent'
+        : request.query.sort === 'rating'
+          ? 'rating'
+          : 'alpha';
+    return getTvMovies(sort, paths, reqProfileId(request));
+  });
   app.get<{ Params: { id: string } }>('/api/tv/movies/:id', async (request, reply) => {
     const movieId = Number(request.params.id);
     const movie = getTvMovie(movieId, reqProfileId(request));
@@ -785,8 +794,18 @@ async function main(): Promise<void> {
       return { ok: true, watched: Boolean(request.body?.watched) };
     },
   );
-  app.get<{ Querystring: { q?: string } }>('/api/tv/search', async (request) =>
-    searchTvCatalog(request.query.q ?? '', reqProfileId(request)),
+  app.get<{ Querystring: { q?: string; type?: string; genre?: string; decade?: string } }>(
+    '/api/tv/search',
+    async (request) =>
+      searchTvCatalog(request.query.q ?? '', reqProfileId(request), {
+        type:
+          request.query.type === 'movie' || request.query.type === 'series'
+            ? request.query.type
+            : 'all',
+        genre: request.query.genre,
+        decade: request.query.decade,
+        paths,
+      }),
   );
 
   app.get<{ Params: { id: string } }>('/api/tv/movies/:id/subtitles', async (request, reply) => {

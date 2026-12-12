@@ -18,6 +18,7 @@ import {
 } from './fileOrganize.js';
 import { syncSubtitlesForMedia } from './subtitles.js';
 import { verifyMediaFile } from './mediaHealth.js';
+import { toSqliteUtc } from './freshness.js';
 
 export type ImportResult = {
   ok: boolean;
@@ -135,6 +136,10 @@ export async function importMovieFromFile(
 
   const stats = statSync(finalPath);
   const db = getDb();
+  const isNewDownload = organiseIntoLibrary || moveSource;
+  const importSource = isNewDownload ? 'download' : 'catalog_scan';
+  // Use current time for genuine new downloads; preserve real NAS file mtime for existing catalog scans.
+  const dateAdded = isNewDownload ? toSqliteUtc(new Date()) : toSqliteUtc(new Date(stats.mtimeMs));
 
   const existing = db.prepare('SELECT id FROM movies WHERE file_path = ? OR file_path = ?').get(
     filePath,
@@ -155,6 +160,8 @@ export async function importMovieFromFile(
     file_path: finalPath,
     file_size: stats.size,
     container: path.extname(finalPath).replace('.', '').toLowerCase(),
+    date_added: dateAdded,
+    import_source: importSource,
     identified: 1,
     notes: organiseIntoLibrary ? 'Auto-imported and organised via TMDB' : 'Imported via TMDB match',
   };
@@ -188,11 +195,11 @@ export async function importMovieFromFile(
         `INSERT INTO movies (
           title, sort_title, year, overview, runtime_minutes, rating, genres,
           poster_path, backdrop_path, tmdb_id, file_path, file_size, container,
-          identified, notes
+          date_added, import_source, identified, notes
         ) VALUES (
           @title, @sort_title, @year, @overview, @runtime_minutes, @rating, @genres,
           @poster_path, @backdrop_path, @tmdb_id, @file_path, @file_size, @container,
-          @identified, @notes
+          @date_added, @import_source, @identified, @notes
         )`,
       )
       .run(payload);

@@ -19,6 +19,7 @@ import {
 } from './fileOrganize.js';
 import { syncSubtitlesForMedia } from './subtitles.js';
 import { verifyMediaFile } from './mediaHealth.js';
+import { toSqliteUtc } from './freshness.js';
 
 export type EpisodeImportResult = {
   ok: boolean;
@@ -243,10 +244,13 @@ export async function importEpisodeFromFile(
     if (byPath) {
       episodeId = byPath.id;
     } else {
+      const isNewDownload = copyIntoLibrary || moveSource;
+      const importSource = isNewDownload ? 'download' : 'catalog_scan';
+      const dateAdded = isNewDownload ? toSqliteUtc(new Date()) : toSqliteUtc(new Date(stats.mtimeMs));
       const info = db
         .prepare(
-          `INSERT INTO episodes (series_id, season_number, episode_number, title, overview, runtime_minutes, file_path, file_size)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO episodes (series_id, season_number, episode_number, title, overview, runtime_minutes, file_path, file_size, date_added, import_source)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           series.id,
@@ -257,6 +261,8 @@ export async function importEpisodeFromFile(
           episodeDetails.runtime ?? null,
           finalPath,
           stats.size,
+          dateAdded,
+          importSource,
         );
       episodeId = Number(info.lastInsertRowid);
     }

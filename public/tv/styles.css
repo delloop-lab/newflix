@@ -2032,6 +2032,423 @@ html.firetv .detail-badge {
   align-self: center;
 }
 
+/* Category bar sort pills, search jump, count, and progressive load-more */
+.category-bar {
+  flex-wrap: wrap;
+}
+
+.category-sort-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.category-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(241, 245, 249, 0.84);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  outline: none;
+  transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.category-pill svg {
+  width: 13px;
+  height: 13px;
+}
+
+.category-pill:hover,
+.category-pill:focus {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.34);
+  color: #ffffff;
+  transform: scale(1.08);
+}
+
+.category-pill.is-active {
+  background: rgba(255, 255, 255, 0.9);
+  border-color: #ffffff;
+  color: #0b0f17;
+}
+
+.category-count {
+  margin-left: auto;
+  font-size: 0.78rem;
+  color: rgba(186, 198, 214, 0.72);
+  font-weight: 600;
+}
+
+.category-load-more {
+  display: flex;
+  justify-content: center;
+  padding: 26px 0 8px;
+}
+
+/* Netflix-style 2-column TV Search page */
+.nf-search-layout {
+  display: grid;
+  grid-template-columns: 320px minmax(0, 1fr);
+  gap: 32px;
+  align-items: start;
+}
+
+.nf-search-sidebar {
+  position: sticky;
+  top: 86px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  backdrop-filter: blur(12px);
+}
+
+.nf-search-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.nf-search-icon {
+  position: absolute;
+  left: 13px;
+  width: 16px;
+  height: 16px;
+  color: rgba(203, 213, 225, 0.65);
+  pointer-events: none;
+}
+
+.nf-search-input-wrap input {
+  width: 100%;
+  padding: 10px 34px 10px 38px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(9, 13, 20, 0.85);
+  color: #f8fafc;
+  font: inherit;
+  font-size: 0.9rem;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.nf-search-input-wrap input::placeholder {
+  color: rgba(186, 198, 214, 0.52);
+}
+
+.nf-search-input-wrap input:focus {
+  border-color: rgba(255, 255, 255, 0.5);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.12);
+}
+
+.nf-search-clear {
+  position: absolute;
+  right: 8px;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.12);
+  color: #f8fafc;
+  font-size: 1rem;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  outline: none;
+}
+
+.nf-search-clear:hover,
+.nf-search-clear:focus {
+  background: rgba(255, 255, 255, 0.25);
+  transform: scale(1.1);
+}
+
+.nf-kbd {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nf-kbd-actions {
+  display: grid;
+  grid-template-columns: 3fr 2fr 1.6fr;
+  gap: 5px;
+}
+
+.nf-kbd-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.nf-kbd-key {
+  height: 36px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.055);
+  color: rgba(241, 245, 249, 0.9);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  cursor: pointer;
+  outline: none;
+  transition: transform 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.nf-kbd-key--wide,
+.nf-kbd-key--med,
+.nf-kbd-key--clear {
+  font-size: 0.72rem;
+  letter-spacing: 0.03em;
+}
+
+.nf-kbd-key:hover,
+.nf-kbd-key:focus {
+  background: #ffffff;
+  border-color: #ffffff;
+  color: #0b0f17;
+  transform: scale(1.1);
+  z-index: 2;
+}
+
+.nf-search-types {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.nf-chip {
+  padding: 6px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(226, 232, 240, 0.84);
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  outline: none;
+  transition: transform 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+
+.nf-chip:hover,
+.nf-chip:focus {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  transform: scale(1.06);
+}
+
+.nf-chip.is-active {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: #ffffff;
+  color: #0b0f17;
+}
+
+.nf-recent-wrap {
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.nf-recent-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.nf-link-btn {
+  border: 0;
+  background: transparent;
+  color: rgba(203, 213, 225, 0.72);
+  font: inherit;
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.nf-link-btn:hover,
+.nf-link-btn:focus {
+  color: #ffffff;
+}
+
+.nf-recent-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.nf-recent-chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(241, 245, 249, 0.85);
+  font: inherit;
+  font-size: 0.74rem;
+  cursor: pointer;
+  outline: none;
+}
+
+.nf-recent-chip:hover,
+.nf-recent-chip:focus {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  transform: scale(1.06);
+}
+
+.nf-search-results-col {
+  min-width: 0;
+}
+
+.nf-search-facets {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.nf-facet-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.nf-facet-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(226, 232, 240, 0.84);
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  outline: none;
+  transition: transform 0.13s ease, background 0.13s ease, border-color 0.13s ease, color 0.13s ease;
+}
+
+.nf-facet-pill--era {
+  font-size: 0.7rem;
+  padding: 4px 10px;
+  color: rgba(186, 198, 214, 0.82);
+}
+
+.nf-facet-count {
+  font-size: 0.66rem;
+  opacity: 0.6;
+}
+
+.nf-facet-pill:hover,
+.nf-facet-pill:focus {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.34);
+  color: #ffffff;
+  transform: scale(1.06);
+}
+
+.nf-facet-pill.is-active {
+  background: rgba(229, 9, 20, 0.88);
+  border-color: rgba(248, 113, 113, 0.6);
+  color: #ffffff;
+}
+
+.nf-facet-pill.is-active .nf-facet-count {
+  opacity: 0.88;
+}
+
+.nf-search-results-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.nf-search-heading {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.nf-search-count {
+  font-size: 0.78rem;
+  color: rgba(186, 198, 214, 0.74);
+  white-space: nowrap;
+}
+
+.nf-search-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+  gap: 16px 14px;
+}
+
+.nf-search-empty {
+  grid-column: 1 / -1;
+  padding: 20px 18px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: rgba(226, 232, 240, 0.78);
+  font-size: 0.9rem;
+}
+
+.nf-suggestions-title {
+  margin: 26px 0 14px;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: rgba(241, 245, 249, 0.88);
+}
+
+@media (max-width: 960px) {
+  .nf-search-layout {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+
+  .nf-search-sidebar {
+    position: static;
+  }
+}
+
+html.firetv .nf-search-layout,
+body.firetv .nf-search-layout {
+  grid-template-columns: 270px minmax(0, 1fr);
+  gap: 22px;
+}
+
+html.firetv .nf-kbd-key,
+body.firetv .nf-kbd-key {
+  height: 30px;
+  font-size: 0.74rem;
+}
+
+html.firetv .nf-search-grid,
+body.firetv .nf-search-grid {
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  gap: 12px 10px;
+}
+
 .search-box {
   display: flex;
   gap: 12px;
