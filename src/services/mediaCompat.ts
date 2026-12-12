@@ -30,11 +30,13 @@ export type DetailedMediaInfo = {
   subtitleTrackCount: number;
 };
 
+const streamProbeCache = new Map<string, { mtimeMs: number; probe: StreamProbe }>();
+
 function runFfprobeJson(filePath: string): Record<string, unknown> | null {
   const result = spawnSync(
     'ffprobe',
     ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name:format=duration', '-of', 'json', filePath],
-    { encoding: 'utf8', windowsHide: true },
+    { encoding: 'utf8', windowsHide: true, timeout: 8000 },
   );
   if (result.status !== 0 || !result.stdout) return null;
   try {
@@ -45,18 +47,33 @@ function runFfprobeJson(filePath: string): Record<string, unknown> | null {
 }
 
 export function probeMediaFile(filePath: string): StreamProbe {
+  let mtimeMs = 0;
+  try {
+    mtimeMs = statSync(filePath).mtimeMs;
+    const cached = streamProbeCache.get(filePath);
+    if (cached && cached.mtimeMs === mtimeMs) {
+      return cached.probe;
+    }
+  } catch {
+    return { videoCodec: null, audioCodec: null, hasSubtitles: false, durationSeconds: null };
+  }
+
   const json = runFfprobeJson(filePath);
   const streams = (json?.streams as Array<{ codec_type?: string; codec_name?: string }> | undefined) || [];
   const video = streams.find((stream) => stream.codec_type === 'video');
   const audio = streams.find((stream) => stream.codec_type === 'audio');
   const hasSubtitles = streams.some((stream) => stream.codec_type === 'subtitle');
   const durationRaw = (json?.format as { duration?: string } | undefined)?.duration;
-  return {
+  const probe: StreamProbe = {
     videoCodec: video?.codec_name ?? null,
     audioCodec: audio?.codec_name ?? null,
     hasSubtitles,
     durationSeconds: durationRaw ? Number(durationRaw) : null,
   };
+  if (mtimeMs > 0) {
+    streamProbeCache.set(filePath, { mtimeMs, probe });
+  }
+  return probe;
 }
 
 export function isBrowserPlayableCodecs(probe: StreamProbe): boolean {

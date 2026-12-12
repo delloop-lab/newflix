@@ -63,6 +63,18 @@ function isFresh(dateAdded: string | null | undefined, withinDays = 7): boolean 
   return Date.now() - added <= withinDays * 24 * 60 * 60 * 1000;
 }
 
+/** Pure DB/extension check — ZERO filesystem or ffprobe calls (safe for 1,000+ NAS catalog lists). */
+function fastContainer(filePath: string, container?: string | null): string {
+  const fromDb = String(container || '').trim().toLowerCase();
+  if (fromDb) return fromDb;
+  return path.extname(filePath || '').replace('.', '').toLowerCase();
+}
+
+function fastBrowserPlayable(filePath: string, container?: string | null): boolean {
+  const c = fastContainer(filePath, container);
+  return c === 'mp4' || c === 'm4v' || c === 'webm';
+}
+
 function mediaContainer(filePath: string, container?: string | null): string {
   const playable = resolvePlayablePath(filePath);
   const fromDb = String(container || '').trim().toLowerCase();
@@ -79,7 +91,7 @@ function browserPlayableFor(filePath: string, _container?: string | null): boole
 }
 
 function mapMovie(movie: MovieRow) {
-  const container = mediaContainer(movie.file_path, movie.container);
+  const container = fastContainer(movie.file_path, movie.container);
   return {
     id: movie.id,
     type: 'movie' as const,
@@ -97,7 +109,7 @@ function mapMovie(movie: MovieRow) {
     resumePositionSeconds: movie.resume_position_seconds ?? 0,
     durationSeconds: movie.duration_seconds,
     container,
-    browserPlayable: browserPlayableFor(movie.file_path, movie.container),
+    browserPlayable: fastBrowserPlayable(movie.file_path, movie.container),
     playUrl: `/media/movie/${movie.id}`,
     isNew: isFresh(movie.date_added),
   };
@@ -204,7 +216,7 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
         backdrop_path: string | null;
       }>
   ).map((row) => {
-    const container = mediaContainer(row.file_path);
+    const container = fastContainer(row.file_path);
     const code = `S${String(row.season_number).padStart(2, '0')}E${String(row.episode_number).padStart(2, '0')}`;
     return {
       id: row.episode_id,
@@ -430,11 +442,13 @@ export function getTvMovie(id: number, profileId?: number) {
     | (MovieRow & { tmdb_id: number | null; file_size: number | null; container: string | null })
     | undefined;
   if (!movie) return null;
+  const resolvedContainer = mediaContainer(movie.file_path, movie.container);
   return {
     ...mapMovie(movie),
     tmdbId: movie.tmdb_id ?? null,
     fileSize: movie.file_size ?? null,
-    container: movie.container ?? null,
+    container: resolvedContainer || movie.container || null,
+    browserPlayable: browserPlayableFor(movie.file_path, movie.container),
   };
 }
 
@@ -484,7 +498,7 @@ export function getTvSeries(id: number, profileId?: number) {
     ...mapSeries(series),
     episodes: episodes.map((episode) => {
       const filePath = String(episode.file_path || '');
-      const container = mediaContainer(filePath);
+      const container = fastContainer(filePath);
       return {
         id: episode.id as number,
         season: episode.season_number as number,
@@ -495,7 +509,7 @@ export function getTvSeries(id: number, profileId?: number) {
         watched: Boolean(episode.watched),
         resumePositionSeconds: (episode.resume_position_seconds as number) ?? 0,
         container,
-        browserPlayable: browserPlayableFor(filePath),
+        browserPlayable: fastBrowserPlayable(filePath),
         playUrl: `/media/episode/${episode.id}`,
       };
     }),

@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { getAllMovieFolders, type AppPaths } from '../config/loadPaths.js';
 import { getDb, logActivity } from '../db/database.js';
@@ -15,65 +16,104 @@ export type LibraryScanResult = {
   messages: string[];
 };
 
-function listVideos(folder: string): string[] {
-  if (!existsSync(folder)) return [];
+const yieldToEventLoop = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+async function listVideosAsync(folder: string): Promise<string[]> {
+  if (!folder || !existsSync(folder)) return [];
   const found: string[] = [];
-  const walk = (dir: string, depth: number) => {
+  const walk = async (dir: string, depth: number): Promise<void> => {
     if (depth > 8) return;
     let entries;
     try {
-      entries = readdirSync(dir, { withFileTypes: true });
+      entries = await readdir(dir, { withFileTypes: true });
     } catch {
       return;
     }
     for (const entry of entries) {
       const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) walk(full, depth + 1);
-      else if (entry.isFile() && isVideoFile(full)) found.push(full);
+      if (entry.isDirectory()) {
+        await walk(full, depth + 1);
+      } else if (entry.isFile() && isVideoFile(full)) {
+        found.push(full);
+      }
     }
   };
-  walk(folder, 0);
+  await walk(folder, 0);
   return found;
 }
 
-function isCatalogued(filePath: string): boolean {
+type CatalogSnapshot = {
+  filePaths: Set<string>;
+  movieKeys: Set<string>;
+  episodeKeys: Set<string>;
+};
+
+function loadCatalogSnapshot(): CatalogSnapshot {
   const db = getDb();
-  if (db.prepare('SELECT id FROM movies WHERE file_path = ?').get(filePath)) return true;
-  if (db.prepare('SELECT id FROM episodes WHERE file_path = ?').get(filePath)) return true;
+  const filePaths = new Set<string>();
+  const movieKeys = new Set<string>();
+  const episodeKeys = new Set<string>();
+
+  const movies = db
+    .prepare('SELECT title, year, file_path FROM movies')
+    .all() as Array<{ title: string; year: number | null; file_path: string }>;
+  for (const m of movies) {
+    if (m.file_path) filePaths.add(path.resolve(m.file_path).toLowerCase());
+    if (m.title) {
+      const t = m.title.trim().toLowerCase();
+      movieKeys.add(`${t}|${m.year ?? ''}`);
+      movieKeys.add(`${t}|*`);
+    }
+  }
+
+  const episodes = db
+    .prepare(
+      `SELECT s.title AS series_title, e.season_number, e.episode_number, e.file_path
+       FROM episodes e
+       JOIN series s ON s.id = e.series_id`,
+    )
+    .all() as Array<{
+      series_title: string;
+      season_number: number;
+      episode_number: number;
+      file_path: string;
+    }>;
+  for (const ep of episodes) {
+    if (ep.file_path) filePaths.add(path.resolve(ep.file_path).toLowerCase());
+    if (ep.series_title) {
+      episodeKeys.add(
+        `${ep.series_title.trim().toLowerCase()}|s${ep.season_number}|e${ep.episode_number}`,
+      );
+    }
+  }
+
+  return { filePaths, movieKeys, episodeKeys };
+}
+
+function isCataloguedInSnapshot(filePath: string, snap: CatalogSnapshot): boolean {
+  if (snap.filePaths.has(path.resolve(filePath).toLowerCase())) return true;
 
   const episode = parseEpisodeFilename(filePath);
   if (episode) {
-    const row = db
-      .prepare(
-        `SELECT e.id
-         FROM episodes e
-         JOIN series s ON s.id = e.series_id
-         WHERE lower(s.title) = lower(?)
-           AND e.season_number = ?
-           AND e.episode_number = ?`,
-      )
-      .get(episode.showTitle, episode.season, episode.episode);
-    return Boolean(row);
+    const key = `${episode.showTitle.trim().toLowerCase()}|s${episode.season}|e${episode.episode}`;
+    return snap.episodeKeys.has(key);
   }
 
   const movie = parseMovieFilename(filePath);
   if (movie.title) {
-    const row = db
-      .prepare(
-        `SELECT id FROM movies
-         WHERE lower(title) = lower(?)
-           AND (? IS NULL OR year = ?)`,
-      )
-      .get(movie.title, movie.year, movie.year);
-    return Boolean(row);
+    const t = movie.title.trim().toLowerCase();
+    if (movie.year != null) {
+      return snap.movieKeys.has(`${t}|${movie.year}`);
+    }
+    return snap.movieKeys.has(`${t}|*`);
   }
 
   return false;
 }
 
-function isStableLibraryFile(filePath: string): boolean {
+async function isStableLibraryFileAsync(filePath: string): Promise<boolean> {
   try {
-    const stats = statSync(filePath);
+    const stats = await stat(filePath);
     if (stats.size <= 0) return false;
     // Library files can be older; only skip brand-new copies
     if (Date.now() - stats.mtimeMs < 15_000) return false;
@@ -113,26 +153,33 @@ export function isLibraryScanRunning(): boolean {
   return scanState.running;
 }
 
-function collectLibraryCandidates(paths: AppPaths): Array<{ filePath: string; kind: 'movie' | 'episode' }> {
+async function collectLibraryCandidatesAsync(
+  paths: AppPaths,
+): Promise<Array<{ filePath: string; kind: 'movie' | 'episode' }>> {
   const seen = new Set<string>();
   const out: Array<{ filePath: string; kind: 'movie' | 'episode' }> = [];
+  const snapshot = loadCatalogSnapshot();
 
   for (const movieFolder of getAllMovieFolders(paths)) {
-    for (const filePath of listVideos(movieFolder)) {
+    const videos = await listVideosAsync(movieFolder);
+    for (const filePath of videos) {
       const key = path.resolve(filePath).toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
-      if (isStableLibraryFile(filePath) && !isCatalogued(filePath)) {
+      if (isCataloguedInSnapshot(filePath, snapshot)) continue;
+      if (await isStableLibraryFileAsync(filePath)) {
         out.push({ filePath, kind: 'movie' });
       }
     }
   }
 
-  for (const filePath of listVideos(paths.tv)) {
+  const tvVideos = await listVideosAsync(paths.tv);
+  for (const filePath of tvVideos) {
     const key = path.resolve(filePath).toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
-    if (isStableLibraryFile(filePath) && !isCatalogued(filePath)) {
+    if (isCataloguedInSnapshot(filePath, snapshot)) continue;
+    if (await isStableLibraryFileAsync(filePath)) {
       out.push({ filePath, kind: 'episode' });
     }
   }
@@ -142,33 +189,39 @@ function collectLibraryCandidates(paths: AppPaths): Array<{ filePath: string; ki
 
 /**
  * Starts a non-blocking full scan of ALL uncatalogued movies & TV episodes.
- * Ideal for onboarding a 600-video PROD Synology library without HTTP timeouts.
+ * Returns immediately while NAS directory discovery and TMDB importing run
+ * asynchronously so Admin and TV stay 100% responsive even for 650+ NAS movies.
  */
 export function startFullLibraryScan(paths: AppPaths): LibraryScanProgress {
   if (scanState.running) return getLibraryScanProgress();
 
-  const candidates = collectLibraryCandidates(paths);
-
   scanState = {
-    running: candidates.length > 0,
-    total: candidates.length,
+    running: true,
+    total: 0,
     processed: 0,
     imported: 0,
     failed: 0,
-    currentFile: candidates[0] ? path.basename(candidates[0].filePath) : null,
+    currentFile: 'Scanning folders…',
     startedAt: new Date().toISOString(),
-    finishedAt: candidates.length === 0 ? new Date().toISOString() : null,
+    finishedAt: null,
   };
-
-  if (candidates.length === 0) {
-    logActivity('info', 'library', 'Full library scan: all videos already catalogued');
-    return getLibraryScanProgress();
-  }
-
-  logActivity('info', 'library', `Started full library scan (${candidates.length} uncatalogued video(s))`);
 
   void (async () => {
     try {
+      const candidates = await collectLibraryCandidatesAsync(paths);
+      scanState.total = candidates.length;
+
+      if (candidates.length === 0) {
+        logActivity('info', 'library', 'Full library scan: all videos already catalogued');
+        return;
+      }
+
+      logActivity(
+        'info',
+        'library',
+        `Started full library scan (${candidates.length} uncatalogued video(s))`,
+      );
+
       for (const item of candidates) {
         scanState.currentFile = path.basename(item.filePath);
         try {
@@ -176,6 +229,7 @@ export function startFullLibraryScan(paths: AppPaths): LibraryScanProgress {
             const imported = await importEpisodeFromFile(paths, item.filePath, {
               copyIntoLibrary: false,
               moveSource: false,
+              verifyMedia: false,
             });
             if (imported.ok) scanState.imported += 1;
             else scanState.failed += 1;
@@ -183,6 +237,7 @@ export function startFullLibraryScan(paths: AppPaths): LibraryScanProgress {
             const imported = await importMovieFromFile(paths, item.filePath, {
               organiseIntoLibrary: false,
               moveSource: false,
+              verifyMedia: false,
             });
             if (imported.ok) scanState.imported += 1;
             else scanState.failed += 1;
@@ -191,7 +246,12 @@ export function startFullLibraryScan(paths: AppPaths): LibraryScanProgress {
           scanState.failed += 1;
         }
         scanState.processed += 1;
+        await yieldToEventLoop();
       }
+    } catch (error) {
+      logActivity('error', 'library', 'Full library scan failed', {
+        error: error instanceof Error ? error.message : String(error),
+      });
     } finally {
       scanState.running = false;
       scanState.currentFile = null;
@@ -221,7 +281,7 @@ export async function scanLibraryFolders(
     };
   }
   const limit = options.limit ?? 50;
-  const candidates = collectLibraryCandidates(paths);
+  const candidates = await collectLibraryCandidatesAsync(paths);
 
   const result: LibraryScanResult = {
     scanned: candidates.length,
@@ -237,6 +297,7 @@ export async function scanLibraryFolders(
         const imported = await importEpisodeFromFile(paths, item.filePath, {
           copyIntoLibrary: false,
           moveSource: false,
+          verifyMedia: false,
         });
         if (imported.ok) {
           result.imported += 1;
@@ -249,6 +310,7 @@ export async function scanLibraryFolders(
         const imported = await importMovieFromFile(paths, item.filePath, {
           organiseIntoLibrary: false,
           moveSource: false,
+          verifyMedia: false,
         });
         if (imported.ok) {
           result.imported += 1;
@@ -262,6 +324,7 @@ export async function scanLibraryFolders(
       result.failed += 1;
       result.messages.push(error instanceof Error ? error.message : String(error));
     }
+    await yieldToEventLoop();
   }
 
   result.skipped = Math.max(0, candidates.length - Math.min(candidates.length, limit));

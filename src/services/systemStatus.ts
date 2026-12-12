@@ -25,11 +25,66 @@ function countFilesSafe(folder: string): number | undefined {
 
 function checkBinary(command: string, args: string[]): { available: boolean; version?: string } {
   try {
-    const output = execFileSync(command, args, { encoding: 'utf8' }).split('\n')[0]?.trim();
+    const output = execFileSync(command, args, { encoding: 'utf8', windowsHide: true, timeout: 4000 })
+      .split('\n')[0]
+      ?.trim();
     return { available: true, version: output };
   } catch {
     return { available: false };
   }
+}
+
+let cachedTools: {
+  ffmpeg: { available: boolean; version?: string };
+  ffprobe: { available: boolean; version?: string };
+} | null = null;
+
+function getCachedTools() {
+  if (!cachedTools) {
+    cachedTools = {
+      ffmpeg: checkBinary('ffmpeg', ['-version']),
+      ffprobe: checkBinary('ffprobe', ['-version']),
+    };
+  }
+  return cachedTools;
+}
+
+let cachedFolders: { key: string; at: number; items: FolderHealth[] } | null = null;
+const FOLDER_HEALTH_TTL_MS = 60_000;
+
+function getCachedFolderHealth(paths: AppPaths): FolderHealth[] {
+  const cacheKey = JSON.stringify([
+    paths.movies,
+    paths.extraMovieFolders ?? [],
+    paths.tv,
+    paths.downloadWatchFolders,
+    paths.artworkCache,
+    paths.subtitlesCache,
+    paths.temp,
+  ]);
+  const now = Date.now();
+  if (cachedFolders && cachedFolders.key === cacheKey && now - cachedFolders.at < FOLDER_HEALTH_TTL_MS) {
+    return cachedFolders.items;
+  }
+  const items: FolderHealth[] = [
+    { key: 'movies', ...pathStatus(paths.movies), fileCount: countFilesSafe(paths.movies) },
+    ...(paths.extraMovieFolders ?? []).map((folder, index) => ({
+      key: `movies_extra_${index + 1}`,
+      ...pathStatus(folder),
+      fileCount: countFilesSafe(folder),
+    })),
+    { key: 'tv', ...pathStatus(paths.tv), fileCount: countFilesSafe(paths.tv) },
+    ...paths.downloadWatchFolders.map((folder, index) => ({
+      key: `download_${index + 1}`,
+      ...pathStatus(folder),
+      fileCount: countFilesSafe(folder),
+    })),
+    { key: 'artwork', ...pathStatus(paths.artworkCache) },
+    { key: 'subtitles', ...pathStatus(paths.subtitlesCache) },
+    { key: 'temp', ...pathStatus(paths.temp) },
+  ];
+  cachedFolders = { key: cacheKey, at: now, items };
+  return items;
 }
 
 export function getOverview(paths: AppPaths) {
@@ -131,23 +186,7 @@ export function getOverview(paths: AppPaths) {
     )
     .all();
 
-  const folders: FolderHealth[] = [
-    { key: 'movies', ...pathStatus(paths.movies), fileCount: countFilesSafe(paths.movies) },
-    ...(paths.extraMovieFolders ?? []).map((folder, index) => ({
-      key: `movies_extra_${index + 1}`,
-      ...pathStatus(folder),
-      fileCount: countFilesSafe(folder),
-    })),
-    { key: 'tv', ...pathStatus(paths.tv), fileCount: countFilesSafe(paths.tv) },
-    ...paths.downloadWatchFolders.map((folder, index) => ({
-      key: `download_${index + 1}`,
-      ...pathStatus(folder),
-      fileCount: countFilesSafe(folder),
-    })),
-    { key: 'artwork', ...pathStatus(paths.artworkCache) },
-    { key: 'subtitles', ...pathStatus(paths.subtitlesCache) },
-    { key: 'temp', ...pathStatus(paths.temp) },
-  ];
+  const folders = getCachedFolderHealth(paths);
 
   let databaseSize: number | null = null;
   try {
@@ -168,10 +207,7 @@ export function getOverview(paths: AppPaths) {
       errors: errors.c,
     },
     folders,
-    tools: {
-      ffmpeg: checkBinary('ffmpeg', ['-version']),
-      ffprobe: checkBinary('ffprobe', ['-version']),
-    },
+    tools: getCachedTools(),
     database: {
       path: paths.database,
       exists: existsSync(paths.database),

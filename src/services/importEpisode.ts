@@ -61,10 +61,11 @@ function organisedEpisodePath(
 export async function importEpisodeFromFile(
   paths: AppPaths,
   filePath: string,
-  options: { copyIntoLibrary?: boolean; moveSource?: boolean } = {},
+  options: { copyIntoLibrary?: boolean; moveSource?: boolean; verifyMedia?: boolean } = {},
 ): Promise<EpisodeImportResult> {
   const copyIntoLibrary = options.copyIntoLibrary ?? true;
   const moveSource = options.moveSource ?? false;
+  const shouldVerify = options.verifyMedia ?? (copyIntoLibrary || moveSource);
 
   if (!existsSync(filePath)) {
     return { ok: false, filePath, message: 'File does not exist' };
@@ -73,14 +74,16 @@ export async function importEpisodeFromFile(
     return { ok: false, filePath, message: 'Not a supported video file' };
   }
 
-  const health = await verifyMediaFile(filePath);
-  if (!health.ok) {
-    logActivity('warn', 'import', 'Rejected faulty or incomplete episode file', {
-      filePath,
-      code: health.code,
-      reason: health.reason,
-    });
-    return { ok: false, filePath, message: health.reason };
+  if (shouldVerify) {
+    const health = await verifyMediaFile(filePath);
+    if (!health.ok) {
+      logActivity('warn', 'import', 'Rejected faulty or incomplete episode file', {
+        filePath,
+        code: health.code,
+        reason: health.reason,
+      });
+      return { ok: false, filePath, message: health.reason };
+    }
   }
 
   const parsed = parseEpisodeFilename(filePath);

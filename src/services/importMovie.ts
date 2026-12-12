@@ -46,10 +46,12 @@ function organisedMoviePath(
 export async function importMovieFromFile(
   paths: AppPaths,
   filePath: string,
-  options: { organiseIntoLibrary?: boolean; moveSource?: boolean } = {},
+  options: { organiseIntoLibrary?: boolean; moveSource?: boolean; verifyMedia?: boolean } = {},
 ): Promise<ImportResult> {
   const organiseIntoLibrary = options.organiseIntoLibrary ?? false;
   const moveSource = options.moveSource ?? false;
+  // Always verify downloads before moving/importing; skip heavy SMB ffprobe on existing library bulk scans.
+  const shouldVerify = options.verifyMedia ?? (organiseIntoLibrary || moveSource);
   if (!existsSync(filePath)) {
     return { ok: false, filePath, message: 'File does not exist' };
   }
@@ -57,14 +59,16 @@ export async function importMovieFromFile(
     return { ok: false, filePath, message: 'Not a supported video file' };
   }
 
-  const health = await verifyMediaFile(filePath);
-  if (!health.ok) {
-    logActivity('warn', 'import', 'Rejected faulty or incomplete movie file', {
-      filePath,
-      code: health.code,
-      reason: health.reason,
-    });
-    return { ok: false, filePath, message: health.reason };
+  if (shouldVerify) {
+    const health = await verifyMediaFile(filePath);
+    if (!health.ok) {
+      logActivity('warn', 'import', 'Rejected faulty or incomplete movie file', {
+        filePath,
+        code: health.code,
+        reason: health.reason,
+      });
+      return { ok: false, filePath, message: health.reason };
+    }
   }
 
   const parsed = parseMovieFilename(filePath);
