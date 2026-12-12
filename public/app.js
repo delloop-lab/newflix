@@ -603,6 +603,7 @@ function renderSettings(data) {
     const incomingInput = el('path-incoming');
     const completedInput = el('path-completed');
     const moviesInput = el('path-movies');
+    const extraMoviesInput = el('path-extra-movies');
     const tvInput = el('path-tv');
     const artworkInput = el('path-artwork');
     const subtitlesInput = el('path-subtitles');
@@ -613,6 +614,11 @@ function renderSettings(data) {
     if (incomingInput) incomingInput.value = data.pathsConfig.incomingFolder || '';
     if (completedInput) completedInput.value = data.pathsConfig.completedFolder || '';
     if (moviesInput) moviesInput.value = data.pathsConfig.movies || '';
+    if (extraMoviesInput) {
+      extraMoviesInput.value = Array.isArray(data.pathsConfig.extraMovieFolders)
+        ? data.pathsConfig.extraMovieFolders.join('\n')
+        : '';
+    }
     if (tvInput) tvInput.value = data.pathsConfig.tv || '';
     if (artworkInput) artworkInput.value = data.pathsConfig.artworkCache || '';
     if (subtitlesInput) subtitlesInput.value = data.pathsConfig.subtitlesCache || '';
@@ -1645,6 +1651,7 @@ el('env-form')?.addEventListener('submit', async (event) => {
   'path-incoming',
   'path-completed',
   'path-movies',
+  'path-extra-movies',
   'path-tv',
   'path-artwork',
   'path-subtitles',
@@ -1738,6 +1745,45 @@ document.querySelectorAll('.browse-folder-btn').forEach((btn) => {
   });
 });
 
+el('add-extra-movie-folder-btn')?.addEventListener('click', async () => {
+  const btn = el('add-extra-movie-folder-btn');
+  const textarea = el('path-extra-movies');
+  const status = el('save-paths-status');
+  if (!textarea) return;
+  if (btn) btn.disabled = true;
+  if (status) status.textContent = 'Opening folder picker on this PC…';
+  try {
+    const existing = textarea.value
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const initialDir = existing[existing.length - 1] || el('path-movies')?.value?.trim() || '';
+    const response = await fetch('/api/system/browse-folder', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ initialDir }),
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || 'Folder picker failed');
+    if (payload.path) {
+      const normalizedNew = payload.path.trim();
+      const existsAlready = existing.some((p) => p.toLowerCase() === normalizedNew.toLowerCase());
+      if (!existsAlready) {
+        existing.push(normalizedNew);
+        textarea.value = existing.join('\n');
+        pathsFormDirty = true;
+      }
+      if (status) status.textContent = `Added movie folder: ${normalizedNew} (click Save & Apply All Folders to activate)`;
+    } else if (status) {
+      status.textContent = 'Folder selection cancelled.';
+    }
+  } catch (error) {
+    if (status) status.textContent = error instanceof Error ? error.message : String(error);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
 el('paths-form')?.addEventListener('submit', async (event) => {
   event.preventDefault();
   const status = el('save-paths-status');
@@ -1745,6 +1791,10 @@ el('paths-form')?.addEventListener('submit', async (event) => {
   if (btn) btn.disabled = true;
   if (status) status.textContent = 'Saving all folders and applying live…';
   try {
+    const extraMovieFolders = (el('path-extra-movies')?.value || '')
+      .split(/\r?\n|;/)
+      .map((line) => line.trim())
+      .filter(Boolean);
     const response = await fetch('/api/paths', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -1753,6 +1803,7 @@ el('paths-form')?.addEventListener('submit', async (event) => {
         incomingFolder: el('path-incoming')?.value?.trim(),
         completedFolder: el('path-completed')?.value?.trim(),
         movies: el('path-movies')?.value?.trim(),
+        extraMovieFolders,
         tv: el('path-tv')?.value?.trim(),
         artworkCache: el('path-artwork')?.value?.trim(),
         subtitlesCache: el('path-subtitles')?.value?.trim(),

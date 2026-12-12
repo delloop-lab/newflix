@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
-import type { AppPaths } from '../config/loadPaths.js';
+import { getAllMovieFolders, type AppPaths } from '../config/loadPaths.js';
 import { getDb, logActivity } from '../db/database.js';
 import { isVideoFile, parseMovieFilename } from './filenameParse.js';
 import { parseEpisodeFilename } from './tvFilenameParse.js';
@@ -60,7 +60,9 @@ export class AutoLibraryService {
 
   private shouldAutoProcess(filePath: string): boolean {
     if (!isVideoFile(filePath)) return false;
-    if (isUnderDirectory(filePath, this.paths.movies)) return false;
+    for (const movieFolder of getAllMovieFolders(this.paths)) {
+      if (isUnderDirectory(filePath, movieFolder)) return false;
+    }
     if (isUnderDirectory(filePath, this.paths.tv)) return false;
     return this.autoRoots.some((root) => isUnderDirectory(filePath, root));
   }
@@ -71,10 +73,11 @@ export class AutoLibraryService {
     try {
       this.scanDownloadFoldersIntoQueue();
       await this.processPendingQueue();
-      // Scan organised library folders about every 3 minutes for uncatalogued files.
+      // Scan organised library folders once at boot, then every 30 minutes (90 × 20s ticks),
+      // staying quiet in Activity unless new files were actually imported or failed.
       this.libraryScanTicks += 1;
-      if (!isLibraryScanRunning() && (this.libraryScanTicks === 1 || this.libraryScanTicks % 9 === 0)) {
-        await scanLibraryFolders(this.paths, { limit: 50 });
+      if (!isLibraryScanRunning() && (this.libraryScanTicks === 1 || this.libraryScanTicks % 90 === 0)) {
+        await scanLibraryFolders(this.paths, { limit: 50, quietWhenEmpty: true });
       }
     } catch (error) {
       logActivity('error', 'auto', 'Automatic library tick failed', {

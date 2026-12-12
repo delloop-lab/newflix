@@ -7,6 +7,7 @@ const PathsSchema = z.object({
   environment: z.string().default('development'),
   mediaRoot: z.string(),
   movies: z.string(),
+  extraMovieFolders: z.array(z.string()).default([]),
   tv: z.string(),
   downloadWatchFolders: z.array(z.string()).min(1),
   artworkCache: z.string(),
@@ -50,6 +51,19 @@ function fallbackIfDriveMissing(configured: string, fallback: string): string {
 }
 
 function normalizePaths(parsed: AppPaths): AppPaths {
+  const resolvedMovies = path.resolve(parsed.movies);
+  const resolvedMoviesLower = resolvedMovies.toLowerCase();
+  const seenExtra = new Set<string>([resolvedMoviesLower]);
+  const uniqueExtraMovies: string[] = [];
+  for (const rawFolder of parsed.extraMovieFolders ?? []) {
+    const trimmed = rawFolder.trim();
+    if (!trimmed) continue;
+    const resolved = path.resolve(trimmed);
+    const key = resolved.toLowerCase();
+    if (seenExtra.has(key)) continue;
+    seenExtra.add(key);
+    uniqueExtraMovies.push(resolved);
+  }
   const uniqueWatch = Array.from(
     new Set(
       parsed.downloadWatchFolders
@@ -61,7 +75,8 @@ function normalizePaths(parsed: AppPaths): AppPaths {
   return {
     ...parsed,
     mediaRoot: path.resolve(parsed.mediaRoot),
-    movies: path.resolve(parsed.movies),
+    movies: resolvedMovies,
+    extraMovieFolders: uniqueExtraMovies,
     tv: path.resolve(parsed.tv),
     downloadWatchFolders: uniqueWatch.length ? uniqueWatch : [path.resolve(parsed.mediaRoot, 'downloads')],
     artworkCache: path.resolve(parsed.artworkCache),
@@ -69,6 +84,10 @@ function normalizePaths(parsed: AppPaths): AppPaths {
     temp: path.resolve(parsed.temp),
     database: path.resolve(parsed.database),
   };
+}
+
+export function getAllMovieFolders(paths: AppPaths): string[] {
+  return [paths.movies, ...(paths.extraMovieFolders ?? [])].filter(Boolean);
 }
 
 export function loadPaths(): AppPaths {
@@ -119,6 +138,10 @@ export function saveLocalPaths(current: AppPaths, updates: Partial<AppPaths>): A
   const merged = PathsSchema.parse({
     ...current,
     ...updates,
+    extraMovieFolders:
+      updates.extraMovieFolders !== undefined
+        ? updates.extraMovieFolders.map((folder) => folder.trim()).filter(Boolean)
+        : current.extraMovieFolders ?? [],
     downloadWatchFolders:
       updates.downloadWatchFolders !== undefined
         ? updates.downloadWatchFolders.map((folder) => folder.trim()).filter(Boolean)

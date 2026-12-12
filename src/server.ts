@@ -261,6 +261,7 @@ async function main(): Promise<void> {
     environment: paths.environment,
     mediaRoot: paths.mediaRoot,
     movies: paths.movies,
+    extraMovieFolders: paths.extraMovieFolders ?? [],
     tv: paths.tv,
     downloadWatchFolders: paths.downloadWatchFolders,
     incomingFolder: paths.downloadWatchFolders[0] ?? '',
@@ -280,6 +281,7 @@ async function main(): Promise<void> {
       incomingFolder?: string;
       completedFolder?: string;
       movies?: string;
+      extraMovieFolders?: string[] | string;
       tv?: string;
       artworkCache?: string;
       subtitlesCache?: string;
@@ -301,6 +303,16 @@ async function main(): Promise<void> {
         return reply.code(400).send({ error: 'At least one download watch folder (incoming or completed) is required' });
       }
 
+      let nextExtraMovies: string[] | undefined;
+      if (body.extraMovieFolders !== undefined) {
+        nextExtraMovies = Array.isArray(body.extraMovieFolders)
+          ? body.extraMovieFolders.map((f) => String(f || '').trim()).filter(Boolean)
+          : String(body.extraMovieFolders || '')
+              .split(/\r?\n|;/)
+              .map((f) => f.trim())
+              .filter(Boolean);
+      }
+
       const previousDatabase = paths.database;
       let nextDatabase = (body.database ?? paths.database).trim() || paths.database;
       // If the user selected or typed a folder path instead of a .sqlite/.db file, append library.sqlite.
@@ -313,6 +325,7 @@ async function main(): Promise<void> {
         environment: body.environment?.trim() || paths.environment,
         mediaRoot: body.mediaRoot?.trim() || paths.mediaRoot,
         movies: body.movies?.trim() || paths.movies,
+        extraMovieFolders: nextExtraMovies !== undefined ? nextExtraMovies : paths.extraMovieFolders,
         tv: body.tv?.trim() || paths.tv,
         artworkCache: body.artworkCache?.trim() || paths.artworkCache,
         subtitlesCache: body.subtitlesCache?.trim() || paths.subtitlesCache,
@@ -336,6 +349,7 @@ async function main(): Promise<void> {
         environment: paths.environment,
         mediaRoot: paths.mediaRoot,
         movies: paths.movies,
+        extraMovieFolders: paths.extraMovieFolders,
         tv: paths.tv,
         artworkCache: paths.artworkCache,
         subtitlesCache: paths.subtitlesCache,
@@ -355,6 +369,7 @@ async function main(): Promise<void> {
           environment: paths.environment,
           mediaRoot: paths.mediaRoot,
           movies: paths.movies,
+          extraMovieFolders: paths.extraMovieFolders,
           tv: paths.tv,
           artworkCache: paths.artworkCache,
           subtitlesCache: paths.subtitlesCache,

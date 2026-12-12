@@ -269,7 +269,27 @@ main {
   font-size: 0.8rem;
 }
 
-/* Compact word-first expandable rows for Admin Movie Library & TV Library */
+.input-action-row--top {
+  align-items: flex-start;
+}
+
+.paths-form textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 68px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg-soft);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
+.paths-form textarea:focus {
+  outline: 1px solid var(--accent);
+}
 .library-list {
   display: flex;
   flex-direction: column;

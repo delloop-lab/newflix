@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
-import type { AppPaths } from '../config/loadPaths.js';
+import { getAllMovieFolders, type AppPaths } from '../config/loadPaths.js';
 import { getDb, logActivity } from '../db/database.js';
 import { isVideoFile, parseMovieFilename } from './filenameParse.js';
 import { parseEpisodeFilename } from './tvFilenameParse.js';
@@ -113,6 +113,33 @@ export function isLibraryScanRunning(): boolean {
   return scanState.running;
 }
 
+function collectLibraryCandidates(paths: AppPaths): Array<{ filePath: string; kind: 'movie' | 'episode' }> {
+  const seen = new Set<string>();
+  const out: Array<{ filePath: string; kind: 'movie' | 'episode' }> = [];
+
+  for (const movieFolder of getAllMovieFolders(paths)) {
+    for (const filePath of listVideos(movieFolder)) {
+      const key = path.resolve(filePath).toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (isStableLibraryFile(filePath) && !isCatalogued(filePath)) {
+        out.push({ filePath, kind: 'movie' });
+      }
+    }
+  }
+
+  for (const filePath of listVideos(paths.tv)) {
+    const key = path.resolve(filePath).toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (isStableLibraryFile(filePath) && !isCatalogued(filePath)) {
+      out.push({ filePath, kind: 'episode' });
+    }
+  }
+
+  return out;
+}
+
 /**
  * Starts a non-blocking full scan of ALL uncatalogued movies & TV episodes.
  * Ideal for onboarding a 600-video PROD Synology library without HTTP timeouts.
@@ -120,10 +147,7 @@ export function isLibraryScanRunning(): boolean {
 export function startFullLibraryScan(paths: AppPaths): LibraryScanProgress {
   if (scanState.running) return getLibraryScanProgress();
 
-  const candidates = [
-    ...listVideos(paths.movies).map((filePath) => ({ filePath, kind: 'movie' as const })),
-    ...listVideos(paths.tv).map((filePath) => ({ filePath, kind: 'episode' as const })),
-  ].filter(({ filePath }) => isStableLibraryFile(filePath) && !isCatalogued(filePath));
+  const candidates = collectLibraryCandidates(paths);
 
   scanState = {
     running: candidates.length > 0,
@@ -185,7 +209,7 @@ export function startFullLibraryScan(paths: AppPaths): LibraryScanProgress {
 
 export async function scanLibraryFolders(
   paths: AppPaths,
-  options: { limit?: number } = {},
+  options: { limit?: number; quietWhenEmpty?: boolean } = {},
 ): Promise<LibraryScanResult> {
   if (scanState.running) {
     return {
@@ -197,10 +221,7 @@ export async function scanLibraryFolders(
     };
   }
   const limit = options.limit ?? 50;
-  const candidates = [
-    ...listVideos(paths.movies).map((filePath) => ({ filePath, kind: 'movie' as const })),
-    ...listVideos(paths.tv).map((filePath) => ({ filePath, kind: 'episode' as const })),
-  ].filter(({ filePath }) => isStableLibraryFile(filePath) && !isCatalogued(filePath));
+  const candidates = collectLibraryCandidates(paths);
 
   const result: LibraryScanResult = {
     scanned: candidates.length,
@@ -245,12 +266,14 @@ export async function scanLibraryFolders(
 
   result.skipped = Math.max(0, candidates.length - Math.min(candidates.length, limit));
 
-  logActivity('info', 'library', 'Library folder scan finished', {
-    scanned: result.scanned,
-    imported: result.imported,
-    failed: result.failed,
-    skipped: result.skipped,
-  });
+  if (!options.quietWhenEmpty || result.imported > 0 || result.failed > 0) {
+    logActivity('info', 'library', 'Library folder scan finished', {
+      scanned: result.scanned,
+      imported: result.imported,
+      failed: result.failed,
+      skipped: result.skipped,
+    });
+  }
 
   return result;
 }

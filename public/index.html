@@ -4,8 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Newflix Admin</title>
-    <link rel="stylesheet" href="/styles.css?v=20261212f" />
-    <link rel="stylesheet" href="/glass-buttons.css?v=20261212f" />
+    <link rel="stylesheet" href="/styles.css?v=20261212g" />
+    <link rel="stylesheet" href="/glass-buttons.css?v=20261212g" />
   </head>
   <body>
     <div class="app">
@@ -248,10 +248,17 @@
                 </div>
               </div>
               <div class="form-row">
-                <label for="path-movies">Movies library folder <span class="muted">(Media drive / NAS)</span></label>
+                <label for="path-movies">Primary Movies library folder <span class="muted">(Media drive / NAS — new downloaded movies are moved here)</span></label>
                 <div class="input-action-row">
                   <input id="path-movies" type="text" placeholder="D:\newflix-media\movies" required />
                   <button type="button" class="btn-secondary browse-folder-btn" data-target="path-movies">Browse…</button>
+                </div>
+              </div>
+              <div class="form-row">
+                <label for="path-extra-movies">Additional movie folders to scan <span class="muted">(optional — one folder per line; scanned in place without moving files)</span></label>
+                <div class="input-action-row input-action-row--top">
+                  <textarea id="path-extra-movies" rows="3" placeholder="Z:\Movies-4K&#10;E:\Archive Movies"></textarea>
+                  <button type="button" id="add-extra-movie-folder-btn" class="btn-secondary">Add folder…</button>
                 </div>
               </div>
               <div class="form-row">
@@ -365,6 +372,6 @@
         <div id="modal-body"></div>
       </div>
     </div>
-    <script src="/app.js?v=20261212f"></script>
+    <script src="/app.js?v=20261212g"></script>
   </body>
 </html>

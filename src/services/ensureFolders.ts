@@ -12,6 +12,7 @@ export function ensureMediaFolders(paths: AppPaths): FolderWarning[] {
     new Set([
       paths.mediaRoot,
       paths.movies,
+      ...(paths.extraMovieFolders ?? []),
       paths.tv,
       paths.artworkCache,
       paths.subtitlesCache,

@@ -133,6 +133,11 @@ export function getOverview(paths: AppPaths) {
 
   const folders: FolderHealth[] = [
     { key: 'movies', ...pathStatus(paths.movies), fileCount: countFilesSafe(paths.movies) },
+    ...(paths.extraMovieFolders ?? []).map((folder, index) => ({
+      key: `movies_extra_${index + 1}`,
+      ...pathStatus(folder),
+      fileCount: countFilesSafe(folder),
+    })),
     { key: 'tv', ...pathStatus(paths.tv), fileCount: countFilesSafe(paths.tv) },
     ...paths.downloadWatchFolders.map((folder, index) => ({
       key: `download_${index + 1}`,
