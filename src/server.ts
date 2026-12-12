@@ -1004,6 +1004,8 @@ async function main(): Promise<void> {
   });
 
   await app.listen({ port: PORT, host: HOST });
+  // Non-blocking auto-resume for local torlnk serve (never-seed enforced)
+  void ensureTorlnkServe(paths).catch(() => {});
   logActivity('info', 'system', 'Newflix Media Manager started', {
     port: PORT,
     host: HOST,

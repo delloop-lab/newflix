@@ -5,6 +5,7 @@ import type { AppPaths } from '../config/loadPaths.js';
 import { getDb, logActivity } from '../db/database.js';
 import { getAllocatedBytes, isEffectivelyComplete } from './sparseFile.js';
 import { verifyMediaFile } from './mediaHealth.js';
+import { isFileActiveInTorlnk } from './torlnk.js';
 
 const VIDEO_EXTENSIONS = new Set([
   '.mkv',
@@ -156,6 +157,11 @@ export class DownloadMonitor {
         continue;
       }
       const allocated = getAllocatedBytes(tracked.path, size);
+
+      if (isFileActiveInTorlnk(tracked.path)) {
+        tracked.stableChecks = 0;
+        continue;
+      }
 
       if (size === tracked.lastSize && allocated === tracked.lastAllocated && size > 0) {
         tracked.stableChecks += 1;

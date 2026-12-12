@@ -51,6 +51,18 @@ let managedChild: ChildProcess | null = null;
 let managedDir: string | null = null;
 let lastDaemonError: string | null = null;
 let neverSeedTimer: NodeJS.Timeout | null = null;
+let activeTorlnkNames = new Set<string>();
+
+export function isFileActiveInTorlnk(filePath: string): boolean {
+  if (!activeTorlnkNames.size) return false;
+  const base = path.basename(filePath).toLowerCase();
+  const normalized = path.normalize(filePath).toLowerCase();
+  for (const name of activeTorlnkNames) {
+    if (!name) continue;
+    if (base === name || normalized.includes(name)) return true;
+  }
+  return false;
+}
 
 function resolveTorlnkCliPath(): string | null {
   const candidate = path.join(getProjectRoot(), 'node_modules', 'torlnk', 'dist', 'cli.cjs');
@@ -392,6 +404,7 @@ export async function getTorlnkDownloads(): Promise<{
   seeds: RawTorlnkDownload[];
 }> {
   if (!(await isTorlnkServeHealthy())) {
+    activeTorlnkNames = new Set<string>();
     return { serving: false, downloadDir: managedDir, items: [], seeds: [] };
   }
   const res = await fetch(`${TORLNK_BASE_URL}/downloads`, {
@@ -404,11 +417,22 @@ export async function getTorlnkDownloads(): Promise<{
     downloads?: RawTorlnkDownload[];
     seeds?: RawTorlnkDownload[];
   };
+  const items = Array.isArray(body.downloads) ? body.downloads : [];
+  const seeds = Array.isArray(body.seeds) ? body.seeds : [];
+  activeTorlnkNames = new Set(
+    items
+      .filter((item) => {
+        const s = String(item.status || '').toLowerCase();
+        return s !== 'done' && s !== 'complete' && s !== 'finished';
+      })
+      .map((item) => String(item.name || '').trim().toLowerCase())
+      .filter(Boolean),
+  );
   return {
     serving: true,
     downloadDir: managedDir,
-    items: Array.isArray(body.downloads) ? body.downloads : [],
-    seeds: Array.isArray(body.seeds) ? body.seeds : [],
+    items,
+    seeds,
   };
 }
 

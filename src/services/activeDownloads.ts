@@ -9,6 +9,7 @@ import { parseEpisodeFilename } from './tvFilenameParse.js';
 import { pickBestMatch, searchMovies, getTmdbConfig } from './tmdb.js';
 import { pickBestTvMatch, searchTvShows } from './tmdbTv.js';
 import { getAllocatedBytes, isEffectivelyComplete } from './sparseFile.js';
+import { getTorlnkDownloads } from './torlnk.js';
 
 export type ActiveDownloadItem = {
   id: string;
@@ -396,7 +397,125 @@ export async function getActiveDownloads(paths: AppPaths): Promise<ActiveDownloa
     .map(({ item }) => item);
 
   // One poster per show (or movie) — never one card per episode file.
-  return collapseDownloadsByShow(active).sort((a, b) => b.allocatedBytes - a.allocatedBytes);
+  const diskCollapsed = collapseDownloadsByShow(active);
+
+  // Also include live downloads managed by local torlnk serve (with exact % and speed!)
+  const torlnkItems = await mapLiveTorlnkDownloads();
+  if (!torlnkItems.length) {
+    return diskCollapsed.sort((a, b) => b.allocatedBytes - a.allocatedBytes);
+  }
+
+  const torlnkCollapsed = collapseDownloadsByShow(torlnkItems);
+  const torlnkKeys = new Set(torlnkCollapsed.map(downloadGroupKey));
+  const merged = [
+    ...torlnkCollapsed,
+    ...diskCollapsed.filter((item) => !torlnkKeys.has(downloadGroupKey(item))),
+  ];
+  return merged.sort((a, b) => b.progressPercent - a.progressPercent || b.allocatedBytes - a.allocatedBytes);
+}
+
+function lookupLocalPosterUrl(type: 'movie' | 'series', title: string): string | null {
+  try {
+    const db = getDb();
+    const row = (
+      type === 'series'
+        ? db.prepare('SELECT poster_path FROM series WHERE LOWER(title) = LOWER(?) LIMIT 1').get(title)
+        : db.prepare('SELECT poster_path FROM movies WHERE LOWER(title) = LOWER(?) LIMIT 1').get(title)
+    ) as { poster_path: string | null } | undefined;
+    if (!row?.poster_path) return null;
+    if (row.poster_path.startsWith('/') && !row.poster_path.includes('\\') && row.poster_path.split('/').length <= 2) {
+      return null;
+    }
+    return `/artwork/${encodeURIComponent(path.basename(row.poster_path))}`;
+  } catch {
+    return null;
+  }
+}
+
+function formatSpeedShort(bps?: number): string {
+  const n = Number(bps) || 0;
+  if (n <= 0) return '';
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB/s`;
+  return `${Math.round(n / 1024)} KB/s`;
+}
+
+async function mapLiveTorlnkDownloads(): Promise<ActiveDownloadItem[]> {
+  try {
+    const { serving, downloadDir, items } = await getTorlnkDownloads();
+    if (!serving || !items.length) return [];
+    const results: ActiveDownloadItem[] = [];
+    for (const dl of items) {
+      const rawName = String(dl.name || dl.id || '').trim();
+      if (!rawName) continue;
+      const statusLower = String(dl.status || 'downloading').toLowerCase();
+      if (statusLower === 'done' || statusLower === 'complete' || statusLower === 'finished') continue;
+
+      const ep = parseEpisodeFilename(rawName);
+      const isSeries = Boolean(ep?.showTitle);
+      const mv = isSeries ? null : parseMovieFilename(rawName);
+      const type: 'movie' | 'series' = isSeries ? 'series' : 'movie';
+      const title = isSeries ? ep!.showTitle : mv?.title || rawName;
+      const year = isSeries ? null : mv?.year ?? null;
+      const pct = Math.max(0, Math.min(99, Math.round(Number(dl.progress ?? 0))));
+      const isPaused = statusLower.includes('pause') || statusLower === 'stopped';
+      const speedText = formatSpeedShort(dl.speed);
+      const peersText = Number(dl.peers) > 0 ? `${dl.peers} peers` : '';
+      const epCode = isSeries && ep?.season != null && ep?.episode != null
+        ? `S${String(ep.season).padStart(2, '0')}E${String(ep.episode).padStart(2, '0')}`
+        : '';
+
+      const subtitle = [
+        epCode,
+        isPaused ? `Paused · ${pct}%` : `${pct}%`,
+        speedText,
+        peersText,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+
+      const cacheKey = `${type}:${title.toLowerCase()}:${year ?? ''}`;
+      let posterUrl = lookupLocalPosterUrl(type, title) || posterCache.get(cacheKey) || null;
+      if (!posterUrl && !posterCache.has(cacheKey)) {
+        try {
+          const cfg = await getTmdbConfig();
+          let tmdbPath: string | null = null;
+          if (type === 'series') {
+            const matches = await searchTvShows(title, year);
+            tmdbPath = pickBestTvMatch(matches, title, year)?.poster_path ?? null;
+          } else {
+            const matches = await searchMovies(title, year);
+            tmdbPath = pickBestMatch(matches, title, year)?.poster_path ?? null;
+          }
+          posterUrl = tmdbPath ? `${cfg.images.secure_base_url}w342${tmdbPath}` : null;
+          posterCache.set(cacheKey, posterUrl);
+        } catch {
+          posterCache.set(cacheKey, null);
+        }
+      }
+
+      const filePath = downloadDir ? path.join(downloadDir, rawName) : rawName;
+      results.push({
+        id: `torlnk-${dl.id || dl.infoHash || downloadIdFor(rawName)}`,
+        type,
+        title,
+        year,
+        subtitle,
+        filePath,
+        filePaths: [filePath],
+        sizeBytes: 0,
+        allocatedBytes: 0,
+        expectedBytes: null,
+        growing: !isPaused,
+        status: isPaused ? 'stopped' : 'downloading',
+        progressPercent: Math.max(1, pct),
+        posterUrl,
+        isDownloading: true,
+      });
+    }
+    return results;
+  } catch {
+    return [];
+  }
 }
 
 function downloadGroupKey(item: ActiveDownloadItem): string {
@@ -431,11 +550,15 @@ function collapseDownloadsByShow(items: ActiveDownloadItem[]): ActiveDownloadIte
       : anyStopped
         ? 'stopped'
         : 'finalizing';
-    const progressPercent = expectedBytes > 0 ? Math.round((allocatedBytes / expectedBytes) * 100) : 0;
+    const progressPercent =
+      expectedBytes > 0
+        ? Math.round((allocatedBytes / expectedBytes) * 100)
+        : Math.round(group.reduce((sum, item) => sum + (item.progressPercent || 0), 0) / group.length);
     const haveMb = Math.round(allocatedBytes / (1024 * 1024));
     const totalMb = Math.round(expectedBytes / (1024 * 1024));
-    const sizeLabel = totalMb > 0 ? `${haveMb} / ${totalMb} MB` : `${haveMb} MB`;
-    const primary = [...group].sort((a, b) => b.allocatedBytes - a.allocatedBytes)[0];
+    const sizeLabel =
+      totalMb > 0 ? `${haveMb} / ${totalMb} MB` : haveMb > 0 ? `${haveMb} MB` : `${progressPercent}%`;
+    const primary = [...group].sort((a, b) => b.progressPercent - a.progressPercent || b.allocatedBytes - a.allocatedBytes)[0];
     const countLabel =
       primary.type === 'series'
         ? `${group.length} episodes · ${sizeLabel}`
