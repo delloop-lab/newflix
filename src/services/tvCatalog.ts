@@ -342,8 +342,9 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
     newReleases[0] ??
     null;
 
-  // Landscape "Your Next Watch": newest unwatched movies for this profile (exclude today's featured)
-  const yourNextWatch = unwatchedMovies
+  // Landscape "Your Next Watch": newest NOT-YET-PLAYED movies for this profile
+  // (never duplicates Continue Watching in-progress items or today's featured Hero)
+  const yourNextWatch = unplayedMovies
     .filter((movie) => !hero || movie.id !== hero.id)
     .slice(0, 16)
     .map((movie) => ({

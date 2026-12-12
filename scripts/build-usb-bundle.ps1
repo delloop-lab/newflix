@@ -28,22 +28,22 @@ foreach ($item in $itemsToCopy) {
   }
 }
 
-# Write PROD-safe default config\paths.json (all local caches + SQLite on C:\Newflix\data so it boots on ANY laptop with no D: drive)
+# Write flexible default config\paths.json (overwritten by INSTALL-PROD.bat to match chosen app & media folders)
 New-Item -ItemType Directory -Force -Path (Join-Path $AppDest "config") | Out-Null
 $prodDefaultPaths = @'
 {
   "environment": "production",
-  "mediaRoot": "C:\\Newflix\\data\\media",
-  "movies": "C:\\Newflix\\data\\media\\movies",
-  "tv": "C:\\Newflix\\data\\media\\tv",
+  "mediaRoot": "Z:\\",
+  "movies": "Z:\\movies",
+  "tv": "Z:\\tv",
   "downloadWatchFolders": [
-    "C:\\Newflix\\data\\media\\downloads\\incoming",
-    "C:\\Newflix\\data\\media\\downloads\\completed"
+    "Z:\\downloads\\incoming",
+    "Z:\\downloads\\completed"
   ],
-  "artworkCache": "C:\\Newflix\\data\\artwork",
-  "subtitlesCache": "C:\\Newflix\\data\\subtitles",
-  "temp": "C:\\Newflix\\data\\temp",
-  "database": "C:\\Newflix\\data\\library.sqlite"
+  "artworkCache": "D:\\projects\\newflix\\data\\library-artwork",
+  "subtitlesCache": "D:\\projects\\newflix\\data\\subtitles",
+  "temp": "D:\\projects\\newflix\\data\\temp",
+  "database": "D:\\projects\\newflix\\data\\library.sqlite"
 }
 '@
 Set-Content -Path (Join-Path $AppDest "config\paths.json") -Value $prodDefaultPaths -Encoding UTF8
@@ -153,22 +153,35 @@ pause
 '@
 Set-Content -Path (Join-Path $AppDest "START-NEWFLIX.bat") -Value $startBat -Encoding ASCII
 
-# 7. Write one-click INSTALL-PROD.bat at USB root
+# 7. Write interactive one-click INSTALL-PROD.bat at USB root (supports custom app folder + separate media drive)
 $installBat = @'
 @echo off
 setlocal
-set "TARGET=C:\Newflix"
 echo ============================================
 echo   Newflix PROD Installer (Offline USB)
 echo ============================================
-echo Installing Newflix to %TARGET% ...
+echo.
+set "TARGET=D:\projects\newflix"
+set /p "TARGET=App install folder [%TARGET%]: "
+if "%TARGET:~-1%"=="\" set "TARGET=%TARGET:~0,-1%"
+set "MEDIA=Z:\"
+set /p "MEDIA=Media drive or root folder [%MEDIA%]: "
+
+echo.
+echo Installing Newflix app to: %TARGET%
+echo Default media root:        %MEDIA%
+echo Cache ^& SQLite database:   %TARGET%\data
+echo.
 if not exist "%TARGET%" mkdir "%TARGET%"
-robocopy "%~dp0newflix" "%TARGET%" /E /NFL /NDL /NJH /NJS /NC /NS
+robocopy "%~dp0newflix" "%TARGET%" /E /NFL /NDL /NJH /NJS /NC /NS /XD data /XF paths.local.json
 if errorlevel 8 (
   echo ERROR: Copy failed.
   pause
   exit /b 1
 )
+
+echo Configuring config\paths.json for this PC...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$app = '%TARGET%'.TrimEnd('\'); $med = '%MEDIA%'.TrimEnd('\'); if ($med -match '^[A-Za-z]:$') { $medRoot = $med + '\'; $medBase = $med } else { $medRoot = $med; $medBase = $med }; $obj = [ordered]@{ environment='production'; mediaRoot=$medRoot; movies=\"$medBase\movies\"; tv=\"$medBase\tv\"; downloadWatchFolders=@(\"$medBase\downloads\incoming\", \"$medBase\downloads\completed\"); artworkCache=\"$app\data\library-artwork\"; subtitlesCache=\"$app\data\subtitles\"; temp=\"$app\data\temp\"; database=\"$app\data\library.sqlite\" }; $obj | ConvertTo-Json -Depth 3 | Set-Content -Path \"$app\config\paths.json\" -Encoding UTF8"
 
 echo Opening Windows Firewall for port 8787 (LAN Fire Sticks)...
 netsh advfirewall firewall show rule name="Newflix Media Manager" >nul 2>&1
@@ -182,8 +195,9 @@ powershell -NoProfile -Command "$ws=New-Object -ComObject WScript.Shell; $d=$ws.
 echo.
 echo Install complete! Launching Newflix...
 echo In the Admin UI that opens:
-echo   1. Go to Settings -^> select your Synology Incoming, Completed, Movies, and TV folders.
-echo   2. Go to Processing Queue -^> click "Scan all library folders" to catalog your existing videos.
+echo   1. Go to Settings -^> verify/fine-tune your exact Z: Movies, TV, Incoming, and Completed folders.
+echo      (Your SQLite DB, Artwork, Subtitles, and Temp stay fast on %TARGET%\data)
+echo   2. Go to Overview -^> click "Scan all library folders" to catalog your existing videos.
 echo   3. Go to Fire TV  -^> enter your PROD Fire Stick IP and click "Install ^& Configure".
 echo.
 start "" "%TARGET%\START-NEWFLIX.bat"
@@ -197,20 +211,21 @@ $readmeProd = @'
   NEWFLIX PROD INSTALL — QUICK START
 ======================================================
 
-1. Plug this USB stick into your PROD Windows laptop.
+1. Plug this USB stick into your PROD Windows PC.
 2. Right-click "INSTALL-PROD.bat" -> "Run as administrator".
-   - Copies Newflix to C:\Newflix
+   - Prompts for App install folder (default: D:\projects\newflix)
+   - Prompts for Media drive/root   (default: Z:\)
+   - Keeps Cache & SQLite DB fast on <AppFolder>\data
    - Opens Windows Firewall port 8787 (so Fire Sticks can connect)
    - Adds Desktop shortcut + Windows Startup auto-launch
    - Starts Newflix and opens the Admin page in your browser
 
-3. Set your Synology folders (Admin -> Settings):
-   - Use Browse... (or type your mapped drive/UNC path like Z:\Movies or \\SYNOLOGY\video\Movies)
-   - Set Incoming, Completed, Movies, and TV folders
-   - Change Environment to "production" and click "Save & Apply Folders"
+3. Fine-tune your exact Z: folders (Admin -> Settings):
+   - Use Browse... if your Z: subfolders have different names (e.g. Z:\Movies, Z:\TV Shows, Z:\Downloads)
+   - Click "Save & Apply All Folders" (saved to config\paths.local.json, safe from updates)
 
-4. Import your existing Synology videos (Admin -> Processing Queue):
-   - Click "Scan all library folders" (runs in background, ~5-8 min for 600 videos)
+4. Import your existing videos (Admin -> Overview):
+   - Click "Scan all library folders" (runs in background)
    - Subtitles only download on first play, so your OpenSubtitles quota is safe.
 
 5. Install Newflix on your PROD Fire Stick (Admin -> Fire TV):
@@ -218,10 +233,10 @@ $readmeProd = @'
      Settings -> My Fire TV -> About -> click device name 7 times
      -> Developer Options -> turn ON "ADB debugging"
      -> Note the Fire Stick's IP under About -> Network
-   - Back on the laptop in Admin -> Fire TV:
+   - Back on the PC in Admin -> Fire TV:
      Add the Fire Stick IP -> click "Install & Configure"
      Look at the TV -> tick "Always allow" -> click Allow.
-   - Newflix installs and opens ALREADY pointed at your PROD laptop!
+   - Newflix installs and opens ALREADY pointed at your PROD PC!
 '@
 Set-Content -Path (Join-Path $OutDir "README-PROD-STEPS.txt") -Value $readmeProd -Encoding UTF8
 
