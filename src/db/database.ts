@@ -1,8 +1,8 @@
 import Database from 'better-sqlite3';
-import { mkdirSync, readFileSync, existsSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { AppPaths } from '../config/loadPaths.js';
+import { getProjectRoot, type AppPaths } from '../config/loadPaths.js';
 
 let db: Database.Database | null = null;
 
@@ -75,10 +75,63 @@ function seedDefaults(database: Database.Database, paths: AppPaths): void {
       database.prepare('SELECT COUNT(*) AS count FROM profiles').get() as { count: number }
     ).count;
     if (profileCount === 0) {
-      const info = database
-        .prepare(`INSERT INTO profiles (name, color, avatar) VALUES ('Main', '#e50914', 'preset:classic')`)
-        .run();
-      const defaultProfileId = Number(info.lastInsertRowid);
+      const projectRoot = getProjectRoot();
+      const seedFile = path.join(projectRoot, 'config', 'profiles.seed.json');
+      const seedAvatarsDir = path.join(projectRoot, 'config', 'seed-avatars');
+      let seededProfiles: Array<{ name: string; color?: string; avatar?: string }> = [];
+
+      if (existsSync(seedFile)) {
+        try {
+          const parsed = JSON.parse(readFileSync(seedFile, 'utf8')) as unknown;
+          if (Array.isArray(parsed)) {
+            seededProfiles = parsed.filter(
+              (entry): entry is { name: string; color?: string; avatar?: string } =>
+                Boolean(entry && typeof entry === 'object' && typeof (entry as { name?: unknown }).name === 'string' && (entry as { name: string }).name.trim()),
+            );
+          }
+        } catch {
+          seededProfiles = [];
+        }
+      }
+
+      const insertProfile = database.prepare(
+        `INSERT INTO profiles (name, color, avatar) VALUES (?, ?, ?)`,
+      );
+      let defaultProfileId = 0;
+
+      if (seededProfiles.length > 0) {
+        try {
+          mkdirSync(paths.artworkCache, { recursive: true });
+        } catch {
+          /* ignore */
+        }
+        for (const prof of seededProfiles) {
+          let avatarVal = typeof prof.avatar === 'string' && prof.avatar.trim() ? prof.avatar.trim() : 'preset:classic';
+          if (avatarVal.startsWith('file:')) {
+            const fileName = path.basename(avatarVal.slice(5));
+            const srcAvatar = path.join(seedAvatarsDir, fileName);
+            const destAvatar = path.join(paths.artworkCache, fileName);
+            if (existsSync(srcAvatar)) {
+              try {
+                if (!existsSync(destAvatar)) {
+                  copyFileSync(srcAvatar, destAvatar);
+                }
+                avatarVal = `file:${fileName}`;
+              } catch {
+                avatarVal = 'preset:classic';
+              }
+            } else if (!existsSync(destAvatar)) {
+              avatarVal = 'preset:classic';
+            }
+          }
+          const colorVal = typeof prof.color === 'string' && prof.color.trim() ? prof.color.trim() : '#e50914';
+          const info = insertProfile.run(prof.name.trim(), colorVal, avatarVal);
+          if (!defaultProfileId) defaultProfileId = Number(info.lastInsertRowid);
+        }
+      } else {
+        const info = insertProfile.run('Main', '#e50914', 'preset:classic');
+        defaultProfileId = Number(info.lastInsertRowid);
+      }
 
       database
         .prepare(

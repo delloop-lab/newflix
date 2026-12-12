@@ -74,6 +74,74 @@ if ($IncludeEnv -and (Test-Path (Join-Path $Root ".env"))) {
   Write-Host "  Included .env (API keys)"
 }
 
+# Seed current "Who's watching?" profiles & their custom avatar photos into the USB bundle
+# (kept local inside the private USB bundle -- never committed to GitHub)
+$seedOutFile = Join-Path $AppDest "config\profiles.seed.json"
+$seedAvatarsDest = Join-Path $AppDest "config\seed-avatars"
+$nodeCmdForSeed = (Get-Command node -ErrorAction SilentlyContinue).Source
+if ($nodeCmdForSeed) {
+  $seedScript = @'
+const fs = require('node:fs');
+const path = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
+
+const projectRoot = process.env.SEED_PROJECT_ROOT;
+const seedOutFile = process.env.SEED_OUT_FILE;
+const seedAvatarsDest = process.env.SEED_AVATARS_DEST;
+
+const localCfg = path.join(projectRoot, 'config', 'paths.local.json');
+const mainCfg = path.join(projectRoot, 'config', 'paths.json');
+const cfgPath = fs.existsSync(localCfg) ? localCfg : mainCfg;
+const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+const dbPath = path.resolve(cfg.database || path.join(projectRoot, 'data', 'library.sqlite'));
+const artworkDirs = [
+  cfg.artworkCache ? path.resolve(cfg.artworkCache) : null,
+  path.join(projectRoot, 'data', 'library-artwork'),
+  'D:\\newflix-media\\library-artwork',
+].filter(Boolean);
+
+if (!fs.existsSync(dbPath)) process.exit(0);
+const db = new DatabaseSync(dbPath, { readOnly: true });
+const rows = db.prepare('SELECT name, color, avatar FROM profiles ORDER BY id ASC').all();
+db.close();
+if (!rows.length) process.exit(0);
+
+fs.mkdirSync(path.dirname(seedOutFile), { recursive: true });
+fs.mkdirSync(seedAvatarsDest, { recursive: true });
+
+let copiedAvatars = 0;
+const cleaned = rows.map((row) => {
+  const name = String(row.name || '').trim().replace(/^Lou\s*&\s*CLaire$/i, 'Lou & Claire');
+  const color = String(row.color || '#e50914').trim();
+  const avatar = String(row.avatar || 'preset:classic').trim();
+  if (avatar.startsWith('file:')) {
+    const fileName = path.basename(avatar.slice(5));
+    for (const dir of artworkDirs) {
+      const candidate = path.join(dir, fileName);
+      if (fs.existsSync(candidate)) {
+        fs.copyFileSync(candidate, path.join(seedAvatarsDest, fileName));
+        copiedAvatars += 1;
+        break;
+      }
+    }
+  }
+  return { name, color, avatar };
+});
+
+fs.writeFileSync(seedOutFile, JSON.stringify(cleaned, null, 2) + '\n', 'utf8');
+console.log(`SEEDED_PROFILES:${cleaned.map((p) => p.name).join(', ')} (${copiedAvatars} avatar file(s))`);
+'@
+  $env:SEED_PROJECT_ROOT = $Root
+  $env:SEED_OUT_FILE = $seedOutFile
+  $env:SEED_AVATARS_DEST = $seedAvatarsDest
+  $seedResult = & $nodeCmdForSeed -e $seedScript 2>$null
+  Remove-Item Env:\SEED_PROJECT_ROOT, Env:\SEED_OUT_FILE, Env:\SEED_AVATARS_DEST -ErrorAction SilentlyContinue
+  if ($seedResult) {
+    $line = ($seedResult | Select-Object -Last 1) -replace '^SEEDED_PROFILES:', ''
+    Write-Host "  Bundled Who's watching profiles: $line"
+  }
+}
+
 # 2. Bundle pre-built Fire TV APK
 $apkCandidates = @(
   (Join-Path $Root "dist\newflix-tv.apk"),

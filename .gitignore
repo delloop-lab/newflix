@@ -8,6 +8,8 @@ data/*.sqlite-*
 .DS_Store
 Thumbs.db
 config/paths.local.json
+config/profiles.seed.json
+config/seed-avatars/
 
 # Android / Fire TV
 android/.gradle/
