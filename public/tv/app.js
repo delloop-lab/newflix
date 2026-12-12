@@ -786,28 +786,64 @@ function bindGenrePicker(onSelect) {
   const closeBtn = document.getElementById('genre-menu-close');
   if (!trigger || !menu) return;
 
-  trigger.addEventListener('click', () => {
-    const opening = menu.hidden;
-    menu.hidden = !opening;
-    trigger.setAttribute('aria-expanded', opening ? 'true' : 'false');
-    if (opening) {
+  let openedAt = 0;
+
+  const openMenu = () => {
+    openedAt = performance.now();
+    menu.hidden = false;
+    trigger.setAttribute('aria-expanded', 'true');
+    // Defer focus until after the triggering click/Enter/DPAD_CENTER keyup finishes,
+    // so Fire TV & keyboard Enter never bleed a second click onto the first option.
+    window.setTimeout(() => {
+      if (menu.hidden) return;
       const activeOpt = menu.querySelector('.genre-option.is-active') || menu.querySelector('.genre-option');
       activeOpt?.focus();
+    }, 60);
+  };
+
+  trigger.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!menu.hidden) {
+      if (performance.now() - openedAt < 320) return;
+      closeGenreMenu({ restoreFocus: true });
+      return;
+    }
+    openMenu();
+  });
+
+  // Prevent keydown Enter/Space on trigger from also triggering a second click after focus moves.
+  trigger.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      event.stopPropagation();
+      if (menu.hidden) {
+        openMenu();
+      } else if (performance.now() - openedAt >= 320) {
+        closeGenreMenu({ restoreFocus: true });
+      }
     }
   });
 
-  closeBtn?.addEventListener('click', () => {
+  closeBtn?.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (performance.now() - openedAt < 280) return;
     closeGenreMenu({ restoreFocus: true });
   });
 
   menu.addEventListener('click', (event) => {
+    if (performance.now() - openedAt < 280) return;
     if (event.target === menu) {
       closeGenreMenu({ restoreFocus: true });
     }
   });
 
   menu.querySelectorAll('.genre-option').forEach((opt) => {
-    opt.addEventListener('click', () => {
+    opt.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (performance.now() - openedAt < 280) return;
       const val = opt.dataset.genreValue || 'all';
       closeGenreMenu({ restoreFocus: false });
       onSelect(val);

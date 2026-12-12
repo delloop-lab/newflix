@@ -241,6 +241,11 @@
   transform: scale(1.12);
 }
 
+.trailer-modal-actions .btn:focus,
+.trailer-modal-actions .btn:focus-visible {
+  transform: scale(1.08);
+}
+
 /* 5. Active / Pressed State */
 .glass-btn:active:not(:disabled),
 .btn:active:not(:disabled),

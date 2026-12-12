@@ -1996,12 +1996,12 @@ html.firetv .profile-nav-chip {
 }
 
 .trailer-modal-card {
-  width: min(1060px, 94vw);
+  width: min(1060px, 95vw);
   max-height: 90vh;
   display: grid;
-  grid-template-columns: minmax(340px, 560px) minmax(260px, 1fr);
-  gap: 24px;
-  padding: 24px;
+  grid-template-columns: minmax(320px, 500px) minmax(360px, 1fr);
+  gap: 22px;
+  padding: 20px 22px;
   border-radius: 18px;
   background: linear-gradient(155deg, #141a24 0%, #0b0f16 100%);
   border: 1px solid rgba(255, 255, 255, 0.14);
@@ -2108,17 +2108,23 @@ html.firetv .profile-nav-chip {
 
 .trailer-modal-actions {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  align-items: center;
   gap: 6px;
   margin-top: 2px;
   padding: 4px 2px 6px;
 }
 
 .trailer-modal-actions .btn {
-  padding: 5px 10px;
-  font-size: 0.72rem;
-  gap: 5px;
+  padding: 4px 8px;
+  font-size: 0.65rem;
+  gap: 4px;
   white-space: nowrap;
+}
+
+.trailer-modal-actions .btn svg {
+  width: 11px;
+  height: 11px;
 }
 
 @media (max-width: 820px) {
@@ -2128,56 +2134,61 @@ html.firetv .profile-nav-chip {
     padding: 16px;
     overflow-y: auto;
   }
+
+  .trailer-modal-actions {
+    flex-wrap: wrap;
+  }
 }
 
 html.firetv .trailer-shell {
-  padding: 16px;
+  padding: 14px;
 }
 
 html.firetv .trailer-modal-card {
-  width: min(880px, 95vw);
-  grid-template-columns: 440px 1fr;
+  width: min(900px, 96vw);
+  grid-template-columns: 400px 1fr;
   gap: 16px;
-  padding: 16px;
+  padding: 14px 16px;
   border-radius: 14px;
 }
 
 html.firetv .trailer-modal-poster {
-  width: 52px;
+  width: 50px;
 }
 
 html.firetv .trailer-title {
-  font-size: 1.12rem;
+  font-size: 1.08rem;
 }
 
 html.firetv .trailer-modal-meta {
-  font-size: 0.74rem;
+  font-size: 0.72rem;
 }
 
 html.firetv .trailer-modal-overview {
-  font-size: 0.78rem;
-  line-height: 1.42;
+  font-size: 0.76rem;
+  line-height: 1.4;
   -webkit-line-clamp: 5;
 }
 
 html.firetv .trailer-modal-clip {
-  font-size: 0.7rem;
+  font-size: 0.68rem;
 }
 
 html.firetv .trailer-modal-actions {
+  flex-wrap: nowrap;
   gap: 5px;
-  padding: 2px 2px 4px;
+  padding: 3px 2px 4px;
 }
 
 html.firetv .trailer-modal-actions .btn {
-  padding: 4px 8px;
-  font-size: 0.64rem;
-  gap: 4px;
+  padding: 3px 7px;
+  font-size: 0.58rem;
+  gap: 3px;
 }
 
 html.firetv .trailer-modal-actions .btn svg {
-  width: 10px;
-  height: 10px;
+  width: 9px;
+  height: 9px;
 }
 
 /* Full Screen trailer mode (works cleanly inside Fire TV WebView & PC browser) */
