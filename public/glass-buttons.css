@@ -5,28 +5,29 @@
 
 :root {
   --glass-bg: rgba(255, 255, 255, 0.08);
-  --glass-bg-scrim: linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(11, 15, 23, 0.24) 100%);
+  --glass-bg-scrim: linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(11, 15, 23, 0.26) 100%);
   --glass-bg-hover: rgba(255, 255, 255, 0.16);
+  --glass-bg-focus: rgba(255, 255, 255, 0.24);
   --glass-border: rgba(255, 255, 255, 0.16);
   --glass-border-hover: rgba(255, 255, 255, 0.35);
   --glass-text: #f8fafc;
-  --glass-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 4px 16px rgba(0, 0, 0, 0.35);
-  --glass-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 8px 22px rgba(0, 0, 0, 0.45);
+  --glass-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 4px 14px rgba(0, 0, 0, 0.35);
+  --glass-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 8px 20px rgba(0, 0, 0, 0.44);
+  --glass-shadow-focus: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 10px 26px rgba(0, 0, 0, 0.52), 0 0 18px rgba(255, 255, 255, 0.22);
 
   --glass-primary-bg: rgba(255, 255, 255, 0.88);
-  --glass-primary-bg-hover: rgba(255, 255, 255, 0.96);
+  --glass-primary-bg-hover: rgba(255, 255, 255, 0.98);
   --glass-primary-border: rgba(255, 255, 255, 0.65);
   --glass-primary-text: #0b0f17;
-  --glass-primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 4px 18px rgba(0, 0, 0, 0.36);
-  --glass-primary-shadow-hover: inset 0 1px 0 #ffffff, 0 0 22px rgba(255, 255, 255, 0.38), 0 6px 20px rgba(0, 0, 0, 0.42);
+  --glass-primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 4px 16px rgba(0, 0, 0, 0.36);
+  --glass-primary-shadow-hover: inset 0 1px 0 #ffffff, 0 0 22px rgba(255, 255, 255, 0.42), 0 8px 22px rgba(0, 0, 0, 0.44);
 
   --glass-danger-bg: rgba(229, 9, 20, 0.14);
-  --glass-danger-bg-hover: rgba(229, 9, 20, 0.26);
+  --glass-danger-bg-hover: rgba(229, 9, 20, 0.28);
   --glass-danger-border: rgba(248, 113, 113, 0.38);
-  --glass-danger-border-hover: rgba(248, 113, 113, 0.65);
+  --glass-danger-border-hover: rgba(248, 113, 113, 0.68);
   --glass-danger-text: #fecaca;
 
-  --glass-focus-ring: 0 0 0 2px #0b0f17, 0 0 0 4px rgba(255, 255, 255, 0.9), 0 0 18px rgba(229, 9, 20, 0.45);
   --glass-transition: 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
@@ -48,10 +49,11 @@
 .card button[type="submit"],
 .modal-card button[type="submit"],
 .poster-actions button {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
+  gap: 5px;
   border-radius: 9999px;
   border: 1px solid var(--glass-border);
   background-color: var(--glass-bg);
@@ -81,8 +83,8 @@
 .btn svg,
 #player-back svg,
 .player-cc svg {
-  width: 15px;
-  height: 15px;
+  width: 13px;
+  height: 13px;
   flex-shrink: 0;
 }
 
@@ -104,7 +106,7 @@
   background-color: var(--glass-bg-hover);
   border-color: var(--glass-border-hover);
   box-shadow: var(--glass-shadow-hover);
-  transform: translateY(-1px);
+  transform: translateY(-1px) scale(1.04);
   color: #ffffff;
 }
 
@@ -129,7 +131,7 @@
   background-color: var(--glass-primary-bg-hover);
   border-color: rgba(255, 255, 255, 0.95);
   box-shadow: var(--glass-primary-shadow-hover);
-  transform: translateY(-1px);
+  transform: translateY(-1px) scale(1.04);
   color: #0b0f17;
 }
 
@@ -147,62 +149,96 @@
   background-color: var(--glass-danger-bg-hover);
   border-color: var(--glass-danger-border-hover);
   color: #ffffff;
-  transform: translateY(-1px);
+  transform: translateY(-1px) scale(1.04);
 }
 
-/* 4. Focus-visible & TV Remote Focus Ring (sharp glowing white + crimson ring) */
+/* 4. Selected / Focus State (TV Remote & Keyboard): NO frame/ring — smooth scale-up expansion + soft glow */
+.glass-btn:focus,
 .glass-btn:focus-visible,
+.btn:focus,
 .btn:focus-visible,
+.btn-secondary:focus,
 .btn-secondary:focus-visible,
+.btn-tiny:focus,
 .btn-tiny:focus-visible,
-.icon-btn:focus-visible,
+.genre-select:focus,
 .genre-select:focus-visible,
+.genre-menu-close:focus,
 .genre-menu-close:focus-visible,
+.genre-option:focus,
 .genre-option:focus-visible,
+.profile-nav-btn:focus,
 .profile-nav-btn:focus-visible,
+.profile-gate-cancel:focus,
 .profile-gate-cancel:focus-visible,
+#player-back:focus,
 #player-back:focus-visible,
+.player-cc:focus,
 .player-cc:focus-visible,
+#refresh-btn:focus,
 #refresh-btn:focus-visible,
+.lan-chip:focus,
 .lan-chip:focus-visible,
-.card button[type="submit"]:focus-visible,
-.modal-card button[type="submit"]:focus-visible,
-.poster-actions button:focus-visible,
-.menu-item:focus-visible,
-html.firetv .glass-btn:focus,
-html.firetv .btn:focus,
-html.firetv .icon-btn:focus,
-html.firetv .genre-select:focus,
-html.firetv .genre-menu-close:focus,
-html.firetv .genre-option:focus,
-html.firetv .profile-nav-btn:focus,
-html.firetv .profile-gate-cancel:focus,
-html.firetv #player-back:focus,
-html.firetv .player-cc:focus,
-html.firetv .menu-item:focus,
-body.firetv .glass-btn:focus,
-body.firetv .btn:focus,
-body.firetv .icon-btn:focus,
-body.firetv .genre-select:focus,
-body.firetv .genre-menu-close:focus,
-body.firetv .genre-option:focus,
-body.firetv .profile-nav-btn:focus,
-body.firetv .profile-gate-cancel:focus,
-body.firetv #player-back:focus,
-body.firetv .player-cc:focus,
-body.firetv .menu-item:focus {
+.poster-actions button:focus,
+.poster-actions button:focus-visible {
   outline: none;
-  border-color: rgba(255, 255, 255, 0.72);
-  box-shadow: var(--glass-focus-ring);
+  z-index: 2;
+  background-color: var(--glass-bg-focus);
+  border-color: rgba(255, 255, 255, 0.42);
+  box-shadow: var(--glass-shadow-focus);
+  color: #ffffff;
+  transform: scale(1.1);
 }
 
-/* Keyboard/D-pad focus on non-FireTV TV preview as well */
-.tv-screen .btn:focus,
-.trailer-shell .btn:focus,
-.genre-menu-backdrop button:focus,
-.profile-gate button:focus {
+.glass-btn--primary:focus,
+.glass-btn--primary:focus-visible,
+.btn-primary:focus,
+.btn-primary:focus-visible,
+.card button[type="submit"]:focus,
+.card button[type="submit"]:focus-visible,
+.modal-card button[type="submit"]:focus,
+.modal-card button[type="submit"]:focus-visible {
   outline: none;
-  box-shadow: var(--glass-focus-ring);
+  z-index: 2;
+  background-color: #ffffff;
+  border-color: #ffffff;
+  box-shadow: var(--glass-primary-shadow-hover);
+  color: #0b0f17;
+  transform: scale(1.1);
+}
+
+.glass-btn--danger:focus,
+.glass-btn--danger:focus-visible,
+.btn-danger:focus,
+.btn-danger:focus-visible {
+  outline: none;
+  z-index: 2;
+  background-color: var(--glass-danger-bg-hover);
+  border-color: var(--glass-danger-border-hover);
+  box-shadow: 0 8px 22px rgba(229, 9, 20, 0.35);
+  color: #ffffff;
+  transform: scale(1.1);
+}
+
+.icon-btn:focus,
+.icon-btn:focus-visible {
+  outline: none;
+  z-index: 2;
+  background-color: var(--glass-bg-focus);
+  border-color: rgba(255, 255, 255, 0.42);
+  box-shadow: var(--glass-shadow-focus);
+  color: #ffffff;
+  transform: scale(1.18);
+}
+
+.menu-item:focus,
+.menu-item:focus-visible {
+  outline: none;
+  z-index: 2;
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+  transform: scale(1.12);
 }
 
 /* 5. Active / Pressed State */
@@ -243,14 +279,14 @@ body.firetv .menu-item:focus {
 
 /* Size Utility Modifiers */
 .glass-btn--sm {
-  padding: 6px 12px;
-  font-size: 0.78rem;
-  gap: 6px;
+  padding: 5px 10px;
+  font-size: 0.72rem;
+  gap: 5px;
 }
 
 .glass-btn--sm svg {
-  width: 13px;
-  height: 13px;
+  width: 12px;
+  height: 12px;
 }
 
 .glass-btn--icon {
@@ -261,26 +297,29 @@ body.firetv .menu-item:focus {
 .trailer-shell.is-fullscreen .trailer-modal-actions .btn-secondary,
 .player-chrome #player-back,
 .player-chrome .player-cc {
-  background-color: rgba(11, 15, 23, 0.52);
+  background-color: rgba(11, 15, 23, 0.54);
   border-color: rgba(255, 255, 255, 0.24);
 }
 
 .trailer-shell.is-fullscreen .trailer-modal-actions .btn-secondary:hover:not(:disabled),
+.trailer-shell.is-fullscreen .trailer-modal-actions .btn-secondary:focus,
 .player-chrome #player-back:hover:not(:disabled),
-.player-chrome .player-cc:hover:not(:disabled) {
-  background-color: rgba(255, 255, 255, 0.22);
-  border-color: rgba(255, 255, 255, 0.45);
+.player-chrome #player-back:focus,
+.player-chrome .player-cc:hover:not(:disabled),
+.player-chrome .player-cc:focus {
+  background-color: rgba(255, 255, 255, 0.24);
+  border-color: rgba(255, 255, 255, 0.48);
 }
 
 .player-chrome #player-back,
 .player-chrome .player-cc {
-  padding: 7px 14px;
-  font-size: 0.84rem;
+  padding: 5px 11px;
+  font-size: 0.75rem;
 }
 
-/* Admin submit button padding defaults */
+/* Compact Admin submit button padding */
 .card button[type="submit"],
 .modal-card button[type="submit"] {
-  padding: 9px 18px;
-  font-size: 0.88rem;
+  padding: 6px 14px;
+  font-size: 0.8rem;
 }

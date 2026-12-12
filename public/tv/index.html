@@ -4,13 +4,74 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Newflix TV</title>
-    <link rel="stylesheet" href="/tv/styles.css?v=20261212d" />
-    <link rel="stylesheet" href="/glass-buttons.css?v=20261212d" />
+    <link rel="stylesheet" href="/tv/styles.css?v=20261212e" />
+    <link rel="stylesheet" href="/glass-buttons.css?v=20261212e" />
   </head>
   <body>
     <div id="splash" class="splash" aria-hidden="false">
-      <div class="splash-mark-wrap">
-        <img class="splash-mark" src="/newflix_logo.png" alt="Newflix" />
+      <div class="opener-stage" aria-label="Newflix — Snooter Network">
+        <div class="opener-glow" aria-hidden="true"></div>
+        <div class="opener-streaks" aria-hidden="true">
+          <span class="streak s1"></span>
+          <span class="streak s2"></span>
+          <span class="streak s3"></span>
+          <span class="streak s4"></span>
+          <span class="streak s5"></span>
+          <span class="streak s6"></span>
+          <span class="streak s7"></span>
+          <span class="streak s8"></span>
+          <span class="streak s9"></span>
+          <span class="streak s10"></span>
+          <span class="streak s11"></span>
+          <span class="streak s12"></span>
+          <span class="streak s13"></span>
+          <span class="streak s14"></span>
+          <span class="streak s15"></span>
+          <span class="streak s16"></span>
+        </div>
+        <div class="opener-camera">
+          <div class="opener-lockup">
+            <div class="opener-n-wrap">
+              <svg class="opener-n-svg" viewBox="0 0 96 108" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <defs>
+                  <linearGradient id="nf-bar-left" x1="15" y1="104" x2="15" y2="4" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#8F050C" />
+                    <stop offset="55%" stop-color="#C80812" />
+                    <stop offset="100%" stop-color="#E50914" />
+                  </linearGradient>
+                  <linearGradient id="nf-bar-right" x1="81" y1="104" x2="81" y2="4" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#9A060E" />
+                    <stop offset="50%" stop-color="#D30913" />
+                    <stop offset="100%" stop-color="#EC0D18" />
+                  </linearGradient>
+                  <linearGradient id="nf-ribbon-diag" x1="14" y1="4" x2="84" y2="104" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#FF2936" />
+                    <stop offset="48%" stop-color="#E50914" />
+                    <stop offset="100%" stop-color="#B90710" />
+                  </linearGradient>
+                  <filter id="nf-fold-shadow" x="-30%" y="-15%" width="160%" height="130%">
+                    <feDropShadow dx="0" dy="0" stdDeviation="4.5" flood-color="#000000" flood-opacity="0.88" />
+                  </filter>
+                </defs>
+                <g class="n-seg n-seg-left">
+                  <polygon points="4,6 26,4 26,102 4,106" fill="url(#nf-bar-left)" />
+                </g>
+                <g class="n-seg n-seg-right">
+                  <polygon points="70,4 92,2 92,106 70,104" fill="url(#nf-bar-right)" />
+                </g>
+                <g class="n-seg n-seg-diag" filter="url(#nf-fold-shadow)">
+                  <polygon points="4,6 26,4 92,106 70,104" fill="url(#nf-ribbon-diag)" />
+                </g>
+              </svg>
+            </div>
+            <div class="opener-text">
+              <div class="opener-word-wrap">
+                <span class="opener-word" data-text="ewflix">ewflix</span>
+              </div>
+              <div class="opener-sub">Snooter Network</div>
+            </div>
+          </div>
+        </div>
       </div>
       <p id="splash-hint" class="splash-hint" hidden>Press any key or click to start</p>
       <!-- Source asset is newflix_sound.mp3; app plays it reversed via Web Audio -->
@@ -82,6 +143,16 @@
             title="Refresh / Restart / Stop"
           >
             <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 6h18v2H3V6zm0 5h18v2H3v-2zm0 5h18v2H3v-2z"/></svg>
+          </button>
+          <button
+            id="replay-intro-btn"
+            class="glass-btn glass-btn--sm preview-replay-btn"
+            type="button"
+            tabindex="0"
+            title="Replay cinematic opener"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z"/></svg>
+            <span>Intro</span>
           </button>
           <div class="preview-tag">TV preview</div>
         </div>
@@ -160,6 +231,6 @@
       </div>
     </div>
 
-    <script src="/tv/app.js?v=20261212d"></script>
+    <script src="/tv/app.js?v=20261212e"></script>
   </body>
 </html>

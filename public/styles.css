@@ -141,7 +141,8 @@ main {
 }
 
 #refresh-btn {
-  padding: 9px 18px;
+  padding: 6px 14px;
+  font-size: 0.8rem;
 }
 
 .panel {
@@ -321,20 +322,20 @@ main {
 }
 
 .btn-secondary {
-  padding: 8px 14px;
-  font-size: 0.86rem;
+  padding: 6px 12px;
+  font-size: 0.78rem;
 }
 
 .queue-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 7px;
   margin-top: 10px;
 }
 
 .btn-tiny {
-  padding: 5px 11px;
-  font-size: 0.78rem;
+  padding: 4px 9px;
+  font-size: 0.72rem;
 }
 
 .btn-tiny-muted {
@@ -701,8 +702,8 @@ select:focus {
 
 .poster-actions button {
   flex: 1;
-  padding: 6px 8px;
-  font-size: 0.78rem;
+  padding: 4px 7px;
+  font-size: 0.72rem;
 }
 
 .modal-backdrop {

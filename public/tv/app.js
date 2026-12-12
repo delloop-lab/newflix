@@ -20,6 +20,7 @@ const trailerNext = document.getElementById('trailer-next');
 const trailerFrame = document.getElementById('trailer-frame');
 const splash = document.getElementById('splash');
 const splashHint = document.getElementById('splash-hint');
+const replayIntroBtn = document.getElementById('replay-intro-btn');
 const appRoot = document.getElementById('app');
 const soundToggle = document.getElementById('sound-toggle');
 const introAudioEl = document.getElementById('intro-audio');
@@ -257,9 +258,26 @@ function clearIntroUnlockListeners() {
   introUnlockCleanup = null;
 }
 
+const OPENER_DURATION_SEC = 2.95;
+const OPENER_REDUCED_DURATION_SEC = 1.1;
+
+function prefersReducedMotion() {
+  try {
+    return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+  } catch {
+    return false;
+  }
+}
+
+function getOpenerDurationSeconds() {
+  return prefersReducedMotion() ? OPENER_REDUCED_DURATION_SEC : OPENER_DURATION_SEC;
+}
+
 function startSplashAnimation(durationSec) {
   if (!splash) return;
-  splash.style.setProperty('--splash-duration', `${durationSec}s`);
+  const effectiveSec = durationSec || getOpenerDurationSeconds();
+  splash.style.setProperty('--splash-duration', `${effectiveSec}s`);
+  splash.setAttribute('aria-hidden', 'false');
   setSplashWaiting(false);
   splash.classList.remove('is-playing', 'is-done');
   void splash.offsetWidth;
@@ -324,31 +342,31 @@ function finishSplash() {
   splash?.setAttribute('aria-hidden', 'true');
 }
 
-async function playSplashWithSound(durationSec) {
+async function playSplashWithSound() {
+  const openerSec = getOpenerDurationSeconds();
   // Try autoplay first (works when the browser already allows sound).
   const autoplayDuration = await playIntroSound({ fromGesture: false });
   if (autoplayDuration) {
-    startSplashAnimation(autoplayDuration);
-    await wait(Math.round(autoplayDuration * 1000));
+    startSplashAnimation(openerSec);
+    await wait(Math.round(openerSec * 1000));
     finishSplash();
     return;
   }
 
   if (!isIntroSoundEnabled()) {
-    startSplashAnimation(durationSec);
-    await wait(Math.round(durationSec * 1000));
+    startSplashAnimation(openerSec);
+    await wait(Math.round(openerSec * 1000));
     finishSplash();
     return;
   }
 
   // Keep splash up until click/key — required by browser autoplay policy.
   setSplashWaiting(true);
-  const playedDuration = await waitForIntroGestureAndPlay(durationSec);
-  const animDuration = playedDuration || durationSec;
+  await waitForIntroGestureAndPlay(openerSec);
   if (!splash?.classList.contains('is-playing')) {
-    startSplashAnimation(animDuration);
+    startSplashAnimation(openerSec);
   }
-  await wait(Math.round(animDuration * 1000));
+  await wait(Math.round(openerSec * 1000));
   finishSplash();
 }
 
@@ -362,29 +380,59 @@ async function runSplashSequence() {
   }
   introStartedThisLoad = true;
 
+  const openerSec = getOpenerDurationSeconds();
+
   // Fire TV WebView: never block on a click/key unlock — remote focus is unreliable
   // during splash and was leaving home (hero + rows) empty after the opener.
   if (window.NewflixNative) {
-    const fallback = 2.4;
-    let durationSec = fallback;
     try {
-      const played = await Promise.race([
+      await Promise.race([
         playIntroSound({ fromGesture: false }),
         wait(900).then(() => false),
       ]);
-      if (played) durationSec = played;
     } catch {
       /* ignore */
     }
-    startSplashAnimation(durationSec);
-    await wait(Math.round(durationSec * 1000));
+    startSplashAnimation(openerSec);
+    await wait(Math.round(openerSec * 1000));
     finishSplash();
     return;
   }
 
-  const durationSec = await getIntroSoundDurationSeconds();
-  await playSplashWithSound(durationSec);
+  await playSplashWithSound();
 }
+
+let introReplayBusy = false;
+
+async function replayNewflixIntro() {
+  if (!splash || introReplayBusy) return;
+  introReplayBusy = true;
+  const previousFocus = document.activeElement;
+  const openerSec = getOpenerDurationSeconds();
+  try {
+    if (isIntroSoundEnabled()) {
+      introSoundPlayedThisLoad = false;
+      try {
+        await playIntroSound({ fromGesture: true });
+      } catch {
+        /* ignore */
+      }
+    }
+    startSplashAnimation(openerSec);
+    await wait(Math.round(openerSec * 1000));
+  } finally {
+    finishSplash();
+    introReplayBusy = false;
+    if (previousFocus && typeof previousFocus.focus === 'function' && document.contains(previousFocus)) {
+      previousFocus.focus();
+    }
+  }
+}
+
+window.replayNewflixIntro = replayNewflixIntro;
+replayIntroBtn?.addEventListener('click', () => {
+  void replayNewflixIntro();
+});
 
 async function runSplashIntro() {
   if (!splash) return;

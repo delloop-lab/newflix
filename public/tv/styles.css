@@ -71,99 +71,457 @@ button {
   z-index: 100;
   display: grid;
   place-items: center;
-  background: #000;
+  background: #000000;
   overflow: hidden;
+  opacity: 1;
+  visibility: visible;
 }
 
 .splash.is-done {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: opacity 0.7s ease, visibility 0.7s ease;
+  transition: opacity 0.55s ease, visibility 0.55s ease;
 }
 
 .splash-hint {
   position: absolute;
-  bottom: 12vh;
+  bottom: 10vh;
   left: 50%;
   transform: translateX(-50%);
   margin: 0;
   color: rgba(255, 255, 255, 0.72);
-  font-family: 'Segoe UI', system-ui, sans-serif;
-  font-size: 0.95rem;
-  letter-spacing: 0.04em;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 0.88rem;
+  letter-spacing: 0.05em;
   text-align: center;
   opacity: 0;
   transition: opacity 0.35s ease;
   pointer-events: none;
+  z-index: 5;
 }
 
 .splash.is-waiting .splash-hint {
   opacity: 1;
 }
 
-.splash.is-waiting .splash-mark {
-  opacity: 1;
-}
-
-.splash-mark-wrap {
+.opener-stage {
+  --n-center-x: 136px;
   position: relative;
   width: 100vw;
   height: 100vh;
   display: grid;
   place-items: center;
+  background: #000000;
+  overflow: hidden;
 }
 
-.splash-mark {
-  height: 84px;
-  width: auto;
-  max-width: 70vw;
+.opener-glow {
+  position: absolute;
+  width: 340px;
+  height: 340px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(229, 9, 20, 0.42) 0%, rgba(229, 9, 20, 0.14) 42%, transparent 72%);
+  filter: blur(26px);
   opacity: 0;
-  transform: scale(1);
-  transform-origin: center center;
+  transform: scale(0.7);
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+.opener-camera {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  transform-origin: 12% 46%;
   will-change: transform, opacity;
 }
 
-.splash.is-playing .splash-mark {
-  /* Duration is set in JS to match newflix_sound.mp3 exactly */
-  animation-name: splash-logo-pulse;
-  animation-duration: var(--splash-duration, 4.06s);
-  animation-timing-function: ease-in-out;
-  animation-fill-mode: forwards;
+.opener-lockup {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  user-select: none;
 }
 
-@keyframes splash-logo-pulse {
+.opener-n-wrap {
+  width: 84px;
+  height: 96px;
+  flex: 0 0 84px;
+  transform: translateX(var(--n-center-x));
+  will-change: transform, filter;
+}
+
+.opener-n-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.opener-n-svg .n-seg {
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.opener-n-svg .n-seg-left {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  transform: scaleY(0);
+}
+
+.opener-n-svg .n-seg-right {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  transform: scaleY(0);
+}
+
+.opener-n-svg .n-seg-diag {
+  transform-box: fill-box;
+  transform-origin: 12% 0%;
+  transform: scaleY(0);
+}
+
+.opener-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding-top: 2px;
+  min-width: 268px;
+  will-change: transform, opacity;
+}
+
+.opener-word-wrap {
+  position: relative;
+  overflow: hidden;
+  line-height: 0.94;
+}
+
+.opener-word {
+  position: relative;
+  display: inline-block;
+  font-family: "Segoe UI", "Trebuchet MS", system-ui, -apple-system, sans-serif;
+  font-size: 74px;
+  font-weight: 900;
+  letter-spacing: -0.03em;
+  color: #ffffff;
+  opacity: 0;
+  transform: translateX(-28px);
+  will-change: transform, opacity;
+}
+
+.opener-word::after {
+  content: attr(data-text);
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    110deg,
+    transparent 0%,
+    transparent 36%,
+    rgba(255, 255, 255, 0.96) 50%,
+    transparent 64%,
+    transparent 100%
+  );
+  background-size: 240% 100%;
+  background-position: 140% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  opacity: 0;
+  pointer-events: none;
+  will-change: background-position, opacity;
+}
+
+.opener-sub {
+  margin-top: 6px;
+  margin-left: 6px;
+  font-family: "Consolas", "Courier New", ui-monospace, monospace;
+  font-size: 21px;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  color: rgba(248, 250, 252, 0.92);
+  opacity: 0;
+  transform: translateY(8px);
+  will-change: transform, opacity;
+}
+
+/* Vertical spectrum light streaks radiating from the "N" bars during final zoom */
+.opener-streaks {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  overflow: hidden;
+  opacity: 0;
+  will-change: opacity;
+}
+
+.opener-streaks .streak {
+  position: absolute;
+  top: -12vh;
+  bottom: -12vh;
+  left: 50%;
+  width: var(--sw, 2.2vw);
+  margin-left: calc(var(--sw, 2.2vw) / -2);
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    var(--sc, #e50914) 16%,
+    var(--sc, #e50914) 44%,
+    rgba(255, 255, 255, 0.72) 50%,
+    var(--sc, #e50914) 56%,
+    var(--sc, #e50914) 84%,
+    transparent 100%
+  );
+  filter: blur(var(--sb, 5px));
+  mix-blend-mode: screen;
+  opacity: 0;
+  transform: translateX(var(--sx0, 0vw)) scaleX(0.35) scaleY(0.6);
+  will-change: transform, opacity;
+}
+
+.opener-streaks .s1  { --sc: #e50914; --sw: 3.2vw; --sb: 6px;  --sx0: -4.2vw; --sx1: -47vw; --d: 0.00s; }
+.opener-streaks .s2  { --sc: #ff5e1a; --sw: 2.2vw; --sb: 5px;  --sx0: -3.2vw; --sx1: -37vw; --d: 0.04s; }
+.opener-streaks .s3  { --sc: #ff1e8a; --sw: 2.6vw; --sb: 6px;  --sx0: -2.4vw; --sx1: -28vw; --d: 0.06s; }
+.opener-streaks .s4  { --sc: #1f9bff; --sw: 2.2vw; --sb: 5px;  --sx0: -1.6vw; --sx1: -20vw; --d: 0.09s; }
+.opener-streaks .s5  { --sc: #8b3dff; --sw: 2.6vw; --sb: 6px;  --sx0: -1.0vw; --sx1: -13vw; --d: 0.05s; }
+.opener-streaks .s6  { --sc: #e50914; --sw: 3.6vw; --sb: 5px;  --sx0: -3.6vw; --sx1: -6vw;  --d: 0.02s; }
+.opener-streaks .s7  { --sc: #ff5e1a; --sw: 1.8vw; --sb: 4px;  --sx0: -0.6vw; --sx1: -2vw;  --d: 0.08s; }
+.opener-streaks .s8  { --sc: #e50914; --sw: 3.6vw; --sb: 5px;  --sx0: 3.6vw;  --sx1: 5vw;   --d: 0.02s; }
+.opener-streaks .s9  { --sc: #ff1e8a; --sw: 2.4vw; --sb: 6px;  --sx0: 1.2vw;  --sx1: 12vw;  --d: 0.05s; }
+.opener-streaks .s10 { --sc: #1f9bff; --sw: 2.4vw; --sb: 5px;  --sx0: 1.8vw;  --sx1: 20vw;  --d: 0.08s; }
+.opener-streaks .s11 { --sc: #8b3dff; --sw: 2.8vw; --sb: 6px;  --sx0: 2.4vw;  --sx1: 28vw;  --d: 0.04s; }
+.opener-streaks .s12 { --sc: #ff5e1a; --sw: 2.4vw; --sb: 5px;  --sx0: 3.2vw;  --sx1: 37vw;  --d: 0.07s; }
+.opener-streaks .s13 { --sc: #e50914; --sw: 3.4vw; --sb: 6px;  --sx0: 4.2vw;  --sx1: 47vw;  --d: 0.01s; }
+.opener-streaks .s14 { --sc: #ff1e8a; --sw: 3.2vw; --sb: 9px;  --sx0: -2.0vw; --sx1: -32vw; --d: 0.11s; }
+.opener-streaks .s15 { --sc: #1f9bff; --sw: 3.2vw; --sb: 9px;  --sx0: 2.0vw;  --sx1: 32vw;  --d: 0.12s; }
+.opener-streaks .s16 { --sc: #8b3dff; --sw: 2.8vw; --sb: 8px;  --sx0: 0.4vw;  --sx1: 1.5vw; --d: 0.10s; }
+
+/* Waiting state (browser autoplay gate before user gesture): show crisp isolated red "N" */
+.splash.is-waiting .opener-glow {
+  opacity: 0.72;
+  transform: scale(1);
+}
+
+.splash.is-waiting .opener-n-svg .n-seg {
+  opacity: 1;
+  transform: scaleY(1);
+}
+
+/* Playing sequence (~3.0s total) */
+.splash.is-playing .opener-glow {
+  animation: opener-glow-anim 2.95s ease-out forwards;
+}
+
+.splash.is-playing .n-seg-left {
+  animation: n-bar-draw 0.30s cubic-bezier(0.22, 1, 0.36, 1) 0.02s forwards;
+}
+
+.splash.is-playing .n-seg-diag {
+  animation: n-diag-draw 0.34s cubic-bezier(0.22, 1, 0.36, 1) 0.20s forwards;
+}
+
+.splash.is-playing .n-seg-right {
+  animation: n-bar-draw 0.30s cubic-bezier(0.22, 1, 0.36, 1) 0.38s forwards;
+}
+
+.splash.is-playing .opener-n-wrap {
+  animation: n-shift-left 0.46s cubic-bezier(0.22, 1, 0.36, 1) 0.70s forwards;
+}
+
+.splash.is-playing .opener-word {
+  animation: word-reveal 0.44s cubic-bezier(0.22, 1, 0.36, 1) 0.78s forwards;
+}
+
+.splash.is-playing .opener-word::after {
+  animation: word-sheen 0.56s ease-in-out 1.00s forwards;
+}
+
+.splash.is-playing .opener-sub {
+  animation: sub-reveal 0.38s cubic-bezier(0.22, 1, 0.36, 1) 1.04s forwards;
+}
+
+.splash.is-playing .opener-text {
+  animation: text-zoom-fade 0.42s ease-in 1.70s forwards;
+}
+
+.splash.is-playing .opener-camera {
+  animation: camera-zoom-in 1.28s cubic-bezier(0.7, 0, 0.84, 0) 1.50s forwards;
+}
+
+.splash.is-playing .opener-streaks {
+  animation: streaks-envelope 1.12s ease-out 1.78s forwards;
+}
+
+.splash.is-playing .opener-streaks .streak {
+  animation: streak-radiate 1.02s cubic-bezier(0.32, 0.08, 0.24, 1) calc(1.78s + var(--d, 0s)) forwards;
+}
+
+@keyframes opener-glow-anim {
+  0%   { opacity: 0; transform: scale(0.55); }
+  22%  { opacity: 0.82; transform: scale(1.0); }
+  52%  { opacity: 0.65; transform: translateX(-110px) scale(1.05); }
+  80%  { opacity: 1; transform: translateX(-40px) scale(2.8); }
+  100% { opacity: 0; transform: scale(4.2); }
+}
+
+@keyframes n-bar-draw {
+  0%   { opacity: 0.2; transform: scaleY(0); }
+  100% { opacity: 1; transform: scaleY(1); }
+}
+
+@keyframes n-diag-draw {
+  0%   { opacity: 0.2; transform: scaleY(0); }
+  100% { opacity: 1; transform: scaleY(1); }
+}
+
+@keyframes n-shift-left {
+  0%   { transform: translateX(var(--n-center-x)); }
+  100% { transform: translateX(0); }
+}
+
+@keyframes word-reveal {
+  0%   { opacity: 0; transform: translateX(-28px); }
+  100% { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes word-sheen {
+  0%   { opacity: 0; background-position: 140% 0; }
+  20%  { opacity: 0.95; }
+  85%  { opacity: 0.95; }
+  100% { opacity: 0; background-position: -60% 0; }
+}
+
+@keyframes sub-reveal {
+  0%   { opacity: 0; transform: translateY(8px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes text-zoom-fade {
+  0%   { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes camera-zoom-in {
+  0%   { transform: scale(1); opacity: 1; }
+  78%  { transform: scale(12); opacity: 1; }
+  100% { transform: scale(20); opacity: 0; }
+}
+
+@keyframes streaks-envelope {
+  0%   { opacity: 0; }
+  18%  { opacity: 1; }
+  82%  { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes streak-radiate {
   0% {
     opacity: 0;
-    transform: scale(1);
+    transform: translateX(var(--sx0, 0vw)) scaleX(0.3) scaleY(0.55);
   }
-  10% {
-    opacity: 1;
-    transform: scale(1);
+  26% {
+    opacity: 0.88;
+    transform: translateX(calc(var(--sx0, 0vw) + var(--sx1, 0vw) * 0.24)) scaleX(0.95) scaleY(1.05);
   }
-  50% {
-    opacity: 1;
-    transform: scale(1.7);
-  }
-  90% {
-    opacity: 1;
-    transform: scale(1);
+  75% {
+    opacity: 0.85;
+    transform: translateX(var(--sx1, 0vw)) scaleX(1.9) scaleY(1.2);
   }
   100% {
-    opacity: 1;
-    transform: scale(1);
+    opacity: 0;
+    transform: translateX(calc(var(--sx1, 0vw) * 1.2)) scaleX(2.6) scaleY(1.25);
+  }
+}
+
+html.firetv .opener-stage,
+body.firetv .opener-stage {
+  --n-center-x: 112px;
+}
+
+html.firetv .opener-n-wrap,
+body.firetv .opener-n-wrap {
+  width: 68px;
+  height: 78px;
+  flex: 0 0 68px;
+}
+
+html.firetv .opener-text,
+body.firetv .opener-text {
+  min-width: 218px;
+}
+
+html.firetv .opener-word,
+body.firetv .opener-word {
+  font-size: 60px;
+}
+
+html.firetv .opener-sub,
+body.firetv .opener-sub {
+  font-size: 17px;
+}
+
+@media (max-width: 640px) {
+  .opener-stage {
+    --n-center-x: 84px;
+  }
+  .opener-n-wrap {
+    width: 52px;
+    height: 60px;
+    flex: 0 0 52px;
+  }
+  .opener-text {
+    min-width: 165px;
+  }
+  .opener-word {
+    font-size: 46px;
+  }
+  .opener-sub {
+    font-size: 13px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .splash-mark {
+  .opener-glow,
+  .opener-n-wrap,
+  .opener-n-svg .n-seg,
+  .opener-word,
+  .opener-word::after,
+  .opener-sub,
+  .opener-text,
+  .opener-camera,
+  .opener-streaks,
+  .opener-streaks .streak {
+    animation: none !important;
+  }
+
+  .opener-n-wrap {
+    transform: none;
+  }
+
+  .opener-n-svg .n-seg,
+  .opener-word,
+  .opener-sub {
     opacity: 1;
     transform: none;
   }
 
-  .splash.is-playing .splash-mark {
-    animation: none;
+  .opener-streaks {
+    display: none;
   }
+}
+
+.preview-replay-btn {
+  padding: 4px 10px;
+  font-size: 0.7rem;
+}
+
+html.firetv .preview-replay-btn,
+body.firetv .preview-replay-btn {
+  padding: 3px 8px;
+  font-size: 0.64rem;
 }
 
 .topnav {
@@ -198,12 +556,12 @@ button {
 }
 
 .menu-item {
-  padding: 8px 14px;
+  padding: 6px 11px;
   border-radius: 999px;
   color: rgba(255, 255, 255, 0.72);
   outline: none;
-  font-size: 0.95rem;
-  transition: background 0.15s ease, color 0.15s ease;
+  font-size: 0.84rem;
+  transition: background 0.15s ease, color 0.15s ease, transform 0.15s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.15s ease;
 }
 
 .menu-item.is-active {
@@ -214,29 +572,31 @@ button {
 
 .menu-item:focus {
   color: var(--text);
-  box-shadow: 0 0 0 2px #0b0f17, 0 0 0 4px rgba(255, 255, 255, 0.9), 0 0 18px rgba(229, 9, 20, 0.45);
+  background: rgba(255, 255, 255, 0.2);
+  transform: scale(1.12);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
 }
 
 .brand:focus {
-  box-shadow: 0 0 0 3px rgba(242, 245, 248, 0.9);
+  outline: none;
 }
 
 .topnav-right {
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .icon-btn {
-  width: 40px;
-  height: 40px;
+  width: 32px;
+  height: 32px;
   padding: 0;
 }
 
 .icon-btn svg {
-  width: 18px;
-  height: 18px;
+  width: 15px;
+  height: 15px;
 }
 
 .sound-toggle[aria-pressed='false'] {
@@ -285,10 +645,10 @@ button {
 }
 
 .genre-select {
-  padding: 8px 16px;
+  padding: 5px 12px;
   font: inherit;
-  font-size: 0.88rem;
-  gap: 9px;
+  font-size: 0.78rem;
+  gap: 7px;
 }
 
 .genre-select .genre-caret {
@@ -361,9 +721,9 @@ button {
 }
 
 .genre-option {
-  padding: 8px 14px;
+  padding: 6px 11px;
   font: inherit;
-  font-size: 0.84rem;
+  font-size: 0.76rem;
   justify-content: flex-start;
   white-space: nowrap;
   overflow: hidden;
@@ -435,84 +795,84 @@ body.firetv .topnav {
 
 html.firetv .menu-item,
 body.firetv .menu-item {
-  padding: 5px 11px;
-  font-size: 0.82rem;
+  padding: 4px 9px;
+  font-size: 0.74rem;
 }
 
 html.firetv .icon-btn,
 body.firetv .icon-btn {
-  width: 32px;
-  height: 32px;
+  width: 26px;
+  height: 26px;
 }
 
 html.firetv .icon-btn svg,
 body.firetv .icon-btn svg {
-  width: 15px;
-  height: 15px;
-}
-
-html.firetv .btn,
-body.firetv .btn {
-  padding: 7px 14px;
-  font-size: 0.82rem;
-  gap: 6px;
-}
-
-html.firetv .btn svg,
-body.firetv .btn svg {
   width: 13px;
   height: 13px;
 }
 
+html.firetv .btn,
+body.firetv .btn {
+  padding: 5px 11px;
+  font-size: 0.7rem;
+  gap: 5px;
+}
+
+html.firetv .btn svg,
+body.firetv .btn svg {
+  width: 11px;
+  height: 11px;
+}
+
 html.firetv .hero-actions,
 body.firetv .hero-actions {
-  gap: 8px;
+  gap: 7px;
 }
 
 html.firetv .hero-tag,
 body.firetv .hero-tag {
-  padding: 4px 9px;
-  font-size: 0.68rem;
-  gap: 6px;
+  padding: 3px 8px;
+  font-size: 0.64rem;
+  gap: 5px;
 }
 
 html.firetv .row-pill,
 body.firetv .row-pill {
-  padding: 2px 8px;
-  font-size: 0.66rem;
+  padding: 2px 7px;
+  font-size: 0.64rem;
 }
 
 html.firetv .episode-watched,
 body.firetv .episode-watched,
 html.firetv .episode-restart,
 body.firetv .episode-restart {
-  padding: 6px 11px;
-  font-size: 0.78rem;
+  padding: 4px 9px;
+  font-size: 0.66rem;
 }
 
 html.firetv .genre-select,
 body.firetv .genre-select {
-  padding: 5px 12px;
-  font-size: 0.78rem;
-  gap: 7px;
+  padding: 4px 10px;
+  font-size: 0.68rem;
+  gap: 6px;
 }
 
 html.firetv .genre-menu-panel,
 body.firetv .genre-menu-panel {
-  width: min(500px, 90vw);
-  padding: 14px 16px 16px;
+  width: min(460px, 90vw);
+  padding: 12px 14px 14px;
 }
 
 html.firetv .genre-menu-grid,
 body.firetv .genre-menu-grid {
-  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
-  gap: 7px;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 6px;
 }
 
 html.firetv .genre-option,
 body.firetv .genre-option {
-  padding: 7px 10px;
-  font-size: 0.76rem;
+  padding: 5px 9px;
+  font-size: 0.68rem;
 }
 
 .hero-art {
@@ -606,25 +966,28 @@ body.firetv .genre-option {
   top: 16px;
   right: 16px;
   z-index: 2;
-  width: 42px;
-  height: 42px;
+  width: 32px;
+  height: 32px;
   border-radius: 999px;
   display: inline-grid;
   place-items: center;
   color: #fff;
   background: rgba(20, 20, 20, 0.45);
-  border: 1px solid rgba(255, 255, 255, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.32);
   outline: none;
-  backdrop-filter: blur(6px);
+  backdrop-filter: blur(8px);
+  transition: transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1), background 0.16s ease, box-shadow 0.16s ease;
 }
 
 .hero-mute svg {
-  width: 18px;
-  height: 18px;
+  width: 14px;
+  height: 14px;
 }
 
 .hero-mute:focus {
-  box-shadow: 0 0 0 3px rgba(242, 245, 248, 0.85);
+  transform: scale(1.18);
+  background: rgba(255, 255, 255, 0.22);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5);
 }
 
 .hero-mute[aria-pressed='true'] .icon-sound-off,
@@ -718,13 +1081,13 @@ body.firetv .genre-option {
 }
 
 .btn {
-  padding: 9px 18px;
-  font-size: 0.9rem;
+  padding: 6px 13px;
+  font-size: 0.78rem;
 }
 
 .btn svg {
-  width: 15px;
-  height: 15px;
+  width: 13px;
+  height: 13px;
 }
 
 .row {
@@ -1201,15 +1564,18 @@ body.firetv .genre-option {
   grid-template-columns: 72px 1fr;
   gap: 14px;
   text-align: left;
-  padding: 14px 16px;
+  padding: 12px 14px;
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.08);
   outline: none;
+  transition: transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1), background 0.16s ease, box-shadow 0.16s ease;
 }
 
 .episode-main:focus {
-  box-shadow: 0 0 0 3px rgba(242, 245, 248, 0.85);
+  transform: scale(1.025);
+  background: rgba(255, 255, 255, 0.13);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
 }
 
 .episode-row.is-watched .episode-main {
@@ -1240,7 +1606,8 @@ body.firetv .genre-option {
 }
 
 .episode-watched {
-  padding: 10px 14px;
+  padding: 6px 11px;
+  font-size: 0.74rem;
   align-self: center;
 }
 
@@ -1380,9 +1747,16 @@ body.firetv .genre-option {
 
 /* Netflix-style multi-user profiles (no auth/avatars needed) */
 .profile-nav-btn {
-  gap: 8px;
-  padding: 4px 12px 4px 5px;
-  font-size: 0.85rem;
+  gap: 6px;
+  padding: 3px 10px 3px 4px;
+  font-size: 0.76rem;
+}
+
+html.firetv .profile-nav-btn,
+body.firetv .profile-nav-btn {
+  gap: 5px;
+  padding: 2px 8px 2px 3px;
+  font-size: 0.68rem;
 }
 
 .profile-nav-chip {
@@ -1735,15 +2109,15 @@ html.firetv .profile-nav-chip {
 .trailer-modal-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 7px;
+  gap: 6px;
   margin-top: 2px;
   padding: 4px 2px 6px;
 }
 
 .trailer-modal-actions .btn {
-  padding: 6px 12px;
-  font-size: 0.78rem;
-  gap: 6px;
+  padding: 5px 10px;
+  font-size: 0.72rem;
+  gap: 5px;
   white-space: nowrap;
 }
 
@@ -1791,13 +2165,19 @@ html.firetv .trailer-modal-clip {
 }
 
 html.firetv .trailer-modal-actions {
-  gap: 6px;
+  gap: 5px;
   padding: 2px 2px 4px;
 }
 
 html.firetv .trailer-modal-actions .btn {
-  padding: 5px 10px;
-  font-size: 0.72rem;
+  padding: 4px 8px;
+  font-size: 0.64rem;
+  gap: 4px;
+}
+
+html.firetv .trailer-modal-actions .btn svg {
+  width: 10px;
+  height: 10px;
 }
 
 /* Full Screen trailer mode (works cleanly inside Fire TV WebView & PC browser) */
@@ -2049,9 +2429,9 @@ html.firetv .trailer-card-play {
 .nav-download-alert:hover,
 .nav-download-alert:focus {
   outline: none;
-  border-color: #ffffff;
-  background: rgba(46, 196, 162, 0.3);
-  transform: scale(1.04);
+  background: rgba(46, 196, 162, 0.34);
+  transform: scale(1.1);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
 }
 
 .nav-download-dot {
