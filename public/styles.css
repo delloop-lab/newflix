@@ -986,6 +986,46 @@ select:focus {
   color: #fff;
 }
 
+.torlnk-premiere-filter {
+  margin-left: auto;
+}
+
+.torlnk-premiere-filter[hidden] {
+  display: none;
+}
+
+.torlnk-row-premiere {
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.torlnk-row-premiere td:first-child {
+  box-shadow: inset 3px 0 0 #f59e0b;
+}
+
+.torlnk-premiere-badge {
+  display: inline-block;
+  margin-right: 7px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.torlnk-premiere-badge.is-series {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.55);
+}
+
+.torlnk-premiere-badge.is-season {
+  background: rgba(56, 189, 248, 0.15);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+
 .torlnk-bulk-bar {
   display: flex;
   align-items: center;

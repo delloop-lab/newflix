@@ -2385,12 +2385,50 @@ async function refreshTorlnkStatus() {
   }
 }
 
+function detectTorlnkPremiere(name) {
+  const s = String(name || '');
+  // Match S01E01 / S01E01E02 / 1x01 (series premiere)
+  if (/(?:^|[\s._\-\[(])(?:s0?1[ ._-]?e0?1|1x0?1)(?=$|[\s._\-\])e])/i.test(s)) {
+    return { kind: 'series', label: 'SERIES PREMIERE · S01E01' };
+  }
+  // Match S02E01, S03E01, etc. (season premiere)
+  const seasonMatch = s.match(/(?:^|[\s._\-\[(])s(0?[2-9]|[1-9]\d)[ ._-]?e0?1(?=$|[\s._\-\])e])/i);
+  if (seasonMatch) {
+    const sn = String(Number(seasonMatch[1])).padStart(2, '0');
+    return { kind: 'season', label: `S${sn} PREMIERE` };
+  }
+  return null;
+}
+
 function renderTorlnkResults() {
   const wrap = el('torlnk-results');
   if (!wrap) return;
-  const rows = torlnkState.results;
-  if (!rows.length) {
-    wrap.innerHTML = '<div class="empty">No results found. Try a broader title or switch category to All.</div>';
+  const allRows = torlnkState.results;
+  const premiereWrap = el('torlnk-premiere-filter-wrap');
+  const premiereCb = el('torlnk-only-s01e01');
+  const premiereLabel = el('torlnk-only-s01e01-label');
+
+  const s01e01Count = allRows.filter((item) => detectTorlnkPremiere(item.name)?.kind === 'series').length;
+  const isTvMode = (el('torlnk-category')?.value || '') === 'tv' || s01e01Count > 0;
+  if (premiereWrap) {
+    premiereWrap.hidden = !allRows.length || !isTvMode;
+  }
+  if (premiereLabel) {
+    premiereLabel.textContent =
+      s01e01Count > 0
+        ? `S01E01 Series Premieres only (${s01e01Count})`
+        : 'S01E01 Series Premieres only';
+  }
+
+  const onlyS01E01 = Boolean(premiereCb?.checked && !premiereWrap?.hidden);
+  const indexedRows = allRows
+    .map((item, idx) => ({ item, idx, premiere: detectTorlnkPremiere(item.name) }))
+    .filter(({ premiere }) => (!onlyS01E01 ? true : premiere?.kind === 'series'));
+
+  if (!indexedRows.length) {
+    wrap.innerHTML = onlyS01E01
+      ? '<div class="empty">No S01E01 series premieres in these results. Uncheck the filter above to see all episodes.</div>'
+      : '<div class="empty">No results found. Try a broader title or switch category to All.</div>';
     syncTorlnkBulkBar();
     return;
   }
@@ -2408,8 +2446,8 @@ function renderTorlnkResults() {
         </tr>
       </thead>
       <tbody>
-        ${rows
-          .map((item, idx) => {
+        ${indexedRows
+          .map(({ item, idx, premiere }) => {
             const key = torlnkRowKey(item, idx);
             const checked = torlnkState.selectedKeys.has(key);
             const queued = torlnkState.queuedKeys.has(key);
@@ -2419,12 +2457,20 @@ function renderTorlnkResults() {
                 : item.seeders === 0
                   ? 'torlnk-seeders-zero'
                   : '';
+            const rowClass = premiere?.kind === 'series' ? ' class="torlnk-row-premiere"' : '';
+            const premiereBadge =
+              premiere?.kind === 'series'
+                ? `<span class="torlnk-premiere-badge is-series" title="Brand-new series episode 1">${escapeHtml(premiere.label)}</span>`
+                : premiere?.kind === 'season'
+                  ? `<span class="torlnk-premiere-badge is-season" title="Season premiere episode 1">${escapeHtml(premiere.label)}</span>`
+                  : '';
             return `
-              <tr>
+              <tr${rowClass}>
                 <td>
                   <input type="checkbox" class="torlnk-select-cb" data-row-idx="${idx}" ${checked ? 'checked' : ''} ${queued ? 'disabled' : ''} aria-label="Select ${escapeHtml(item.name)}" />
                 </td>
                 <td class="torlnk-title-cell">
+                  ${premiereBadge}
                   <span class="torlnk-name">${escapeHtml(item.name)}</span>
                   ${
                     item.inLibrary
@@ -2676,11 +2722,16 @@ async function loadTorlnkTopChart(category) {
 }
 
 el('torlnk-top-movies-btn')?.addEventListener('click', () => {
+  if (el('torlnk-only-s01e01')) el('torlnk-only-s01e01').checked = false;
   void loadTorlnkTopChart('movies');
 });
 
 el('torlnk-top-tv-btn')?.addEventListener('click', () => {
   void loadTorlnkTopChart('tv');
+});
+
+el('torlnk-only-s01e01')?.addEventListener('change', () => {
+  renderTorlnkResults();
 });
 
 el('torlnk-download-selected-btn')?.addEventListener('click', async () => {
