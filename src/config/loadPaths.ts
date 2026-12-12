@@ -96,7 +96,8 @@ export function loadPaths(): AppPaths {
     throw new Error(`Path config not found: ${configFile}`);
   }
 
-  const raw = JSON.parse(readFileSync(configFile, 'utf8')) as unknown;
+  const rawText = readFileSync(configFile, 'utf8').replace(/^\uFEFF/, '');
+  const raw = JSON.parse(rawText) as unknown;
   const parsed = PathsSchema.parse(raw);
 
   // When booting from the repo's default config/paths.json on a new PC (e.g. fresh GitHub download),

@@ -46,7 +46,8 @@ $prodDefaultPaths = @'
   "database": "D:\\projects\\newflix\\data\\library.sqlite"
 }
 '@
-Set-Content -Path (Join-Path $AppDest "config\paths.json") -Value $prodDefaultPaths -Encoding UTF8
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+[System.IO.File]::WriteAllText((Join-Path $AppDest "config\paths.json"), $prodDefaultPaths, $utf8NoBom)
 
 # Write config\version.json with current git commit so PROD Admin can check GitHub for updates
 try {
@@ -63,7 +64,7 @@ try {
       repo      = "delloop-lab/newflix"
       branch    = "main"
     } | ConvertTo-Json -Depth 3
-    Set-Content -Path (Join-Path $AppDest "config\version.json") -Value $verObj -Encoding UTF8
+    [System.IO.File]::WriteAllText((Join-Path $AppDest "config\version.json"), $verObj, $utf8NoBom)
     Write-Host "  Recorded version.json ($($gitSha.Substring(0,7)))"
   }
 } catch {}
@@ -203,20 +204,52 @@ $startBat = @'
 @echo off
 setlocal
 cd /d "%~dp0"
+title Newflix Media Manager
 set "PATH=%~dp0tools\node;%~dp0tools\ffmpeg;%~dp0tools\platform-tools;%PATH%"
 set "NEWFLIX_SUPERVISED=1"
-echo Starting Newflix Media Manager...
+
+echo ============================================
+echo   Newflix Media Manager
+echo ============================================
+echo App folder:      %~dp0
 echo Admin Dashboard: http://localhost:8787
 echo TV Preview:      http://localhost:8787/tv/
-start "" http://localhost:8787
+echo.
+
+if not exist "%~dp0tools\node\node.exe" (
+  echo ERROR: Missing "%~dp0tools\node\node.exe"
+  echo The USB install did not finish copying the tools folder.
+  echo Please re-run INSTALL-PROD.bat from the USB stick and wait for "Install complete!".
+  pause
+  exit /b 1
+)
+if not exist "%~dp0node_modules\tsx\dist\cli.mjs" (
+  echo ERROR: Missing "%~dp0node_modules\tsx\dist\cli.mjs"
+  echo The USB install did not finish copying node_modules.
+  echo Please re-run INSTALL-PROD.bat from the USB stick and wait for "Install complete!".
+  pause
+  exit /b 1
+)
+if not exist "%~dp0src\server.ts" (
+  echo ERROR: Missing "%~dp0src\server.ts"
+  pause
+  exit /b 1
+)
+
+echo Launching server... browser will open automatically once http://localhost:8787 is ready.
+start "" /min powershell -NoProfile -ExecutionPolicy Bypass -Command "for ($i=0; $i -lt 40; $i++) { try { $r = Invoke-WebRequest -Uri 'http://127.0.0.1:8787/api/health' -UseBasicParsing -TimeoutSec 2; if ($r.StatusCode -eq 200) { Start-Process 'http://localhost:8787'; exit 0 } } catch {}; Start-Sleep -Milliseconds 500 }"
+
 :loop
 "%~dp0tools\node\node.exe" "%~dp0node_modules\tsx\dist\cli.mjs" "%~dp0src\server.ts"
-if "%ERRORLEVEL%"=="42" (
+set "EXITCODE=%ERRORLEVEL%"
+if "%EXITCODE%"=="42" (
   echo.
   echo Restarting Newflix after update...
   timeout /t 2 /nobreak >nul
   goto loop
 )
+echo.
+echo Newflix server stopped (exit code %EXITCODE%).
 pause
 '@
 Set-Content -Path (Join-Path $AppDest "START-NEWFLIX.bat") -Value $startBat -Encoding ASCII
@@ -225,6 +258,7 @@ Set-Content -Path (Join-Path $AppDest "START-NEWFLIX.bat") -Value $startBat -Enc
 $installBat = @'
 @echo off
 setlocal
+title Newflix PROD Installer (Offline USB)
 echo ============================================
 echo   Newflix PROD Installer (Offline USB)
 echo ============================================
@@ -236,16 +270,17 @@ set "MEDIA=Z:\"
 set /p "MEDIA=Media drive or root folder [%MEDIA%]: "
 
 echo.
-echo Checking target folder: %TARGET%
+echo [Step 1/6] Checking target folder and media drive...
+echo   Target folder: %TARGET%
 if not exist "%TARGET%" (
-  echo Target folder does not exist yet -- will be created fresh.
+  echo   Target folder does not exist yet -- will be created fresh.
   goto :check_media
 )
 
 set "HAS_FILES="
 for /f "delims=" %%A in ('dir /b /a "%TARGET%" 2^>nul') do set "HAS_FILES=1"
 if not defined HAS_FILES (
-  echo Target folder exists and is empty -- safe to install.
+  echo   Target folder exists and is empty -- safe to install.
   goto :check_media
 )
 
@@ -259,7 +294,7 @@ echo Existing items inside "%TARGET%":
 dir /b "%TARGET%"
 echo.
 echo Installing here would mix Newflix files into your existing folder.
-echo Recommendation: press Enter to cancel, then use an empty folder like D:\projects\newflix
+echo Recommendation: press Enter to cancel, then use an empty folder like C:\projects\newflix
 echo.
 set "CONFIRM="
 set /p "CONFIRM=Type YES to force writing here, or press Enter to cancel: "
@@ -284,46 +319,111 @@ if /i not "%CONFIRM%"=="Y" (
 
 :check_media
 if exist "%MEDIA%" (
-  echo Media root "%MEDIA%" found -- existing media files will NOT be modified or overwritten.
+  echo   Media root "%MEDIA%" found -- existing media files will NOT be modified or overwritten.
 ) else (
-  echo Note: Media root "%MEDIA%" is not reachable right now -- you can set exact paths in Admin -^> Settings.
+  echo   Note: Media root "%MEDIA%" is not reachable right now -- you can set exact paths in Admin -^> Settings.
 )
 
-echo.
-echo Installing Newflix app to: %TARGET%
-echo Default media root:        %MEDIA%
-echo Cache ^& SQLite database:   %TARGET%\data
-echo.
 if not exist "%TARGET%" mkdir "%TARGET%"
-robocopy "%~dp0newflix" "%TARGET%" /E /NFL /NDL /NJH /NJS /NC /NS /XD data /XF paths.local.json
-if errorlevel 8 (
-  echo ERROR: Copy failed.
+
+echo.
+echo [Step 2/6] Copying core app files (src, public, config, Fire TV APK)...
+robocopy "%~dp0newflix" "%TARGET%" /LEV:1 /R:2 /W:2 /NJH /NJS /NDL /NC /NS /XF paths.local.json
+if errorlevel 8 goto :copy_failed
+for %%D in (src public config dist) do (
+  echo   - Copying %%D...
+  robocopy "%~dp0newflix\%%D" "%TARGET%\%%D" /E /R:2 /W:2 /NJH /NJS /NFL /NDL /NP /XF paths.local.json
+  if errorlevel 8 goto :copy_failed
+)
+echo   Core app files copied [OK].
+
+echo.
+echo [Step 3/6] Copying portable runtime tools (~513 MB: Node.js, FFmpeg, FFprobe, ADB)...
+echo   (Live percentage shown per file -- please wait for 100%% on each file)
+robocopy "%~dp0newflix\tools" "%TARGET%\tools" /E /R:2 /W:2 /NJH /NJS /NDL /NC /NS
+if errorlevel 8 goto :copy_failed
+echo   Portable tools copied [OK].
+
+echo.
+echo [Step 4/6] Copying Node dependencies (~4,400 files, 8 threads)...
+echo   (Folder names scroll live below as packages copy -- typically 30-90 seconds from USB)
+robocopy "%~dp0newflix\node_modules" "%TARGET%\node_modules" /E /MT:8 /R:2 /W:2 /NFL /NJH /NJS /NC /NS /NP
+if errorlevel 8 goto :copy_failed
+echo   Node dependencies copied [OK].
+
+echo.
+echo [Step 5/6] Verifying installation and writing PROD config\paths.json...
+set "VERIFY_ERR=0"
+if not exist "%TARGET%\tools\node\node.exe" (
+  echo   [MISSING] %TARGET%\tools\node\node.exe
+  set "VERIFY_ERR=1"
+) else (
+  echo   [OK] Portable Node.js found
+)
+if not exist "%TARGET%\node_modules\tsx\dist\cli.mjs" (
+  echo   [MISSING] %TARGET%\node_modules\tsx\dist\cli.mjs
+  set "VERIFY_ERR=1"
+) else (
+  echo   [OK] TypeScript runtime (tsx) found
+)
+if not exist "%TARGET%\src\server.ts" (
+  echo   [MISSING] %TARGET%\src\server.ts
+  set "VERIFY_ERR=1"
+) else (
+  echo   [OK] Newflix server source found
+)
+if "%VERIFY_ERR%"=="1" (
+  echo.
+  echo ERROR: One or more required files failed to copy. Please check disk space and retry.
   pause
   exit /b 1
 )
 
-echo Configuring config\paths.json for this PC...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$app = '%TARGET%'.TrimEnd('\'); $med = '%MEDIA%'.TrimEnd('\'); if ($med -match '^[A-Za-z]:$') { $medRoot = $med + '\'; $medBase = $med } else { $medRoot = $med; $medBase = $med }; $obj = [ordered]@{ environment='production'; mediaRoot=$medRoot; movies=\"$medBase\movies\"; tv=\"$medBase\tv\"; downloadWatchFolders=@(\"$medBase\downloads\incoming\", \"$medBase\downloads\completed\"); artworkCache=\"$app\data\library-artwork\"; subtitlesCache=\"$app\data\subtitles\"; temp=\"$app\data\temp\"; database=\"$app\data\library.sqlite\" }; $obj | ConvertTo-Json -Depth 3 | Set-Content -Path \"$app\config\paths.json\" -Encoding UTF8"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$app = '%TARGET%'.TrimEnd('\'); $med = '%MEDIA%'.TrimEnd('\'); if ($med -match '^[A-Za-z]:$') { $medRoot = $med + '\'; $medBase = $med } else { $medRoot = $med; $medBase = $med }; $obj = [ordered]@{ environment='production'; mediaRoot=$medRoot; movies=\"$medBase\movies\"; tv=\"$medBase\tv\"; downloadWatchFolders=@(\"$medBase\downloads\incoming\", \"$medBase\downloads\completed\"); artworkCache=\"$app\data\library-artwork\"; subtitlesCache=\"$app\data\subtitles\"; temp=\"$app\data\temp\"; database=\"$app\data\library.sqlite\" }; $json = ($obj | ConvertTo-Json -Depth 3) + [Environment]::NewLine; $utf8NoBom = New-Object System.Text.UTF8Encoding($false); [System.IO.File]::WriteAllText(\"$app\config\paths.json\", $json, $utf8NoBom)"
+if errorlevel 1 (
+  echo   ERROR: Could not write config\paths.json
+  pause
+  exit /b 1
+)
+echo   [OK] Wrote PROD config\paths.json (UTF-8 without BOM)
 
-echo Opening Windows Firewall for port 8787 (LAN Fire Sticks)...
+echo.
+echo [Step 6/6] Firewall port 8787 and Desktop/Startup shortcuts...
 netsh advfirewall firewall show rule name="Newflix Media Manager" >nul 2>&1
 if errorlevel 1 (
   netsh advfirewall firewall add rule name="Newflix Media Manager" dir=in action=allow protocol=TCP localport=8787 >nul 2>&1
+  if errorlevel 1 (
+    echo   [NOTE] Firewall rule skipped ^(run as Administrator if Fire Sticks cannot reach port 8787^)
+  ) else (
+    echo   [OK] Opened Windows Firewall port 8787
+  )
+) else (
+  echo   [OK] Windows Firewall port 8787 already open
 )
 
-echo Creating Desktop and Windows Startup shortcuts...
 powershell -NoProfile -Command "$ws=New-Object -ComObject WScript.Shell; $d=$ws.CreateShortcut([Environment]::GetFolderPath('Desktop')+'\Start Newflix.lnk'); $d.TargetPath='%TARGET%\START-NEWFLIX.bat'; $d.WorkingDirectory='%TARGET%'; $d.Save(); $u=$ws.CreateShortcut([Environment]::GetFolderPath('Startup')+'\Newflix Media Manager.lnk'); $u.TargetPath='%TARGET%\START-NEWFLIX.bat'; $u.WorkingDirectory='%TARGET%'; $u.WindowStyle=7; $u.Save()"
+echo   [OK] Desktop and Windows Startup shortcuts created
 
 echo.
-echo Install complete! Launching Newflix...
-echo In the Admin UI that opens:
+echo ============================================
+echo   Install complete! Launching Newflix...
+echo ============================================
+echo In the Admin UI that opens (http://localhost:8787):
 echo   1. Go to Settings -^> verify/fine-tune your exact Z: Movies, TV, Incoming, and Completed folders.
 echo      (Your SQLite DB, Artwork, Subtitles, and Temp stay fast on %TARGET%\data)
-echo   2. Go to Overview -^> click "Scan all library folders" to catalog your existing videos.
-echo   3. Go to Fire TV  -^> enter your PROD Fire Stick IP and click "Install ^& Configure".
+echo   2. Go to Processing Queue -^> click "Scan all library folders" to catalog your existing videos.
+echo   3. Go to Fire TV          -^> enter your PROD Fire Stick IP and click "Install ^& Configure".
 echo.
-start "" "%TARGET%\START-NEWFLIX.bat"
+start "Newflix Media Manager" /D "%TARGET%" "%TARGET%\START-NEWFLIX.bat"
 pause
+exit /b 0
+
+:copy_failed
+echo.
+echo ERROR: File copy failed (robocopy exit code %ERRORLEVEL%).
+echo Please check that the USB stick stayed plugged in and "%TARGET%" has enough free disk space.
+pause
+exit /b 1
 '@
 Set-Content -Path (Join-Path $OutDir "INSTALL-PROD.bat") -Value $installBat -Encoding ASCII
 

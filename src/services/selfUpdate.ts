@@ -63,7 +63,7 @@ function readVersionFile(): VersionFile | null {
   const file = versionFilePath();
   if (!existsSync(file)) return null;
   try {
-    return JSON.parse(readFileSync(file, 'utf8')) as VersionFile;
+    return JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) as VersionFile;
   } catch {
     return null;
   }

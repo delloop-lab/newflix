@@ -82,7 +82,7 @@ function seedDefaults(database: Database.Database, paths: AppPaths): void {
 
       if (existsSync(seedFile)) {
         try {
-          const parsed = JSON.parse(readFileSync(seedFile, 'utf8')) as unknown;
+          const parsed = JSON.parse(readFileSync(seedFile, 'utf8').replace(/^\uFEFF/, '')) as unknown;
           if (Array.isArray(parsed)) {
             seededProfiles = parsed.filter(
               (entry): entry is { name: string; color?: string; avatar?: string } =>
