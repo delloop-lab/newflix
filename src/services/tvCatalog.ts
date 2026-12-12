@@ -262,7 +262,7 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
       const bTime = Date.parse(String(b.watchUpdatedAt || b.dateAdded).replace(' ', 'T') + 'Z') || 0;
       return bTime - aTime;
     })
-    .slice(0, 20);
+    .slice(0, 15);
 
   const recentMovies = (
     db
@@ -324,7 +324,7 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
          LEFT JOIN profile_watch_state w
            ON w.profile_id = ? AND w.media_type = 'movie' AND w.media_id = m.id
          ORDER BY datetime(m.date_added) DESC, m.sort_title COLLATE NOCASE ASC
-         LIMIT 36`,
+         LIMIT 16`,
       )
       .all(pid) as MovieRow[]
   ).map((m) => mapMovie(m, paths));
@@ -344,10 +344,70 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
                  ON w.profile_id = ? AND w.media_type = 'movie' AND w.media_id = m.id
                WHERE m.rating IS NOT NULL AND m.rating >= 6.8
                ORDER BY m.rating DESC, m.year DESC
-               LIMIT 24`,
+               LIMIT 16`,
             )
             .all(pid) as MovieRow[]
         ).map((m) => mapMovie(m, paths))
+      : [];
+
+  // Mood rail: "Under 100 Minutes" (unwatched quick weeknight watches)
+  const shortUnwatched = (
+    db
+      .prepare(
+        `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
+                m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds, m.import_source,
+                COALESCE(w.watched, 0) AS watched,
+                COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds
+         FROM movies m
+         LEFT JOIN profile_watch_state w
+           ON w.profile_id = ? AND w.media_type = 'movie' AND w.media_id = m.id
+         WHERE COALESCE(w.watched, 0) = 0
+           AND m.runtime_minutes IS NOT NULL
+           AND m.runtime_minutes > 40
+           AND m.runtime_minutes <= 100
+         ORDER BY COALESCE(m.rating, 0) DESC, datetime(m.date_added) DESC
+         LIMIT 15`,
+      )
+      .all(pid) as MovieRow[]
+  ).map((m) => mapMovie(m, paths));
+  const under100Minutes = shortUnwatched.length >= 4 ? shortUnwatched : [];
+
+  // Mood rail: "From the Vault" (older acclaimed unwatched gems, rotated daily for 1,000-movie catalogs)
+  const vaultCutoffYear = new Date().getFullYear() - 8;
+  const vaultCandidates =
+    totalMovieCount >= 20
+      ? (
+          db
+            .prepare(
+              `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
+                      m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds, m.import_source,
+                      COALESCE(w.watched, 0) AS watched,
+                      COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds
+               FROM movies m
+               LEFT JOIN profile_watch_state w
+                 ON w.profile_id = ? AND w.media_type = 'movie' AND w.media_id = m.id
+               WHERE COALESCE(w.watched, 0) = 0
+                 AND m.year IS NOT NULL
+                 AND m.year <= ?
+               ORDER BY COALESCE(m.rating, 0) DESC, m.year ASC
+               LIMIT 45`,
+            )
+            .all(pid, vaultCutoffYear) as MovieRow[]
+        ).map((m) => mapMovie(m, paths))
+      : [];
+  const daySeed = Math.floor(
+    Date.UTC(new Date().getFullYear(), new Date().getMonth(), new Date().getDate()) / 86_400_000,
+  );
+  const fromTheVault =
+    vaultCandidates.length >= 4
+      ? (() => {
+          const start = (daySeed * 7) % vaultCandidates.length;
+          const rotated = [
+            ...vaultCandidates.slice(start),
+            ...vaultCandidates.slice(0, start),
+          ];
+          return rotated.slice(0, 15);
+        })()
       : [];
 
   // Dynamic Genre Spotlight rails for large libraries (>= 40 movies): daily-rotated pair of top genres
@@ -370,11 +430,9 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
       .map(([name]) => name);
 
     if (topGenres.length) {
-      const now = new Date();
-      const dayNumber = Math.floor(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86_400_000);
       const chosen: string[] = [];
       for (let i = 0; i < Math.min(2, topGenres.length); i += 1) {
-        chosen.push(topGenres[(dayNumber * 2 + i) % topGenres.length]);
+        chosen.push(topGenres[(daySeed * 2 + i) % topGenres.length]);
       }
       for (const genreName of chosen) {
         const genreItems = (
@@ -389,7 +447,7 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
                  ON w.profile_id = ? AND w.media_type = 'movie' AND w.media_id = m.id
                WHERE m.genres LIKE ?
                ORDER BY COALESCE(m.rating, 0) DESC, datetime(m.date_added) DESC
-               LIMIT 24`,
+               LIMIT 15`,
             )
             .all(pid, `%${genreName}%`) as MovieRow[]
         ).map((m) => mapMovie(m, paths));
@@ -418,7 +476,7 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
                 s.watched
          FROM series s
          ORDER BY datetime(date_added) DESC, s.sort_title COLLATE NOCASE ASC
-         LIMIT 48`,
+         LIMIT 16`,
       )
       .all() as SeriesRow[]
   ).map(mapSeries);
@@ -460,7 +518,7 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
   const nextPool = nonArchiveUnplayed.length ? nonArchiveUnplayed : unplayedMovies;
   const yourNextWatch = nextPool
     .filter((movie) => !hero || movie.id !== hero.id)
-    .slice(0, 16)
+    .slice(0, 14)
     .map((movie) => ({
       ...movie,
       cardStyle: 'landscape' as const,
@@ -481,6 +539,8 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
       },
       { id: 'continue', title: 'Continue Watching', items: continueWatching },
       { id: 'new', title: 'New Releases', items: newReleases, emphasis: true },
+      { id: 'vault', title: 'From the Vault', items: fromTheVault },
+      { id: 'under-100', title: 'Under 100 Minutes', items: under100Minutes },
       { id: 'top-rated', title: 'Top Rated', items: topRatedMovies },
       { id: 'movies', title: totalMovieCount >= 40 ? 'Recently Added Movies' : 'Movies', items: movies },
       { id: 'series', title: 'Television Series', items: series },
@@ -934,5 +994,84 @@ export function getEpisode(id: number, profileId?: number) {
     container,
     browserPlayable: browserPlayableFor(row.file_path),
     playUrl: `/media/episode/${row.id}`,
+  };
+}
+
+export type PickForMeOptions = {
+  count?: number;
+  maxRuntime?: number;
+  minRating?: number;
+  genre?: string;
+  decade?: string;
+  excludeIds?: number[];
+  paths?: AppPaths;
+};
+
+/**
+ * Surface 1–6 random unwatched movies so users with 1,000+ titles can beat choice paralysis.
+ * Falls back gracefully to including watched titles only if no unwatched matches exist.
+ */
+export function getPickForMe(profileId?: number, options: PickForMeOptions = {}) {
+  const db = getDb();
+  const pid = effectiveProfileId(profileId);
+  const count = Math.max(1, Math.min(6, Math.round(options.count ?? 3)));
+  const genre = (options.genre || '').trim().toLowerCase();
+  const decade = (options.decade || '').trim().toLowerCase();
+  const maxRuntime = Number(options.maxRuntime) > 0 ? Number(options.maxRuntime) : 0;
+  const minRating = Number(options.minRating) > 0 ? Number(options.minRating) : 0;
+  const excludeSet = new Set((options.excludeIds || []).filter((n) => Number.isFinite(n) && n > 0));
+
+  const allMovies = (
+    db
+      .prepare(
+        `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
+                m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds, m.import_source,
+                COALESCE(w.watched, 0) AS watched,
+                COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds
+         FROM movies m
+         LEFT JOIN profile_watch_state w
+           ON w.profile_id = ? AND w.media_type = 'movie' AND w.media_id = m.id`,
+      )
+      .all(pid) as MovieRow[]
+  ).map((m) => mapMovie(m, options.paths));
+
+  const unwatchedAll = allMovies.filter((m) => !m.watched);
+
+  const matchesFilters = (m: ReturnType<typeof mapMovie>) => {
+    if (maxRuntime > 0 && (!m.runtimeMinutes || m.runtimeMinutes > maxRuntime)) return false;
+    if (minRating > 0 && (!m.rating || m.rating < minRating)) return false;
+    if (genre && genre !== 'all') {
+      const genres = (m.genres || '')
+        .split(',')
+        .map((g) => g.trim().toLowerCase());
+      if (!genres.includes(genre)) return false;
+    }
+    if (decade && decade !== 'all' && !matchesDecade(m.year, decade)) return false;
+    return true;
+  };
+
+  let pool = unwatchedAll.filter(matchesFilters);
+  let usedFallback = false;
+  if (!pool.length) {
+    pool = allMovies.filter(matchesFilters);
+    usedFallback = true;
+  }
+
+  // Prefer fresh picks not in excludeIds when enough candidates exist
+  const freshPool = pool.filter((m) => !excludeSet.has(m.id));
+  const working = freshPool.length >= count ? [...freshPool] : [...pool];
+
+  // Fisher-Yates shuffle
+  for (let i = working.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [working[i], working[j]] = [working[j], working[i]];
+  }
+
+  return {
+    items: working.slice(0, count),
+    poolSize: pool.length,
+    unwatchedTotal: unwatchedAll.length,
+    totalMovies: allMovies.length,
+    usedFallback,
   };
 }

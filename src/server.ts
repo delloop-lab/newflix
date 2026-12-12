@@ -58,6 +58,7 @@ import {
   getTvSeriesList,
   getTvSeries,
   searchTvCatalog,
+  getPickForMe,
   getMovieFilePath,
   getEpisodeFilePath,
   getEpisode,
@@ -677,6 +678,30 @@ async function main(): Promise<void> {
   });
 
   app.get('/api/tv/home', async (request) => getTvHome(paths, reqProfileId(request)));
+  app.get<{
+    Querystring: {
+      count?: string;
+      maxRuntime?: string;
+      minRating?: string;
+      genre?: string;
+      decade?: string;
+      exclude?: string;
+    };
+  }>('/api/tv/pick-for-me', async (request) => {
+    const excludeIds = String(request.query.exclude || '')
+      .split(',')
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isFinite(n) && n > 0);
+    return getPickForMe(reqProfileId(request), {
+      count: request.query.count ? Number(request.query.count) : 3,
+      maxRuntime: request.query.maxRuntime ? Number(request.query.maxRuntime) : undefined,
+      minRating: request.query.minRating ? Number(request.query.minRating) : undefined,
+      genre: request.query.genre,
+      decade: request.query.decade,
+      excludeIds,
+      paths,
+    });
+  });
   app.get('/api/tv/downloads', async () => ({ items: await getActiveDownloads(paths) }));
   app.delete<{ Params: { id: string } }>('/api/downloads/:id', async (request, reply) => {
     try {

@@ -544,7 +544,7 @@ function heroTagsMarkup(item) {
     .join('');
 }
 
-function renderHero(item, { showOverview = true } = {}) {
+function renderHero(item, { showOverview = true, showPickForMe = false } = {}) {
   if (!item) return '';
   const heroArtUrl = item.backdropUrl || null;
   const soundOn = isIntroSoundEnabled();
@@ -599,6 +599,14 @@ function renderHero(item, { showOverview = true } = {}) {
             <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
             More Info
           </button>
+          ${
+            showPickForMe
+              ? `<button class="btn btn-secondary btn-pick-for-me" type="button" data-pick-for-me="1" tabindex="0">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M10.59 9.17 5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"/></svg>
+                  Pick for Me
+                </button>`
+              : ''
+          }
         </div>
       </div>
       <div class="hero-tags">${heroTagsMarkup(item)}</div>
@@ -657,7 +665,11 @@ function landscapeCard(item) {
             : `<div class="billboard-art billboard-art-fallback"></div>`
         }
         <div class="billboard-shade"></div>
-        ${item.watched ? '<span class="billboard-watched">Watched</span>' : ''}
+        ${
+          item.watched
+            ? '<span class="billboard-watched" title="Watched" aria-label="Watched"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg></span>'
+            : ''
+        }
         ${resume ? `<span class="billboard-resume">${escapeHtml(resume)}</span>` : ''}
         <div class="billboard-copy">
           <div class="billboard-title">${escapeHtml(title)}</div>
@@ -695,7 +707,7 @@ function posterButton(item, { showNewBadge = false, layout = 'poster' } = {}) {
   const badge = downloading
     ? `<span class="poster-download-badge ${isStopped ? 'is-stopped' : ''}">${badgeText}</span>`
     : item.watched
-      ? `<span class="poster-watched-badge">Watched</span>`
+      ? `<span class="poster-watched-badge" title="Watched" aria-label="Watched"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg></span>`
       : showEpisodeBadge
         ? `<span class="poster-new-badge">New episode</span>`
         : showExplicitNew
@@ -738,8 +750,52 @@ function posterButton(item, { showNewBadge = false, layout = 'poster' } = {}) {
             </button>`;
 }
 
+function collectDecades(items) {
+  const seen = new Set();
+  for (const item of items || []) {
+    if (item.isDownloading) continue;
+    const y = Number(item.year);
+    if (!Number.isFinite(y) || y <= 0) continue;
+    if (y >= 2020) seen.add('2020s');
+    else if (y >= 2010) seen.add('2010s');
+    else if (y >= 2000) seen.add('2000s');
+    else if (y >= 1990) seen.add('1990s');
+    else if (y >= 1980) seen.add('1980s');
+    else seen.add('classic');
+  }
+  const order = ['2020s', '2010s', '2000s', '1990s', '1980s', 'classic'];
+  return order.filter((d) => seen.has(d));
+}
+
+function matchesCategoryDecade(year, decade) {
+  if (!decade || decade === 'all') return true;
+  const y = Number(year);
+  if (!Number.isFinite(y) || y <= 0) return false;
+  if (decade === 'classic') return y < 1980;
+  const start = Number(String(decade).replace(/s$/i, ''));
+  if (!Number.isFinite(start)) return true;
+  return y >= start && y < start + 10;
+}
+
 function categoryBarMarkup(title, genres, selectedGenre = 'all', options = {}) {
-  const { totalCount = null, sort = null, showSearchJump = false } = options;
+  const {
+    totalCount = null,
+    unfilteredCount = null,
+    unwatchedCount = null,
+    sort = null,
+    showSearchJump = false,
+    showMovieFilters = false,
+    filters = {},
+    decades = [],
+  } = options;
+  const watch = filters.watch || 'all';
+  const decade = filters.decade || 'all';
+  const maxRuntime = Number(filters.maxRuntime) || 0;
+  const activeExtraFilters =
+    (watch === 'watched' ? 1 : 0) +
+    (decade !== 'all' ? 1 : 0) +
+    (maxRuntime > 0 ? 1 : 0);
+
   const activeLabel = selectedGenre && selectedGenre !== 'all' ? selectedGenre : 'Genres';
   const hasGenres = genres.length > 0;
   const allOptions = [
@@ -749,17 +805,99 @@ function categoryBarMarkup(title, genres, selectedGenre = 'all', options = {}) {
         `<button class="genre-option${selectedGenre === genre ? ' is-active' : ''}" type="button" data-genre-value="${escapeHtml(genre)}" tabindex="0">${escapeHtml(genre)}</button>`,
     ),
   ].join('');
+
+  const unwatchedQuickBtn = showMovieFilters
+    ? `<button id="category-unwatched-toggle" class="category-pill${watch === 'unwatched' ? ' is-active' : ''}" type="button" aria-pressed="${watch === 'unwatched' ? 'true' : 'false'}" tabindex="0">Unwatched</button>`
+    : '';
+
+  const filterModalMarkup = showMovieFilters
+    ? `<div class="genre-picker">
+         <button
+           id="category-filter-trigger"
+           class="genre-select${activeExtraFilters > 0 || watch !== 'all' ? ' is-filtered' : ''}"
+           type="button"
+           aria-haspopup="dialog"
+           aria-expanded="false"
+           tabindex="0"
+         >
+           <span>${activeExtraFilters > 0 ? `Filters (${activeExtraFilters})` : 'Filters'}</span>
+           <span class="genre-caret" aria-hidden="true">▾</span>
+         </button>
+         <div id="filter-menu" class="genre-menu-backdrop" role="dialog" aria-modal="true" aria-label="Filter movies" hidden>
+           <div class="genre-menu-panel filter-menu-panel">
+             <div class="genre-menu-head">
+               <h2 class="genre-menu-title">Filter Movies</h2>
+               <div class="filter-menu-head-actions">
+                 <button id="filter-menu-reset" class="genre-menu-close" type="button" tabindex="0">Reset</button>
+                 <button id="filter-menu-close" class="genre-menu-close" type="button" tabindex="0">Done</button>
+               </div>
+             </div>
+             <div class="filter-menu-section">
+               <div class="filter-menu-label">Watch Status</div>
+               <div class="filter-menu-chips">
+                 <button class="genre-option${watch === 'all' ? ' is-active' : ''}" type="button" data-filter-watch="all" tabindex="0">All</button>
+                 <button class="genre-option${watch === 'unwatched' ? ' is-active' : ''}" type="button" data-filter-watch="unwatched" tabindex="0">Unwatched</button>
+                 <button class="genre-option${watch === 'watched' ? ' is-active' : ''}" type="button" data-filter-watch="watched" tabindex="0">Watched</button>
+               </div>
+             </div>
+             ${
+               decades.length
+                 ? `<div class="filter-menu-section">
+                      <div class="filter-menu-label">Era</div>
+                      <div class="filter-menu-chips">
+                        <button class="genre-option${decade === 'all' ? ' is-active' : ''}" type="button" data-filter-decade="all" tabindex="0">Any Era</button>
+                        ${decades
+                          .map(
+                            (d) =>
+                              `<button class="genre-option${decade === d ? ' is-active' : ''}" type="button" data-filter-decade="${d}" tabindex="0">${d === 'classic' ? 'Pre-1980' : d}</button>`,
+                          )
+                          .join('')}
+                      </div>
+                    </div>`
+                 : ''
+             }
+             <div class="filter-menu-section">
+               <div class="filter-menu-label">Length</div>
+               <div class="filter-menu-chips">
+                 <button class="genre-option${maxRuntime === 0 ? ' is-active' : ''}" type="button" data-filter-runtime="0" tabindex="0">Any Length</button>
+                 <button class="genre-option${maxRuntime === 100 ? ' is-active' : ''}" type="button" data-filter-runtime="100" tabindex="0">Under 100m</button>
+                 <button class="genre-option${maxRuntime === 120 ? ' is-active' : ''}" type="button" data-filter-runtime="120" tabindex="0">Under 2h</button>
+               </div>
+             </div>
+           </div>
+         </div>
+       </div>`
+    : '';
+
   const sortPills = sort
     ? `<div class="category-sort-pills" role="group" aria-label="Sort movies">
          <button class="category-pill${sort === 'alpha' ? ' is-active' : ''}" type="button" data-sort="alpha" tabindex="0">A–Z</button>
          <button class="category-pill${sort === 'recent' ? ' is-active' : ''}" type="button" data-sort="recent" tabindex="0">Newest</button>
          <button class="category-pill${sort === 'rating' ? ' is-active' : ''}" type="button" data-sort="rating" tabindex="0">Top Rated</button>
+         <button class="category-pill${sort === 'year' ? ' is-active' : ''}" type="button" data-sort="year" tabindex="0">Year</button>
+         <button class="category-pill${sort === 'random' ? ' is-active' : ''}" type="button" data-sort="random" tabindex="0">Shuffle</button>
        </div>`
     : '';
-  const countChip =
-    typeof totalCount === 'number' && totalCount > 0
-      ? `<span class="category-count">${totalCount.toLocaleString()} ${totalCount === 1 ? 'title' : 'titles'}</span>`
-      : '';
+
+  let countLabel = '';
+  if (typeof totalCount === 'number' && totalCount > 0) {
+    if (showMovieFilters) {
+      const noun = totalCount === 1 ? 'movie' : 'movies';
+      const isSubset = typeof unfilteredCount === 'number' && unfilteredCount > totalCount;
+      const baseText = isSubset
+        ? `${totalCount.toLocaleString()} of ${unfilteredCount.toLocaleString()} movies`
+        : `${totalCount.toLocaleString()} ${noun}`;
+      const unwatchedPart =
+        typeof unwatchedCount === 'number' && watch !== 'watched'
+          ? ` · ${unwatchedCount.toLocaleString()} unwatched`
+          : '';
+      countLabel = `${baseText}${unwatchedPart}`;
+    } else {
+      countLabel = `${totalCount.toLocaleString()} ${totalCount === 1 ? 'title' : 'titles'}`;
+    }
+  }
+  const countChip = countLabel ? `<span class="category-count">${escapeHtml(countLabel)}</span>` : '';
+
   const searchJump = showSearchJump
     ? `<button id="category-search-jump" class="category-pill category-pill--search" type="button" tabindex="0">
          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-3.5-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
@@ -795,10 +933,121 @@ function categoryBarMarkup(title, genres, selectedGenre = 'all', options = {}) {
             </div>`
           : ''
       }
+      ${unwatchedQuickBtn}
+      ${filterModalMarkup}
       ${sortPills}
       ${searchJump}
       ${countChip}
     </div>`;
+}
+
+function isFilterMenuOpen() {
+  const menu = document.getElementById('filter-menu');
+  return Boolean(menu && !menu.hidden);
+}
+
+function closeFilterMenu({ restoreFocus = true } = {}) {
+  const menu = document.getElementById('filter-menu');
+  const trigger = document.getElementById('category-filter-trigger');
+  if (menu) menu.hidden = true;
+  if (trigger) {
+    trigger.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) trigger.focus();
+  }
+}
+
+function bindFilterPicker(currentFilters, onChange) {
+  const trigger = document.getElementById('category-filter-trigger');
+  const menu = document.getElementById('filter-menu');
+  const closeBtn = document.getElementById('filter-menu-close');
+  const resetBtn = document.getElementById('filter-menu-reset');
+  if (!trigger || !menu) return;
+
+  let openedAt = 0;
+
+  const openMenu = () => {
+    openedAt = performance.now();
+    menu.hidden = false;
+    trigger.setAttribute('aria-expanded', 'true');
+    window.setTimeout(() => {
+      if (menu.hidden) return;
+      const activeOpt = menu.querySelector('.genre-option.is-active') || menu.querySelector('.genre-option');
+      activeOpt?.focus();
+    }, 60);
+  };
+
+  trigger.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!menu.hidden) {
+      if (performance.now() - openedAt < 320) return;
+      closeFilterMenu({ restoreFocus: true });
+      return;
+    }
+    openMenu();
+  });
+
+  trigger.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      event.stopPropagation();
+      if (menu.hidden) {
+        openMenu();
+      } else if (performance.now() - openedAt >= 320) {
+        closeFilterMenu({ restoreFocus: true });
+      }
+    }
+  });
+
+  closeBtn?.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (performance.now() - openedAt < 280) return;
+    closeFilterMenu({ restoreFocus: true });
+  });
+
+  resetBtn?.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (performance.now() - openedAt < 280) return;
+    closeFilterMenu({ restoreFocus: false });
+    onChange({ watch: 'all', decade: 'all', maxRuntime: 0 });
+  });
+
+  menu.addEventListener('click', (event) => {
+    if (performance.now() - openedAt < 280) return;
+    if (event.target === menu) closeFilterMenu({ restoreFocus: true });
+  });
+
+  menu.querySelectorAll('[data-filter-watch]').forEach((opt) => {
+    opt.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (performance.now() - openedAt < 280) return;
+      closeFilterMenu({ restoreFocus: false });
+      onChange({ ...currentFilters, watch: opt.dataset.filterWatch || 'all' });
+    });
+  });
+
+  menu.querySelectorAll('[data-filter-decade]').forEach((opt) => {
+    opt.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (performance.now() - openedAt < 280) return;
+      closeFilterMenu({ restoreFocus: false });
+      onChange({ ...currentFilters, decade: opt.dataset.filterDecade || 'all' });
+    });
+  });
+
+  menu.querySelectorAll('[data-filter-runtime]').forEach((opt) => {
+    opt.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (performance.now() - openedAt < 280) return;
+      closeFilterMenu({ restoreFocus: false });
+      onChange({ ...currentFilters, maxRuntime: Number(opt.dataset.filterRuntime) || 0 });
+    });
+  });
 }
 
 function isGenreMenuOpen() {
@@ -1123,8 +1372,196 @@ function bindHeroActions(root) {
     });
   });
 
+  root.querySelectorAll('[data-pick-for-me]').forEach((button) => {
+    button.addEventListener('click', () => {
+      void openPickForMeModal({ triggerEl: button });
+    });
+  });
+
   bindPosterClicks(root);
   syncSoundToggle();
+}
+
+const pickForMeState = {
+  mood: 'any',
+  lastIds: [],
+  triggerEl: null,
+};
+
+function isPickForMeOpen() {
+  const modal = document.getElementById('pick-for-me-modal');
+  return Boolean(modal && !modal.hidden);
+}
+
+function closePickForMeModal({ restoreFocus = true } = {}) {
+  const modal = document.getElementById('pick-for-me-modal');
+  if (modal) modal.hidden = true;
+  if (restoreFocus && pickForMeState.triggerEl && document.contains(pickForMeState.triggerEl)) {
+    pickForMeState.triggerEl.focus();
+  }
+}
+
+async function loadPickForMeCards(modal) {
+  const grid = modal.querySelector('#pick-for-me-grid');
+  const sub = modal.querySelector('#pick-for-me-sub');
+  if (!grid) return;
+
+  grid.innerHTML = `<div class="pick-loading">Picking tonight's movies…</div>`;
+
+  const params = new URLSearchParams({ count: '3' });
+  if (pickForMeState.mood === 'short') params.set('maxRuntime', '100');
+  if (pickForMeState.mood === 'top') params.set('minRating', '7');
+  if (pickForMeState.lastIds.length) params.set('exclude', pickForMeState.lastIds.join(','));
+
+  try {
+    const data = await fetchJson(`/api/tv/pick-for-me?${params.toString()}`);
+    const items = data.items || [];
+    pickForMeState.lastIds = items.map((i) => i.id);
+
+    if (sub) {
+      const poolText = data.usedFallback
+        ? `Showing picks from your ${Number(data.totalMovies || 0).toLocaleString()} movies`
+        : `${Number(data.unwatchedTotal || 0).toLocaleString()} unwatched of ${Number(data.totalMovies || 0).toLocaleString()} movies`;
+      sub.textContent = poolText;
+    }
+
+    if (!items.length) {
+      grid.innerHTML = `<div class="pick-empty">No movies match this filter yet — try Any Unwatched.</div>`;
+      return;
+    }
+
+    grid.innerHTML = items
+      .map((item) => {
+        const title = displayTitle(item.title);
+        const art = item.backdropUrl || item.posterUrl || '';
+        const meta = [
+          item.year,
+          item.runtimeMinutes ? `${item.runtimeMinutes} min` : null,
+          item.rating ? `★ ${Number(item.rating).toFixed(1)}` : null,
+        ]
+          .filter(Boolean)
+          .join(' · ');
+        const genreTag =
+          String(item.genres || '')
+            .split(',')
+            .map((g) => g.trim())
+            .find(Boolean) || '';
+        const overview = item.overview
+          ? item.overview.length > 135
+            ? `${item.overview.slice(0, 132).trim()}…`
+            : item.overview
+          : '';
+        return `
+          <article class="pick-card">
+            <div class="pick-card-art">
+              ${
+                art
+                  ? `<img src="${escapeHtml(art)}" alt="" />`
+                  : `<div class="pick-card-art-fallback"></div>`
+              }
+              <div class="pick-card-shade"></div>
+              ${genreTag ? `<span class="pick-card-genre">${escapeHtml(genreTag)}</span>` : ''}
+            </div>
+            <div class="pick-card-body">
+              <h3 class="pick-card-title">${escapeHtml(title)}</h3>
+              ${meta ? `<div class="pick-card-meta">${escapeHtml(meta)}</div>` : ''}
+              ${overview ? `<p class="pick-card-overview">${escapeHtml(overview)}</p>` : ''}
+              <div class="pick-card-actions">
+                <button class="btn btn-primary pick-play-btn" type="button" data-pick-play="${item.id}" tabindex="0">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
+                  Play
+                </button>
+                <button class="btn btn-secondary pick-detail-btn" type="button" data-pick-detail="${item.id}" tabindex="0">
+                  Details
+                </button>
+              </div>
+            </div>
+          </article>`;
+      })
+      .join('');
+
+    grid.querySelectorAll('[data-pick-play]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = Number(btn.dataset.pickPlay);
+        closePickForMeModal({ restoreFocus: false });
+        void playMovie(id);
+      });
+    });
+
+    grid.querySelectorAll('[data-pick-detail]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = Number(btn.dataset.pickDetail);
+        closePickForMeModal({ restoreFocus: false });
+        void showMovie(id);
+      });
+    });
+
+    const firstPlay = grid.querySelector('.pick-play-btn');
+    if (firstPlay) firstPlay.focus({ preventScroll: true });
+  } catch (error) {
+    grid.innerHTML = `<div class="pick-empty">Could not load picks: ${escapeHtml(error.message)}</div>`;
+  }
+}
+
+async function openPickForMeModal({ triggerEl = null } = {}) {
+  pickForMeState.triggerEl = triggerEl || document.activeElement;
+  let modal = document.getElementById('pick-for-me-modal');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'pick-for-me-modal';
+    modal.className = 'pick-modal-backdrop';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.setAttribute('aria-label', 'Pick for Me');
+    modal.innerHTML = `
+      <div class="pick-modal-panel">
+        <div class="pick-modal-head">
+          <div>
+            <h2 class="pick-modal-title">Tonight's Picks</h2>
+            <p class="pick-modal-sub" id="pick-for-me-sub">Random unwatched picks from your library</p>
+          </div>
+          <div class="pick-modal-controls">
+            <div class="pick-mood-pills" role="group" aria-label="Pick mood">
+              <button class="category-pill is-active" type="button" data-pick-mood="any" tabindex="0">Any Unwatched</button>
+              <button class="category-pill" type="button" data-pick-mood="short" tabindex="0">Under 100m</button>
+              <button class="category-pill" type="button" data-pick-mood="top" tabindex="0">Top Rated</button>
+            </div>
+            <button id="pick-for-me-shuffle" class="btn btn-secondary pick-shuffle-btn" type="button" tabindex="0">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M10.59 9.17 5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"/></svg>
+              Shuffle Again
+            </button>
+            <button id="pick-for-me-close" class="genre-menu-close" type="button" tabindex="0">Close</button>
+          </div>
+        </div>
+        <div class="pick-modal-grid" id="pick-for-me-grid"></div>
+      </div>`;
+    document.body.appendChild(modal);
+
+    modal.addEventListener('click', (event) => {
+      if (event.target === modal) closePickForMeModal({ restoreFocus: true });
+    });
+    modal.querySelector('#pick-for-me-close')?.addEventListener('click', () => {
+      closePickForMeModal({ restoreFocus: true });
+    });
+    modal.querySelector('#pick-for-me-shuffle')?.addEventListener('click', () => {
+      void loadPickForMeCards(modal);
+    });
+    modal.querySelectorAll('[data-pick-mood]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mood = btn.dataset.pickMood || 'any';
+        if (mood === pickForMeState.mood) return;
+        pickForMeState.mood = mood;
+        pickForMeState.lastIds = [];
+        modal.querySelectorAll('[data-pick-mood]').forEach((b) => {
+          b.classList.toggle('is-active', b.dataset.pickMood === mood);
+        });
+        void loadPickForMeCards(modal);
+      });
+    });
+  }
+
+  modal.hidden = false;
+  await loadPickForMeCards(modal);
 }
 
 function pickFeaturedItem(items) {
@@ -1149,6 +1586,17 @@ function sortCategoryItems(items, sort = 'alpha') {
         (Number(b.rating) || 0) - (Number(a.rating) || 0) ||
         displayTitle(a.title).localeCompare(displayTitle(b.title)),
     );
+  } else if (sort === 'year') {
+    rest.sort(
+      (a, b) =>
+        (Number(b.year) || 0) - (Number(a.year) || 0) ||
+        displayTitle(a.title).localeCompare(displayTitle(b.title)),
+    );
+  } else if (sort === 'random') {
+    for (let i = rest.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [rest[i], rest[j]] = [rest[j], rest[i]];
+    }
   } else {
     rest.sort((a, b) =>
       displayTitle(a.title).replace(/^(The|A|An)\s+/i, '').localeCompare(
@@ -1159,14 +1607,46 @@ function sortCategoryItems(items, sort = 'alpha') {
   return [...downloading, ...rest];
 }
 
-function renderCategoryPage({ nav, title, items, selectedGenre = 'all', sort = null, emptyText }) {
+function applyCategoryFilters(items, filters = {}) {
+  const watch = filters.watch || 'all';
+  const decade = filters.decade || 'all';
+  const maxRuntime = Number(filters.maxRuntime) || 0;
+  return items.filter((item) => {
+    if (item.isDownloading) return true;
+    if (watch === 'unwatched' && item.watched) return false;
+    if (watch === 'watched' && !item.watched) return false;
+    if (decade !== 'all' && !matchesCategoryDecade(item.year, decade)) return false;
+    if (maxRuntime > 0 && (!item.runtimeMinutes || Number(item.runtimeMinutes) > maxRuntime)) {
+      return false;
+    }
+    return true;
+  });
+}
+
+function renderCategoryPage({
+  nav,
+  title,
+  items,
+  selectedGenre = 'all',
+  sort = null,
+  filters = { watch: 'all', decade: 'all', maxRuntime: 0 },
+  emptyText,
+}) {
   if (categoryScrollObserver) {
     categoryScrollObserver.disconnect();
     categoryScrollObserver = null;
   }
+  const isMovies = nav === 'movies';
   const genres = collectGenres(items);
+  const decades = isMovies ? collectDecades(items) : [];
   const sorted = sort ? sortCategoryItems(items, sort) : items;
-  const filtered = filterByGenre(sorted, selectedGenre);
+  const genreFiltered = filterByGenre(sorted, selectedGenre);
+  const filtered = isMovies ? applyCategoryFilters(genreFiltered, filters) : genreFiltered;
+
+  const readyAll = items.filter((item) => !item.isDownloading);
+  const readyFiltered = filtered.filter((item) => !item.isDownloading);
+  const unwatchedFilteredCount = readyFiltered.filter((item) => !item.watched).length;
+
   const featured = pickFeaturedItem(filtered);
   const gridItems = filtered.filter((item) => !(featured && item.type === featured.type && item.id === featured.id));
 
@@ -1175,9 +1655,14 @@ function renderCategoryPage({ nav, title, items, selectedGenre = 'all', sort = n
 
   screen.innerHTML = `
     ${categoryBarMarkup(title, genres, selectedGenre, {
-      totalCount: filtered.length,
+      totalCount: readyFiltered.length,
+      unfilteredCount: readyAll.length,
+      unwatchedCount: unwatchedFilteredCount,
       sort,
       showSearchJump: nav === 'movies' || nav === 'series',
+      showMovieFilters: isMovies,
+      filters,
+      decades,
     })}
     ${featured ? renderHero(featured) : ''}
     <div class="grid" id="category-grid">
@@ -1186,7 +1671,14 @@ function renderCategoryPage({ nav, title, items, selectedGenre = 'all', sort = n
           ? gridItems.slice(0, renderedCount).map((item) => posterButton(item)).join('')
           : filtered.length
             ? ''
-            : `<div class="empty">${escapeHtml(emptyText)}</div>`
+            : `<div class="empty">${escapeHtml(
+                selectedGenre !== 'all' ||
+                  filters.watch !== 'all' ||
+                  filters.decade !== 'all' ||
+                  Number(filters.maxRuntime) > 0
+                  ? 'No movies match your current filters.'
+                  : emptyText,
+              )}</div>`
       }
     </div>
     <div id="category-load-more-wrap" class="category-load-more" ${renderedCount < gridItems.length ? '' : 'hidden'}>
@@ -1237,20 +1729,49 @@ function renderCategoryPage({ nav, title, items, selectedGenre = 'all', sort = n
       items,
       selectedGenre: selected,
       sort,
+      filters,
       emptyText,
     });
   });
 
+  if (isMovies) {
+    document.getElementById('category-unwatched-toggle')?.addEventListener('click', () => {
+      const nextWatch = filters.watch === 'unwatched' ? 'all' : 'unwatched';
+      renderCategoryPage({
+        nav,
+        title,
+        items,
+        selectedGenre,
+        sort,
+        filters: { ...filters, watch: nextWatch },
+        emptyText,
+      });
+    });
+
+    bindFilterPicker(filters, (nextFilters) => {
+      renderCategoryPage({
+        nav,
+        title,
+        items,
+        selectedGenre,
+        sort,
+        filters: nextFilters,
+        emptyText,
+      });
+    });
+  }
+
   screen.querySelectorAll('.category-sort-pills [data-sort]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const nextSort = btn.dataset.sort || 'alpha';
-      if (nextSort === sort) return;
+      if (nextSort === sort && nextSort !== 'random') return;
       renderCategoryPage({
         nav,
         title,
         items,
         selectedGenre,
         sort: nextSort,
+        filters,
         emptyText,
       });
     });
@@ -1276,7 +1797,7 @@ function renderRows(rows) {
       <section class="row ${isNewRow ? 'row-new-releases' : ''} ${isDownloadingRow ? 'row-downloading' : ''} ${isLandscape ? 'row-next-watch' : ''}">
         <div class="row-heading">
           <h2 class="row-title">${escapeHtml(title)}</h2>
-          ${isNewRow ? '<span class="row-pill">Just downloaded</span>' : ''}
+          ${isNewRow ? '<span class="row-pill">Just added</span>' : ''}
           ${isDownloadingRow ? '<span class="row-pill row-pill-soft">In progress</span>' : ''}
         </div>
         <div class="rail ${isLandscape ? 'rail-landscape' : ''} ${isNewRow || isDownloadingRow ? 'rail-emphasis' : ''}">
@@ -1415,7 +1936,7 @@ async function showHome() {
   const data = await fetchJson('/api/tv/home');
   updateNavDownloadAlert(data.downloading || []);
   const heroHtml = data.hero
-    ? renderHero(data.hero)
+    ? renderHero(data.hero, { showPickForMe: true })
     : `<div class="empty">Your TV library is empty. Import a movie or episode to see the poster home screen.</div>`;
 
   screen.innerHTML = heroHtml + renderRows(data.rows);
@@ -3116,6 +3637,22 @@ function listFocusables() {
       (node) => !node.disabled && node.offsetParent !== null,
     );
   }
+  if (isPickForMeOpen()) {
+    const pickModal = document.getElementById('pick-for-me-modal');
+    if (pickModal) {
+      return [...pickModal.querySelectorAll('button, [tabindex="0"]')].filter(
+        (node) => !node.disabled && node.offsetParent !== null,
+      );
+    }
+  }
+  if (isFilterMenuOpen()) {
+    const filterMenu = document.getElementById('filter-menu');
+    if (filterMenu) {
+      return [...filterMenu.querySelectorAll('button, [tabindex="0"]')].filter(
+        (node) => !node.disabled && node.offsetParent !== null,
+      );
+    }
+  }
   if (isGenreMenuOpen()) {
     const genreMenu = document.getElementById('genre-menu');
     if (genreMenu) {
@@ -3132,7 +3669,8 @@ function listFocusables() {
       !node.closest('.splash') &&
       !node.closest('.profile-gate') &&
       !node.closest('.trailer-shell') &&
-      !node.closest('.genre-menu-backdrop'),
+      !node.closest('.genre-menu-backdrop') &&
+      !node.closest('.pick-modal-backdrop'),
   );
 }
 
@@ -3238,6 +3776,18 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && !playerShell.classList.contains('hidden')) {
     event.preventDefault();
     closePlayer();
+    return;
+  }
+
+  if (event.key === 'Escape' && isPickForMeOpen()) {
+    event.preventDefault();
+    closePickForMeModal({ restoreFocus: true });
+    return;
+  }
+
+  if (event.key === 'Escape' && isFilterMenuOpen()) {
+    event.preventDefault();
+    closeFilterMenu({ restoreFocus: true });
     return;
   }
 
