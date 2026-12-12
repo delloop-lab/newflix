@@ -29,8 +29,12 @@ import {
   rematchSeries,
   searchTmdbForAdmin,
 } from './services/libraryManage.js';
-import { getLastLibraryHealthReport, scanLibraryHealth } from './services/mediaHealth.js';
-import { syncAddedDatesFromFiles } from './services/freshness.js';
+import {
+  getLibraryHealthStatus,
+  startLibraryHealthScan,
+  stopLibraryHealthScan,
+} from './services/mediaHealth.js';
+import { getSyncDatesStatus, startSyncAddedDates } from './services/freshness.js';
 import { getCollectionBackfillStatus, startCollectionBackfill } from './services/collections.js';
 import { ensureMediaFolders } from './services/ensureFolders.js';
 import { getOverview } from './services/systemStatus.js';
@@ -159,20 +163,21 @@ async function main(): Promise<void> {
   app.post('/api/library/scan', async () => startFullLibraryScan(paths));
   app.get('/api/library/scan/status', async () => getLibraryScanProgress());
 
-  app.get<{ Querystring: { scan?: string } }>('/api/library/health', async (request) => {
-    if (request.query.scan === '1') {
-      const report = await scanLibraryHealth();
-      return { report };
-    }
-    return { report: getLastLibraryHealthReport() };
-  });
+  app.get('/api/library/health', async () => getLibraryHealthStatus());
 
-  app.post('/api/library/health/scan', async () => {
-    const report = await scanLibraryHealth();
-    return { report };
-  });
+  app.post<{ Body: { limit?: number; forceRecheck?: boolean } }>(
+    '/api/library/health/scan',
+    async (request) =>
+      startLibraryHealthScan({
+        limit: request.body?.limit,
+        forceRecheck: Boolean(request.body?.forceRecheck),
+      }),
+  );
 
-  app.post('/api/library/sync-dates', async () => syncAddedDatesFromFiles(paths));
+  app.post('/api/library/health/stop', async () => stopLibraryHealthScan());
+
+  app.get('/api/library/sync-dates/status', async () => getSyncDatesStatus());
+  app.post('/api/library/sync-dates', async () => startSyncAddedDates(paths));
   app.get('/api/library/backfill-collections/status', async () => getCollectionBackfillStatus());
   app.post<{ Body: { forceAll?: boolean } }>('/api/library/backfill-collections', async (request) =>
     startCollectionBackfill(Boolean(request.body?.forceAll)),

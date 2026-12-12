@@ -1,6 +1,7 @@
 import { stat } from 'node:fs/promises';
 import type { AppPaths } from '../config/loadPaths.js';
 import { getDb, logActivity } from '../db/database.js';
+import { runInBatches } from './batchRunner.js';
 import { isUnderDirectory } from './fileOrganize.js';
 
 /**
@@ -99,27 +100,33 @@ export type SyncDatesResult = {
   durationMs: number;
 };
 
-async function runWithConcurrency<T>(
-  items: T[],
-  concurrency: number,
-  worker: (item: T) => Promise<void>,
-): Promise<void> {
-  let idx = 0;
-  const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
-    while (idx < items.length) {
-      const current = items[idx];
-      idx += 1;
-      await worker(current);
-    }
-  });
-  await Promise.all(runners);
+export type SyncDatesStatus = {
+  running: boolean;
+  processed: number;
+  total: number;
+  batchIndex: number;
+  totalBatches: number;
+  lastResult: SyncDatesResult | null;
+  lastError: string | null;
+};
+
+const syncDatesState: SyncDatesStatus = {
+  running: false,
+  processed: 0,
+  total: 0,
+  batchIndex: 0,
+  totalBatches: 0,
+  lastResult: null,
+  lastError: null,
+};
+
+export function getSyncDatesStatus(): SyncDatesStatus {
+  return { ...syncDatesState };
 }
 
 /**
  * Backfill movies.date_added and episodes.date_added from each file's actual
- * disk modified timestamp (mtime). Ideal after bulk-scanning an existing 1,000+
- * movie NAS archive so old titles settle into the back catalog while genuine
- * recent downloads stay in New Releases.
+ * disk modified timestamp (mtime) in gentle batches so large NAS shares never stall.
  */
 export async function syncAddedDatesFromFiles(paths: AppPaths): Promise<SyncDatesResult> {
   const startedAt = Date.now();
@@ -134,92 +141,135 @@ export async function syncAddedDatesFromFiles(paths: AppPaths): Promise<SyncDate
     .prepare('SELECT id, file_path FROM episodes')
     .all() as Array<{ id: number; file_path: string }>;
 
+  type DateWork =
+    | { kind: 'movie'; id: number; filePath: string }
+    | { kind: 'episode'; id: number; filePath: string };
+
+  const work: DateWork[] = [
+    ...movies.map((m) => ({ kind: 'movie' as const, id: m.id, filePath: m.file_path })),
+    ...episodes.map((e) => ({ kind: 'episode' as const, id: e.id, filePath: e.file_path })),
+  ];
+
+  syncDatesState.running = true;
+  syncDatesState.processed = 0;
+  syncDatesState.total = work.length;
+  syncDatesState.batchIndex = 0;
+  syncDatesState.totalBatches = work.length === 0 ? 0 : Math.ceil(work.length / 50);
+  syncDatesState.lastError = null;
+
   const movieUpdates: Array<{ id: number; dateAdded: string; source: string; fresh: boolean }> = [];
   const episodeUpdates: Array<{ id: number; dateAdded: string; source: string }> = [];
   let skippedMissing = 0;
 
-  await runWithConcurrency(movies, 12, async (movie) => {
-    if (!movie.file_path) {
-      skippedMissing += 1;
-      return;
-    }
-    try {
-      const st = await stat(movie.file_path);
-      const dateAdded = toSqliteUtc(new Date(st.mtimeMs));
-      const inArchive = isInArchiveFolder(movie.file_path, paths);
-      const recent = !inArchive && isWithinDays(dateAdded, windowDays, nowMs);
-      movieUpdates.push({
-        id: movie.id,
-        dateAdded,
-        source: recent ? 'download' : 'catalog_scan',
-        fresh: recent,
-      });
-    } catch {
-      skippedMissing += 1;
-    }
-  });
+  try {
+    await runInBatches(
+      work,
+      {
+        batchSize: 50,
+        concurrency: 6,
+        pauseBetweenBatchesMs: 60,
+        onProgress: (p) => {
+          syncDatesState.processed = p.processed;
+          syncDatesState.batchIndex = p.batchIndex;
+          syncDatesState.totalBatches = p.totalBatches;
+        },
+      },
+      async (item) => {
+        if (!item.filePath) {
+          skippedMissing += 1;
+          return;
+        }
+        try {
+          const st = await stat(item.filePath);
+          const dateAdded = toSqliteUtc(new Date(st.mtimeMs));
+          if (item.kind === 'movie') {
+            const inArchive = isInArchiveFolder(item.filePath, paths);
+            const recent = !inArchive && isWithinDays(dateAdded, windowDays, nowMs);
+            movieUpdates.push({
+              id: item.id,
+              dateAdded,
+              source: recent ? 'download' : 'catalog_scan',
+              fresh: recent,
+            });
+          } else {
+            const recent = isWithinDays(dateAdded, windowDays, nowMs);
+            episodeUpdates.push({
+              id: item.id,
+              dateAdded,
+              source: recent ? 'download' : 'catalog_scan',
+            });
+          }
+        } catch {
+          skippedMissing += 1;
+        }
+      },
+    );
 
-  await runWithConcurrency(episodes, 12, async (ep) => {
-    if (!ep.file_path) {
-      skippedMissing += 1;
-      return;
-    }
-    try {
-      const st = await stat(ep.file_path);
-      const dateAdded = toSqliteUtc(new Date(st.mtimeMs));
-      const recent = isWithinDays(dateAdded, windowDays, nowMs);
-      episodeUpdates.push({
-        id: ep.id,
-        dateAdded,
-        source: recent ? 'download' : 'catalog_scan',
-      });
-    } catch {
-      skippedMissing += 1;
-    }
-  });
+    const updateMovieStmt = db.prepare(
+      `UPDATE movies SET date_added = ?, import_source = ? WHERE id = ?`,
+    );
+    const updateEpisodeStmt = db.prepare(
+      `UPDATE episodes SET date_added = ?, import_source = ? WHERE id = ?`,
+    );
 
-  const updateMovieStmt = db.prepare(
-    `UPDATE movies SET date_added = ?, import_source = ? WHERE id = ?`,
-  );
-  const updateEpisodeStmt = db.prepare(
-    `UPDATE episodes SET date_added = ?, import_source = ? WHERE id = ?`,
-  );
+    const tx = db.transaction(() => {
+      for (const u of movieUpdates) {
+        updateMovieStmt.run(u.dateAdded, u.source, u.id);
+      }
+      for (const u of episodeUpdates) {
+        updateEpisodeStmt.run(u.dateAdded, u.source, u.id);
+      }
+    });
+    tx();
 
-  const tx = db.transaction(() => {
-    for (const u of movieUpdates) {
-      updateMovieStmt.run(u.dateAdded, u.source, u.id);
-    }
-    for (const u of episodeUpdates) {
-      updateEpisodeStmt.run(u.dateAdded, u.source, u.id);
-    }
-  });
-  tx();
+    const freshWithinWindow = movieUpdates.filter((u) => u.fresh).length;
+    const durationMs = Date.now() - startedAt;
 
-  const freshWithinWindow = movieUpdates.filter((u) => u.fresh).length;
-  const durationMs = Date.now() - startedAt;
-
-  logActivity(
-    'info',
-    'library',
-    `Synced file timestamps for ${movieUpdates.length} movie(s) and ${episodeUpdates.length} episode(s)`,
-    {
+    const result: SyncDatesResult = {
+      totalMovies: movies.length,
+      totalEpisodes: episodes.length,
       updatedMovies: movieUpdates.length,
       updatedEpisodes: episodeUpdates.length,
       freshWithinWindow,
       skippedMissing,
       windowDays,
       durationMs,
-    },
-  );
+    };
 
-  return {
-    totalMovies: movies.length,
-    totalEpisodes: episodes.length,
-    updatedMovies: movieUpdates.length,
-    updatedEpisodes: episodeUpdates.length,
-    freshWithinWindow,
-    skippedMissing,
-    windowDays,
-    durationMs,
-  };
+    syncDatesState.lastResult = result;
+    logActivity(
+      'info',
+      'library',
+      `Synced file timestamps for ${movieUpdates.length} movie(s) and ${episodeUpdates.length} episode(s)`,
+      {
+        updatedMovies: movieUpdates.length,
+        updatedEpisodes: episodeUpdates.length,
+        freshWithinWindow,
+        skippedMissing,
+        windowDays,
+        durationMs,
+      },
+    );
+
+    return result;
+  } catch (error) {
+    syncDatesState.lastError = error instanceof Error ? error.message : String(error);
+    throw error;
+  } finally {
+    syncDatesState.running = false;
+  }
+}
+
+export function startSyncAddedDates(paths: AppPaths): {
+  started: boolean;
+  status: SyncDatesStatus;
+} {
+  if (syncDatesState.running) {
+    return { started: false, status: getSyncDatesStatus() };
+  }
+  syncDatesState.running = true;
+  void syncAddedDatesFromFiles(paths).catch(() => {
+    /* recorded on syncDatesState.lastError */
+  });
+  return { started: true, status: getSyncDatesStatus() };
 }

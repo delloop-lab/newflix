@@ -906,37 +906,91 @@ function bindHealthDeleteButtons(container) {
   });
 }
 
-function renderMediaHealth(report) {
+let healthPollTimer = null;
+
+function renderHealthProgress(progress) {
+  const progEl = el('health-scan-progress');
+  const statusEl = el('health-scan-status');
+  const stopBtn = el('stop-health-btn');
+  const buttons = [el('scan-health-btn'), el('movie-health-btn'), el('series-health-btn')].filter(Boolean);
+  if (!progress) return;
+
+  healthScanBusy = Boolean(progress.running);
+  buttons.forEach((b) => {
+    b.disabled = healthScanBusy;
+  });
+  if (stopBtn) stopBtn.hidden = !healthScanBusy;
+
+  if (progress.running) {
+    const pct =
+      progress.totalInRun > 0
+        ? Math.min(100, Math.round((progress.processed / progress.totalInRun) * 100))
+        : 0;
+    const batchLabel =
+      progress.totalBatches > 0 ? `Batch ${progress.batchIndex}/${progress.totalBatches} · ` : '';
+    const remLabel =
+      progress.remainingUnchecked > 0
+        ? ` · ${progress.remainingUnchecked.toLocaleString()} remaining in library`
+        : '';
+    if (statusEl) {
+      statusEl.textContent = `${batchLabel}${progress.processed.toLocaleString()} / ${progress.totalInRun.toLocaleString()} (${pct}%) · ${progress.faultyInRun} faulty${remLabel}`;
+    }
+    if (progEl) {
+      progEl.innerHTML = `
+        <div style="background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);border-radius:10px;padding:10px 12px;">
+          <div style="display:flex;justify-content:space-between;font-size:0.8rem;margin-bottom:6px;gap:12px;">
+            <span>Checking: <strong>${escapeHtml(progress.currentTitle || 'Preparing batch…')}</strong></span>
+            <span>${pct}%</span>
+          </div>
+          <div style="height:6px;border-radius:999px;background:rgba(255,255,255,0.1);overflow:hidden;">
+            <div style="height:100%;width:${pct}%;background:#e50914;transition:width 0.25s ease;"></div>
+          </div>
+        </div>`;
+    }
+  } else {
+    if (progEl) progEl.innerHTML = '';
+    if (statusEl && progress.totalCatalog > 0) {
+      const parts = [
+        `${progress.verifiedTotal.toLocaleString()} / ${progress.totalCatalog.toLocaleString()} verified healthy`,
+      ];
+      if (progress.remainingUnchecked > 0) {
+        parts.push(`${progress.remainingUnchecked.toLocaleString()} unchecked`);
+      }
+      if (progress.cancelled) parts.push('stopped');
+      statusEl.textContent = parts.join(' · ');
+    }
+  }
+}
+
+function renderMediaHealth(report, progress = null) {
   latestHealthReport = report || null;
   const listEl = el('media-health-list');
-  const statusEl = el('health-scan-status');
   const overviewCard = el('overview-health-card');
   const overviewList = el('overview-health-list');
+
+  if (progress) renderHealthProgress(progress);
 
   if (listEl) {
     if (!report) {
       listEl.innerHTML =
-        '<div class="empty">No scan run yet. Click <strong>Scan Media Health</strong> to verify all movies and episodes.</div>';
-      if (statusEl && !healthScanBusy) statusEl.textContent = '';
+        '<div class="empty">No scan run yet. Choose a batch size and click <strong>Scan Media Health</strong> — files are checked in gentle background batches of 20.</div>';
     } else if (report.faultyCount === 0) {
       const secs = ((report.durationMs || 0) / 1000).toFixed(1);
+      const remNote =
+        report.uncheckedCount > 0
+          ? ` · ${report.uncheckedCount.toLocaleString()} still unchecked (click Scan again for next batch)`
+          : '';
       listEl.innerHTML = `
         <div class="row">
           <div>
-            <strong>All catalogued media is playable</strong>
-            <div class="meta">${report.totalMovies} movie(s) and ${report.totalEpisodes} episode(s) verified in ${secs}s</div>
+            <strong>${report.uncheckedCount > 0 ? 'No issues in checked files' : 'All catalogued media is playable'}</strong>
+            <div class="meta">${report.healthyCount.toLocaleString()} verified healthy${secs > 0 ? ` · last batch ${secs}s` : ''}${remNote}</div>
           </div>
-          ${badge('All healthy', 'ok')}
+          ${badge(report.uncheckedCount > 0 ? 'Batch clean' : 'All healthy', 'ok')}
         </div>`;
-      if (statusEl && !healthScanBusy) {
-        statusEl.textContent = `Last checked ${new Date(report.checkedAt).toLocaleTimeString()}`;
-      }
     } else {
       listEl.innerHTML = renderFaultyRowsHtml(report.items);
       bindHealthDeleteButtons(listEl);
-      if (statusEl && !healthScanBusy) {
-        statusEl.textContent = `${report.faultyCount} faulty file(s) out of ${report.totalMovies + report.totalEpisodes} checked`;
-      }
     }
   }
 
@@ -952,31 +1006,58 @@ function renderMediaHealth(report) {
   }
 }
 
+async function pollMediaHealth() {
+  try {
+    const res = await fetch('/api/library/health');
+    if (!res.ok) return;
+    const payload = await res.json();
+    renderMediaHealth(payload.report, payload.progress);
+    if (latest && payload.report) {
+      latest.healthReport = payload.report;
+    }
+    if (payload.progress?.running) {
+      if (!healthPollTimer) {
+        healthPollTimer = setInterval(pollMediaHealth, 1200);
+      }
+    } else if (healthPollTimer) {
+      clearInterval(healthPollTimer);
+      healthPollTimer = null;
+      if (latest) {
+        renderLibrary(latest);
+        renderTvLibrary(latest);
+      }
+    }
+  } catch {
+    /* ignore transient polling errors */
+  }
+}
+
 async function runMediaHealthScan({ switchToStatus = false } = {}) {
   if (healthScanBusy) return;
-  healthScanBusy = true;
   if (switchToStatus) setActivePanel('status');
 
-  const buttons = [el('scan-health-btn'), el('movie-health-btn'), el('series-health-btn')].filter(Boolean);
-  buttons.forEach((b) => { b.disabled = true; });
+  const selectEl = el('health-batch-limit');
+  const rawChoice = selectEl ? selectEl.value : '100';
+  const forceRecheck = rawChoice === 'force';
+  const limit = forceRecheck ? 0 : Number(rawChoice);
+
   const statusEl = el('health-scan-status');
-  if (statusEl) statusEl.textContent = 'Scanning library with ffprobe…';
+  if (statusEl) statusEl.textContent = 'Starting batched background health scan…';
 
   try {
-    const response = await fetch('/api/library/health/scan', { method: 'POST' });
+    const response = await fetch('/api/library/health/scan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ limit: Number.isFinite(limit) ? limit : 100, forceRecheck }),
+    });
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || 'Media health scan failed');
-    renderMediaHealth(payload.report);
-    if (latest) {
-      latest.healthReport = payload.report;
-      renderLibrary(latest);
-      renderTvLibrary(latest);
+    renderMediaHealth(payload.report, payload.progress);
+    if (payload.progress?.running && !healthPollTimer) {
+      healthPollTimer = setInterval(pollMediaHealth, 1200);
     }
   } catch (error) {
     if (statusEl) statusEl.textContent = error instanceof Error ? error.message : String(error);
-  } finally {
-    healthScanBusy = false;
-    buttons.forEach((b) => { b.disabled = false; });
   }
 }
 
@@ -1651,8 +1732,15 @@ async function refresh() {
   const profiles = profilesResponse.ok ? await profilesResponse.json() : null;
   const healthPayload = healthResponse.ok ? await healthResponse.json() : null;
   const healthReport = healthPayload?.report ?? latestHealthReport;
+  const healthProgress = healthPayload?.progress ?? null;
   if (healthReport) latestHealthReport = healthReport;
   renderAll({ ...data, activeDownloads, pathsConfig, firetv, envSettings, profiles, healthReport });
+  if (healthProgress) {
+    renderHealthProgress(healthProgress);
+    if (healthProgress.running && !healthPollTimer) {
+      healthPollTimer = setInterval(pollMediaHealth, 1200);
+    }
+  }
 }
 
 document.querySelectorAll('.nav-item').forEach((button) => {
@@ -1673,6 +1761,17 @@ el('scan-health-btn')?.addEventListener('click', () => {
   void runMediaHealthScan();
 });
 
+el('stop-health-btn')?.addEventListener('click', async () => {
+  const stopBtn = el('stop-health-btn');
+  if (stopBtn) stopBtn.disabled = true;
+  try {
+    await fetch('/api/library/health/stop', { method: 'POST' });
+    await pollMediaHealth();
+  } finally {
+    if (stopBtn) stopBtn.disabled = false;
+  }
+});
+
 el('movie-health-btn')?.addEventListener('click', () => {
   void runMediaHealthScan({ switchToStatus: true });
 });
@@ -1681,26 +1780,72 @@ el('series-health-btn')?.addEventListener('click', () => {
   void runMediaHealthScan({ switchToStatus: true });
 });
 
+let syncDatesPollTimer = null;
+
+function renderSyncDatesStatus(s) {
+  const btn = el('sync-dates-btn');
+  const status = el('sync-dates-status');
+  if (!s) return;
+  if (s.running) {
+    if (btn) btn.disabled = true;
+    const pct = s.total > 0 ? Math.round((s.processed / s.total) * 100) : 0;
+    if (status) {
+      status.textContent = `Batch ${s.batchIndex}/${s.totalBatches} · ${s.processed.toLocaleString()}/${s.total.toLocaleString()} (${pct}%)…`;
+    }
+  } else {
+    if (btn) btn.disabled = false;
+    if (status && s.lastError) {
+      status.textContent = s.lastError;
+    } else if (status && s.lastResult) {
+      const r = s.lastResult;
+      const secs = ((r.durationMs || 0) / 1000).toFixed(1);
+      status.textContent = `Synced ${r.updatedMovies} movie(s) and ${r.updatedEpisodes} episode(s) in ${secs}s — ${r.freshWithinWindow} added within last ${r.windowDays} days.`;
+    }
+  }
+}
+
+async function pollSyncDatesStatus() {
+  try {
+    const res = await fetch('/api/library/sync-dates/status');
+    if (!res.ok) return;
+    const s = await res.json();
+    renderSyncDatesStatus(s);
+    if (s.running) {
+      if (!syncDatesPollTimer) {
+        syncDatesPollTimer = setInterval(pollSyncDatesStatus, 900);
+      }
+    } else if (syncDatesPollTimer) {
+      clearInterval(syncDatesPollTimer);
+      syncDatesPollTimer = null;
+      await refresh();
+    }
+  } catch {
+    /* ignore transient polling errors */
+  }
+}
+
 el('sync-dates-btn')?.addEventListener('click', async () => {
   const btn = el('sync-dates-btn');
   const status = el('sync-dates-status');
   if (btn) btn.disabled = true;
-  if (status) status.textContent = 'Reading file timestamps from disk…';
+  if (status) status.textContent = 'Starting batched file timestamp sync…';
   try {
     const response = await fetch('/api/library/sync-dates', { method: 'POST' });
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || 'Timestamp sync failed');
-    const secs = ((payload.durationMs || 0) / 1000).toFixed(1);
-    if (status) {
-      status.textContent = `Synced ${payload.updatedMovies} movie(s) and ${payload.updatedEpisodes} episode(s) in ${secs}s — ${payload.freshWithinWindow} added within last ${payload.windowDays} days.`;
+    renderSyncDatesStatus(payload.status);
+    if (payload.status?.running && !syncDatesPollTimer) {
+      syncDatesPollTimer = setInterval(pollSyncDatesStatus, 900);
+    } else {
+      await pollSyncDatesStatus();
     }
-    await refresh();
   } catch (error) {
     if (status) status.textContent = error instanceof Error ? error.message : String(error);
-  } finally {
     if (btn) btn.disabled = false;
   }
 });
+
+void pollSyncDatesStatus();
 
 let collectionsPollTimer = null;
 

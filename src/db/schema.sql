@@ -165,6 +165,17 @@ CREATE TABLE IF NOT EXISTS trailers_cache (
   PRIMARY KEY (media_type, media_id)
 );
 
+CREATE TABLE IF NOT EXISTS media_health_cache (
+  media_type TEXT NOT NULL CHECK (media_type IN ('movie', 'episode')),
+  media_id INTEGER NOT NULL,
+  file_size INTEGER NOT NULL DEFAULT 0,
+  file_mtime_ms INTEGER NOT NULL DEFAULT 0,
+  code TEXT NOT NULL DEFAULT 'ok',
+  reason TEXT,
+  checked_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (media_type, media_id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_movies_title ON movies(sort_title, title);
 CREATE INDEX IF NOT EXISTS idx_movies_year ON movies(year);
 CREATE INDEX IF NOT EXISTS idx_episodes_series ON episodes(series_id, season_number, episode_number);

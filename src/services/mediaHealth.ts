@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { getDb, logActivity } from '../db/database.js';
+import { runInBatches } from './batchRunner.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -13,6 +13,7 @@ export type MediaHealthResult = {
   code: MediaHealthCode;
   reason: string;
   sizeBytes: number;
+  mtimeMs?: number;
   durationSeconds?: number | null;
   videoCodec?: string | null;
   audioCodec?: string | null;
@@ -37,11 +38,39 @@ export type LibraryHealthReport = {
   totalEpisodes: number;
   healthyCount: number;
   faultyCount: number;
+  uncheckedCount: number;
+  skippedCachedCount: number;
   items: FaultyMediaItem[];
+};
+
+export type HealthScanProgress = {
+  running: boolean;
+  cancelled: boolean;
+  startedAt: string | null;
+  finishedAt: string | null;
+  limit: number;
+  forceRecheck: boolean;
+  totalInRun: number;
+  processed: number;
+  batchIndex: number;
+  totalBatches: number;
+  healthyInRun: number;
+  faultyInRun: number;
+  skippedCached: number;
+  remainingUnchecked: number;
+  totalCatalog: number;
+  verifiedTotal: number;
+  currentTitle: string | null;
 };
 
 const SAMPLE_CHUNK_BYTES = 4096;
 const LARGE_FILE_THRESHOLD_BYTES = 10 * 1024 * 1024; // 10 MB
+
+// Conservative defaults so NAS SMB + CPU + TV streaming stay completely smooth
+export const DEFAULT_HEALTH_SCAN_LIMIT = 100;
+const HEALTH_MINI_BATCH_SIZE = 20;
+const HEALTH_CONCURRENCY = 2;
+const HEALTH_PAUSE_BETWEEN_BATCHES_MS = 120;
 
 function isBufferAllZero(buf: Buffer, length: number): boolean {
   for (let i = 0; i < length; i += 1) {
@@ -119,7 +148,6 @@ function cleanFfprobeError(raw: string): string {
     .map((line) => line.trim())
     .filter(Boolean);
   const tail = lines[lines.length - 1] || 'Invalid or unreadable container';
-  // Strip noisy full file path prefix if ffprobe repeated it
   const colonIdx = tail.indexOf(': ');
   if (colonIdx > 0 && /^[a-zA-Z]:\\|^\//.test(tail)) {
     const afterDrive = tail.indexOf(': ', 3);
@@ -129,28 +157,34 @@ function cleanFfprobeError(raw: string): string {
 }
 
 /**
- * Verify that a video file exists on disk, is not zero-filled/incomplete,
- * and parses cleanly in ffprobe with at least one playable video stream.
+ * Verify that a video file exists on disk (100% async — never blocks the event loop),
+ * is not zero-filled/incomplete, and parses cleanly in ffprobe with a playable video stream.
  */
 export async function verifyMediaFile(filePath: string): Promise<MediaHealthResult> {
-  if (!filePath || !existsSync(filePath)) {
+  if (!filePath) {
     return {
       ok: false,
       code: 'missing',
-      reason: 'File not found on disk',
+      reason: 'File path is missing',
       sizeBytes: 0,
     };
   }
 
   let sizeBytes = 0;
+  let mtimeMs = 0;
   try {
     const st = await stat(filePath);
     sizeBytes = st.size;
+    mtimeMs = Math.floor(st.mtimeMs);
   } catch (error) {
+    const err = error as NodeJS.ErrnoException;
     return {
       ok: false,
       code: 'missing',
-      reason: `Cannot read file: ${error instanceof Error ? error.message : String(error)}`,
+      reason:
+        err?.code === 'ENOENT'
+          ? 'File not found on disk'
+          : `Cannot read file: ${error instanceof Error ? error.message : String(error)}`,
       sizeBytes: 0,
     };
   }
@@ -161,6 +195,7 @@ export async function verifyMediaFile(filePath: string): Promise<MediaHealthResu
       code: 'empty',
       reason: 'File is empty (0 bytes)',
       sizeBytes: 0,
+      mtimeMs,
     };
   }
 
@@ -172,6 +207,7 @@ export async function verifyMediaFile(filePath: string): Promise<MediaHealthResu
         code: 'incomplete',
         reason: zeroCheck.reason,
         sizeBytes,
+        mtimeMs,
       };
     }
   } catch (error) {
@@ -180,6 +216,7 @@ export async function verifyMediaFile(filePath: string): Promise<MediaHealthResu
       code: 'corrupt',
       reason: `Failed reading file bytes: ${error instanceof Error ? error.message : String(error)}`,
       sizeBytes,
+      mtimeMs,
     };
   }
 
@@ -214,6 +251,7 @@ export async function verifyMediaFile(filePath: string): Promise<MediaHealthResu
         code: 'corrupt',
         reason: 'No playable video stream detected inside container',
         sizeBytes,
+        mtimeMs,
       };
     }
 
@@ -225,6 +263,7 @@ export async function verifyMediaFile(filePath: string): Promise<MediaHealthResu
         code: 'corrupt',
         reason: 'Video reports 0s duration (corrupt container)',
         sizeBytes,
+        mtimeMs,
       };
     }
 
@@ -233,19 +272,20 @@ export async function verifyMediaFile(filePath: string): Promise<MediaHealthResu
       code: 'ok',
       reason: 'Playable',
       sizeBytes,
+      mtimeMs,
       durationSeconds: durationNum && Number.isFinite(durationNum) ? durationNum : null,
       videoCodec: videoStream.codec_name ?? null,
       audioCodec: audioStream?.codec_name ?? null,
     };
   } catch (error) {
     const err = error as NodeJS.ErrnoException & { stderr?: string };
-    // If ffprobe binary itself is missing on the machine, don't falsely mark every file corrupt
     if (err.code === 'ENOENT') {
       return {
         ok: true,
         code: 'ok',
         reason: 'Header check passed (ffprobe unavailable)',
         sizeBytes,
+        mtimeMs,
       };
     }
     const detail = cleanFfprobeError(err.stderr || err.message || '');
@@ -254,21 +294,182 @@ export async function verifyMediaFile(filePath: string): Promise<MediaHealthResu
       code: 'corrupt',
       reason: `Unplayable or corrupt media (${detail})`,
       sizeBytes,
+      mtimeMs,
     };
   }
 }
 
+type CacheRow = {
+  media_type: 'movie' | 'episode';
+  media_id: number;
+  file_size: number;
+  file_mtime_ms: number;
+  code: MediaHealthCode;
+  reason: string | null;
+  checked_at: string;
+};
+
 let lastReport: LibraryHealthReport | null = null;
-let scanInFlight: Promise<LibraryHealthReport> | null = null;
+let cancelRequested = false;
+
+const progressState: HealthScanProgress = {
+  running: false,
+  cancelled: false,
+  startedAt: null,
+  finishedAt: null,
+  limit: DEFAULT_HEALTH_SCAN_LIMIT,
+  forceRecheck: false,
+  totalInRun: 0,
+  processed: 0,
+  batchIndex: 0,
+  totalBatches: 0,
+  healthyInRun: 0,
+  faultyInRun: 0,
+  skippedCached: 0,
+  remainingUnchecked: 0,
+  totalCatalog: 0,
+  verifiedTotal: 0,
+  currentTitle: null,
+};
+
+function buildReportFromCache(durationMs = 0, skippedCachedCount = 0): LibraryHealthReport {
+  const db = getDb();
+  const movies = db
+    .prepare('SELECT id, title, year, file_path FROM movies ORDER BY title ASC')
+    .all() as Array<{ id: number; title: string; year: number | null; file_path: string }>;
+  const episodes = db
+    .prepare(
+      `SELECT e.id, e.series_id, s.title AS series_title,
+              e.season_number, e.episode_number, e.title, e.file_path
+       FROM episodes e
+       JOIN series s ON s.id = e.series_id
+       ORDER BY s.title ASC, e.season_number ASC, e.episode_number ASC`,
+    )
+    .all() as Array<{
+      id: number;
+      series_id: number;
+      series_title: string;
+      season_number: number;
+      episode_number: number;
+      title: string | null;
+      file_path: string;
+    }>;
+
+  const cacheRows = db
+    .prepare('SELECT media_type, media_id, file_size, file_mtime_ms, code, reason, checked_at FROM media_health_cache')
+    .all() as CacheRow[];
+  const cacheMap = new Map<string, CacheRow>();
+  let latestCheckedAt = '';
+  for (const row of cacheRows) {
+    cacheMap.set(`${row.media_type}:${row.media_id}`, row);
+    if (row.checked_at > latestCheckedAt) latestCheckedAt = row.checked_at;
+  }
+
+  let healthyCount = 0;
+  let uncheckedCount = 0;
+  const faulty: FaultyMediaItem[] = [];
+
+  for (const m of movies) {
+    const cached = cacheMap.get(`movie:${m.id}`);
+    if (!cached) {
+      uncheckedCount += 1;
+    } else if (cached.code === 'ok') {
+      healthyCount += 1;
+    } else {
+      faulty.push({
+        id: m.id,
+        mediaType: 'movie',
+        title: m.title,
+        subtitle: m.year ? `Movie · ${m.year}` : 'Movie',
+        filePath: m.file_path,
+        sizeBytes: cached.file_size,
+        code: cached.code as Exclude<MediaHealthCode, 'ok'>,
+        reason: cached.reason || 'Unplayable media',
+      });
+    }
+  }
+
+  for (const ep of episodes) {
+    const cached = cacheMap.get(`episode:${ep.id}`);
+    if (!cached) {
+      uncheckedCount += 1;
+    } else if (cached.code === 'ok') {
+      healthyCount += 1;
+    } else {
+      const epCode = `S${String(ep.season_number).padStart(2, '0')}E${String(ep.episode_number).padStart(2, '0')}`;
+      faulty.push({
+        id: ep.id,
+        mediaType: 'episode',
+        title: `${ep.series_title} · ${epCode}`,
+        subtitle: ep.title ? `TV Episode · ${ep.title}` : 'TV Episode',
+        seriesId: ep.series_id,
+        filePath: ep.file_path,
+        sizeBytes: cached.file_size,
+        code: cached.code as Exclude<MediaHealthCode, 'ok'>,
+        reason: cached.reason || 'Unplayable media',
+      });
+    }
+  }
+
+  return {
+    checkedAt: latestCheckedAt ? `${latestCheckedAt.replace(' ', 'T')}Z` : new Date().toISOString(),
+    durationMs,
+    totalMovies: movies.length,
+    totalEpisodes: episodes.length,
+    healthyCount,
+    faultyCount: faulty.length,
+    uncheckedCount,
+    skippedCachedCount,
+    items: faulty,
+  };
+}
 
 export function getLastLibraryHealthReport(): LibraryHealthReport | null {
-  return lastReport;
+  if (lastReport) return lastReport;
+  const db = getDb();
+  const cachedCount = (db.prepare('SELECT COUNT(*) AS c FROM media_health_cache').get() as { c: number }).c;
+  if (cachedCount > 0) {
+    lastReport = buildReportFromCache();
+    return lastReport;
+  }
+  return null;
+}
+
+export function getLibraryHealthStatus(): {
+  progress: HealthScanProgress;
+  report: LibraryHealthReport | null;
+} {
+  const report = getLastLibraryHealthReport();
+  if (!progressState.running) {
+    const db = getDb();
+    const totalMovies = (db.prepare('SELECT COUNT(*) AS c FROM movies').get() as { c: number }).c;
+    const totalEpisodes = (db.prepare('SELECT COUNT(*) AS c FROM episodes').get() as { c: number }).c;
+    const totalCatalog = totalMovies + totalEpisodes;
+    const verifiedTotal = (
+      db.prepare(`SELECT COUNT(*) AS c FROM media_health_cache WHERE code = 'ok'`).get() as { c: number }
+    ).c;
+    const checkedTotal = (db.prepare(`SELECT COUNT(*) AS c FROM media_health_cache`).get() as { c: number }).c;
+    progressState.totalCatalog = totalCatalog;
+    progressState.verifiedTotal = Math.min(totalCatalog, verifiedTotal);
+    progressState.remainingUnchecked = Math.max(0, totalCatalog - checkedTotal);
+  }
+  return {
+    progress: { ...progressState },
+    report,
+  };
 }
 
 export function removeFaultyItemFromHealthCache(
   mediaType: 'movie' | 'episode',
   id: number,
 ): void {
+  try {
+    getDb()
+      .prepare('DELETE FROM media_health_cache WHERE media_type = ? AND media_id = ?')
+      .run(mediaType, id);
+  } catch {
+    /* ignore if DB unavailable */
+  }
   if (!lastReport) return;
   const before = lastReport.items.length;
   lastReport.items = lastReport.items.filter(
@@ -281,132 +482,225 @@ export function removeFaultyItemFromHealthCache(
   }
 }
 
-async function runWithConcurrency<T>(
-  items: T[],
-  concurrency: number,
-  worker: (item: T) => Promise<void>,
-): Promise<void> {
-  let idx = 0;
-  const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
-    while (idx < items.length) {
-      const current = items[idx];
-      idx += 1;
-      await worker(current);
+export function stopLibraryHealthScan(): { stopped: boolean; progress: HealthScanProgress } {
+  if (!progressState.running) {
+    return { stopped: false, progress: { ...progressState } };
+  }
+  cancelRequested = true;
+  progressState.cancelled = true;
+  return { stopped: true, progress: { ...progressState } };
+}
+
+export type HealthScanOptions = {
+  /** Max files to verify in this run (0 = all unchecked files, still processed in mini-batches of 20). */
+  limit?: number;
+  /** When true, re-verify even files previously cached as healthy. */
+  forceRecheck?: boolean;
+};
+
+async function runHealthScanWorker(options: HealthScanOptions): Promise<LibraryHealthReport> {
+  const startedAt = Date.now();
+  const db = getDb();
+  const limit =
+    options.limit !== undefined && Number.isFinite(Number(options.limit))
+      ? Math.max(0, Math.floor(Number(options.limit)))
+      : DEFAULT_HEALTH_SCAN_LIMIT;
+  const forceRecheck = Boolean(options.forceRecheck);
+
+  const movies = db
+    .prepare('SELECT id, title, year, file_path FROM movies ORDER BY datetime(date_added) DESC, id DESC')
+    .all() as Array<{ id: number; title: string; year: number | null; file_path: string }>;
+
+  const episodes = db
+    .prepare(
+      `SELECT e.id, e.series_id, s.title AS series_title,
+              e.season_number, e.episode_number, e.title, e.file_path
+       FROM episodes e
+       JOIN series s ON s.id = e.series_id
+       ORDER BY datetime(e.date_added) DESC, e.id DESC`,
+    )
+    .all() as Array<{
+      id: number;
+      series_id: number;
+      series_title: string;
+      season_number: number;
+      episode_number: number;
+      title: string | null;
+      file_path: string;
+    }>;
+
+  const existingCache = new Map<string, CacheRow>();
+  if (!forceRecheck) {
+    const rows = db
+      .prepare('SELECT media_type, media_id, file_size, file_mtime_ms, code, reason, checked_at FROM media_health_cache')
+      .all() as CacheRow[];
+    for (const r of rows) {
+      existingCache.set(`${r.media_type}:${r.media_id}`, r);
     }
-  });
-  await Promise.all(runners);
+  }
+
+  type WorkItem =
+    | { kind: 'movie'; id: number; label: string; row: (typeof movies)[number] }
+    | { kind: 'episode'; id: number; label: string; row: (typeof episodes)[number] };
+
+  const allWork: WorkItem[] = [
+    ...movies.map((row) => ({ kind: 'movie' as const, id: row.id, label: row.title, row })),
+    ...episodes.map((row) => {
+      const epCode = `S${String(row.season_number).padStart(2, '0')}E${String(row.episode_number).padStart(2, '0')}`;
+      return {
+        kind: 'episode' as const,
+        id: row.id,
+        label: `${row.series_title} · ${epCode}`,
+        row,
+      };
+    }),
+  ];
+
+  // Prioritize unchecked or previously-faulty files first; skip already-verified healthy files unless forceRecheck
+  let skippedCached = 0;
+  const pendingWork: WorkItem[] = [];
+  for (const item of allWork) {
+    const cached = existingCache.get(`${item.kind}:${item.id}`);
+    if (!forceRecheck && cached && cached.code === 'ok') {
+      skippedCached += 1;
+      continue;
+    }
+    pendingWork.push(item);
+  }
+
+  const runItems = limit > 0 ? pendingWork.slice(0, limit) : pendingWork;
+  const remainingAfterThisRun = Math.max(0, pendingWork.length - runItems.length);
+
+  progressState.running = true;
+  progressState.cancelled = false;
+  progressState.startedAt = new Date().toISOString();
+  progressState.finishedAt = null;
+  progressState.limit = limit;
+  progressState.forceRecheck = forceRecheck;
+  progressState.totalInRun = runItems.length;
+  progressState.processed = 0;
+  progressState.batchIndex = 0;
+  progressState.totalBatches =
+    runItems.length === 0 ? 0 : Math.ceil(runItems.length / HEALTH_MINI_BATCH_SIZE);
+  progressState.healthyInRun = 0;
+  progressState.faultyInRun = 0;
+  progressState.skippedCached = skippedCached;
+  progressState.totalCatalog = allWork.length;
+  progressState.verifiedTotal = skippedCached;
+  progressState.remainingUnchecked = pendingWork.length;
+  progressState.currentTitle = runItems[0]?.label ?? null;
+
+  const upsertCache = db.prepare(`
+    INSERT INTO media_health_cache (media_type, media_id, file_size, file_mtime_ms, code, reason, checked_at)
+    VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+    ON CONFLICT(media_type, media_id) DO UPDATE SET
+      file_size = excluded.file_size,
+      file_mtime_ms = excluded.file_mtime_ms,
+      code = excluded.code,
+      reason = excluded.reason,
+      checked_at = datetime('now')
+  `);
+
+  let updatesSinceReportRefresh = 0;
+
+  await runInBatches(
+    runItems,
+    {
+      batchSize: HEALTH_MINI_BATCH_SIZE,
+      concurrency: HEALTH_CONCURRENCY,
+      pauseBetweenBatchesMs: HEALTH_PAUSE_BETWEEN_BATCHES_MS,
+      shouldCancel: () => cancelRequested,
+      onProgress: (p) => {
+        progressState.processed = p.processed;
+        progressState.batchIndex = p.batchIndex;
+        progressState.totalBatches = p.totalBatches;
+        progressState.cancelled = p.cancelled;
+        progressState.remainingUnchecked = Math.max(0, pendingWork.length - p.processed);
+      },
+    },
+    async (item) => {
+      progressState.currentTitle = item.label;
+      const result = await verifyMediaFile(item.row.file_path);
+      upsertCache.run(
+        item.kind,
+        item.id,
+        result.sizeBytes ?? 0,
+        result.mtimeMs ?? 0,
+        result.code,
+        result.reason,
+      );
+      if (result.ok) {
+        progressState.healthyInRun += 1;
+        progressState.verifiedTotal += 1;
+      } else {
+        progressState.faultyInRun += 1;
+      }
+      updatesSinceReportRefresh += 1;
+      if (!result.ok || updatesSinceReportRefresh >= 10) {
+        updatesSinceReportRefresh = 0;
+        lastReport = buildReportFromCache(Date.now() - startedAt, skippedCached);
+      }
+    },
+  );
+
+  const report = buildReportFromCache(Date.now() - startedAt, skippedCached);
+  lastReport = report;
+  progressState.running = false;
+  progressState.finishedAt = new Date().toISOString();
+  progressState.currentTitle = null;
+  progressState.remainingUnchecked = Math.max(
+    remainingAfterThisRun,
+    report.uncheckedCount,
+  );
+  cancelRequested = false;
+
+  logActivity(
+    report.faultyCount > 0 ? 'warn' : 'info',
+    'health',
+    progressState.cancelled
+      ? `Media health scan stopped after ${progressState.processed}/${runItems.length} file(s) (${report.faultyCount} faulty)`
+      : `Media health check checked ${progressState.processed} file(s) (${skippedCached} cached ok, ${report.faultyCount} faulty, ${report.uncheckedCount} remaining)`,
+    {
+      checkedInRun: progressState.processed,
+      skippedCached,
+      faultyCount: report.faultyCount,
+      uncheckedCount: report.uncheckedCount,
+      durationMs: report.durationMs,
+    },
+  );
+
+  return report;
 }
 
 /**
- * Scan every movie and TV episode currently catalogued in SQLite and return a
- * report of missing, incomplete/zero-filled, or corrupt media files.
+ * Starts a non-blocking, strictly batched background health scan and returns immediately
+ * so the Admin UI and TV server never stall even with 1,000+ NAS files.
  */
-export async function scanLibraryHealth(): Promise<LibraryHealthReport> {
-  if (scanInFlight) return scanInFlight;
-
-  scanInFlight = (async () => {
-    const startedAt = Date.now();
-    const db = getDb();
-
-    const movies = db
-      .prepare('SELECT id, title, year, file_path FROM movies ORDER BY title ASC')
-      .all() as Array<{ id: number; title: string; year: number | null; file_path: string }>;
-
-    const episodes = db
-      .prepare(
-        `SELECT e.id, e.series_id, s.title AS series_title,
-                e.season_number, e.episode_number, e.title, e.file_path
-         FROM episodes e
-         JOIN series s ON s.id = e.series_id
-         ORDER BY s.title ASC, e.season_number ASC, e.episode_number ASC`,
-      )
-      .all() as Array<{
-        id: number;
-        series_id: number;
-        series_title: string;
-        season_number: number;
-        episode_number: number;
-        title: string | null;
-        file_path: string;
-      }>;
-
-    const faulty: FaultyMediaItem[] = [];
-    let healthyCount = 0;
-
-    type WorkItem =
-      | { kind: 'movie'; row: (typeof movies)[number] }
-      | { kind: 'episode'; row: (typeof episodes)[number] };
-
-    const work: WorkItem[] = [
-      ...movies.map((row) => ({ kind: 'movie' as const, row })),
-      ...episodes.map((row) => ({ kind: 'episode' as const, row })),
-    ];
-
-    await runWithConcurrency(work, 4, async (item) => {
-      const result = await verifyMediaFile(item.row.file_path);
-      if (result.ok) {
-        healthyCount += 1;
-        return;
-      }
-
-      if (item.kind === 'movie') {
-        faulty.push({
-          id: item.row.id,
-          mediaType: 'movie',
-          title: item.row.title,
-          subtitle: item.row.year ? `Movie · ${item.row.year}` : 'Movie',
-          filePath: item.row.file_path,
-          sizeBytes: result.sizeBytes,
-          code: result.code as Exclude<MediaHealthCode, 'ok'>,
-          reason: result.reason,
-        });
-      } else {
-        const epCode = `S${String(item.row.season_number).padStart(2, '0')}E${String(item.row.episode_number).padStart(2, '0')}`;
-        faulty.push({
-          id: item.row.id,
-          mediaType: 'episode',
-          title: `${item.row.series_title} · ${epCode}`,
-          subtitle: item.row.title ? `TV Episode · ${item.row.title}` : 'TV Episode',
-          seriesId: item.row.series_id,
-          filePath: item.row.file_path,
-          sizeBytes: result.sizeBytes,
-          code: result.code as Exclude<MediaHealthCode, 'ok'>,
-          reason: result.reason,
-        });
-      }
-    });
-
-    const report: LibraryHealthReport = {
-      checkedAt: new Date().toISOString(),
-      durationMs: Date.now() - startedAt,
-      totalMovies: movies.length,
-      totalEpisodes: episodes.length,
-      healthyCount,
-      faultyCount: faulty.length,
-      items: faulty,
-    };
-
-    lastReport = report;
-    logActivity(
-      faulty.length > 0 ? 'warn' : 'info',
-      'health',
-      faulty.length > 0
-        ? `Media health check found ${faulty.length} faulty file(s)`
-        : `Media health check passed (${healthyCount} playable files)`,
-      {
-        totalMovies: movies.length,
-        totalEpisodes: episodes.length,
-        faultyCount: faulty.length,
-        durationMs: report.durationMs,
-      },
-    );
-
-    return report;
-  })();
-
-  try {
-    return await scanInFlight;
-  } finally {
-    scanInFlight = null;
+export function startLibraryHealthScan(options: HealthScanOptions = {}): {
+  started: boolean;
+  progress: HealthScanProgress;
+  report: LibraryHealthReport | null;
+} {
+  if (progressState.running) {
+    return { started: false, ...getLibraryHealthStatus() };
   }
+  cancelRequested = false;
+  progressState.running = true;
+  void runHealthScanWorker(options).catch((error) => {
+    progressState.running = false;
+    progressState.finishedAt = new Date().toISOString();
+    progressState.currentTitle = null;
+    logActivity('error', 'health', `Media health scan failed: ${error instanceof Error ? error.message : String(error)}`);
+  });
+  return { started: true, ...getLibraryHealthStatus() };
+}
+
+/** Legacy awaitable wrapper (now still strictly batched and cached). */
+export async function scanLibraryHealth(options: HealthScanOptions = {}): Promise<LibraryHealthReport> {
+  if (progressState.running) {
+    return getLastLibraryHealthReport() ?? buildReportFromCache();
+  }
+  cancelRequested = false;
+  progressState.running = true;
+  return runHealthScanWorker(options);
 }

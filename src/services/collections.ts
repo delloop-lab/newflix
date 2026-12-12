@@ -1,4 +1,5 @@
 import { getDb, logActivity } from '../db/database.js';
+import { runInBatches } from './batchRunner.js';
 import { getMovieDetails } from './tmdb.js';
 
 export type CollectionBackfillState = {
@@ -83,15 +84,14 @@ async function runBackfillWorker(forceAll: boolean): Promise<void> {
     'UPDATE movies SET collection_id = ?, collection_name = ? WHERE id = ?',
   );
 
-  let idx = 0;
-  const CONCURRENCY = 5;
-
-  const workers = Array.from({ length: Math.min(CONCURRENCY, Math.max(1, rows.length)) }, async () => {
-    while (idx < rows.length) {
-      const row = rows[idx];
-      idx += 1;
-      if (!row) break;
-
+  await runInBatches(
+    rows,
+    {
+      batchSize: 25,
+      concurrency: 4,
+      pauseBetweenBatchesMs: 150,
+    },
+    async (row) => {
       let attempt = 0;
       let done = false;
       while (!done && attempt < 3) {
@@ -103,7 +103,6 @@ async function runBackfillWorker(forceAll: boolean): Promise<void> {
             updateStmt.run(col.id, col.name, row.id);
             state.matchedCollections += 1;
           } else {
-            // Mark 0 so we don't re-query standalone movies on future runs
             updateStmt.run(0, null, row.id);
             state.standalone += 1;
           }
@@ -119,14 +118,10 @@ async function runBackfillWorker(forceAll: boolean): Promise<void> {
           done = true;
         }
       }
-
       state.processed += 1;
-      // Gentle pacing (~20–25 req/s well within TMDB limits)
-      await sleep(60);
-    }
-  });
-
-  await Promise.all(workers);
+      await sleep(50);
+    },
+  );
 
   state.running = false;
   state.finishedAt = new Date().toISOString();

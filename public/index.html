@@ -4,8 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Newflix Admin</title>
-    <link rel="stylesheet" href="/styles.css?v=20261212j" />
-    <link rel="stylesheet" href="/glass-buttons.css?v=20261212j" />
+    <link rel="stylesheet" href="/styles.css?v=20261212k" />
+    <link rel="stylesheet" href="/glass-buttons.css?v=20261212k" />
   </head>
   <body>
     <div class="app">
@@ -362,12 +362,21 @@
           <div class="card">
             <h2>Media health check</h2>
             <p class="muted">
-              Verifies every catalogued movie and TV episode for missing files, incomplete/zero-filled downloads, and corrupt containers via <code>ffprobe</code>.
+              Verifies movies and TV episodes in small background batches (20 files at a time) so the UI and TV streaming never stall. Already-verified healthy files are skipped automatically on future runs.
             </p>
             <div class="queue-toolbar">
               <button id="scan-health-btn" type="button" class="glass-btn glass-btn--primary">Scan Media Health</button>
+              <select id="health-batch-limit" class="select-input" aria-label="Health scan batch size">
+                <option value="50">Next 50 unchecked</option>
+                <option value="100" selected>Next 100 unchecked (Recommended)</option>
+                <option value="250">Next 250 unchecked</option>
+                <option value="0">All unchecked (Batched)</option>
+                <option value="force">Force re-check all (Batched)</option>
+              </select>
+              <button id="stop-health-btn" type="button" class="btn-secondary" hidden>Stop Scan</button>
               <span id="health-scan-status" class="muted"></span>
             </div>
+            <div id="health-scan-progress" style="margin-bottom: 12px;"></div>
             <div id="media-health-list" class="list"></div>
           </div>
           <div class="card">
@@ -410,6 +419,6 @@
         <div id="modal-body"></div>
       </div>
     </div>
-    <script src="/app.js?v=20261212j"></script>
+    <script src="/app.js?v=20261212k"></script>
   </body>
 </html>
