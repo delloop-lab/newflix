@@ -213,8 +213,8 @@ button {
 }
 
 .menu-item:focus {
-  box-shadow: 0 0 0 3px rgba(242, 245, 248, 0.85);
   color: var(--text);
+  box-shadow: 0 0 0 2px #0b0f17, 0 0 0 4px rgba(255, 255, 255, 0.9), 0 0 18px rgba(229, 9, 20, 0.45);
 }
 
 .brand:focus {
@@ -231,22 +231,12 @@ button {
 .icon-btn {
   width: 40px;
   height: 40px;
-  border-radius: 999px;
-  display: inline-grid;
-  place-items: center;
-  color: var(--text);
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  outline: none;
+  padding: 0;
 }
 
 .icon-btn svg {
   width: 18px;
   height: 18px;
-}
-
-.icon-btn:focus {
-  box-shadow: 0 0 0 3px rgba(242, 245, 248, 0.85);
 }
 
 .sound-toggle[aria-pressed='false'] {
@@ -295,23 +285,10 @@ button {
 }
 
 .genre-select {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.03)),
-    #121820;
-  color: var(--text);
-  padding: 9px 16px;
+  padding: 8px 16px;
   font: inherit;
-  font-size: 0.9rem;
-  font-weight: 600;
-  outline: none;
-  cursor: pointer;
-  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+  font-size: 0.88rem;
+  gap: 9px;
 }
 
 .genre-select .genre-caret {
@@ -325,14 +302,8 @@ button {
 }
 
 .genre-select.is-filtered {
-  border-color: rgba(229, 9, 20, 0.7);
-  background: linear-gradient(180deg, rgba(229, 9, 20, 0.24), rgba(229, 9, 20, 0.12)), #141923;
-}
-
-.genre-select:focus,
-.genre-select:hover {
-  box-shadow: 0 0 0 3px rgba(242, 245, 248, 0.35);
-  border-color: rgba(255, 255, 255, 0.6);
+  border-color: rgba(229, 9, 20, 0.72);
+  background-color: rgba(229, 9, 20, 0.22);
 }
 
 .genre-menu-backdrop {
@@ -378,23 +349,9 @@ button {
 }
 
 .genre-menu-close {
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
-  color: #f3f6fa;
-  padding: 5px 12px;
+  padding: 5px 13px;
   font: inherit;
   font-size: 0.78rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.genre-menu-close:focus,
-.genre-menu-close:hover {
-  outline: none;
-  border-color: #ffffff;
-  background: rgba(255, 255, 255, 0.18);
-  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.3);
 }
 
 .genre-menu-grid {
@@ -404,36 +361,20 @@ button {
 }
 
 .genre-option {
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.06);
-  color: #e9eff7;
-  padding: 9px 12px;
+  padding: 8px 14px;
   font: inherit;
-  font-size: 0.86rem;
-  font-weight: 600;
-  text-align: left;
-  cursor: pointer;
+  font-size: 0.84rem;
+  justify-content: flex-start;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  transition: transform 0.12s ease, background 0.12s ease, border-color 0.12s ease;
 }
 
 .genre-option.is-active {
-  background: rgba(229, 9, 20, 0.25);
-  border-color: rgba(229, 9, 20, 0.8);
-  color: #ffffff;
-}
-
-.genre-option:focus,
-.genre-option:hover {
-  outline: none;
-  background: #ffffff;
-  color: #0b0f16;
-  border-color: #ffffff;
-  transform: scale(1.03);
-  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.35);
+  background-color: rgba(255, 255, 255, 0.88);
+  border-color: rgba(255, 255, 255, 0.7);
+  color: #0b0f17;
+  text-shadow: none;
 }
 
 .hero {
@@ -515,7 +456,6 @@ body.firetv .btn {
   padding: 7px 14px;
   font-size: 0.82rem;
   gap: 6px;
-  border-radius: 8px;
 }
 
 html.firetv .btn svg,
@@ -778,49 +718,13 @@ body.firetv .genre-option {
 }
 
 .btn {
-  border-radius: 10px;
   padding: 9px 18px;
   font-size: 0.9rem;
-  outline: none;
-  border: 1px solid transparent;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 700;
 }
 
 .btn svg {
-  width: 16px;
-  height: 16px;
-}
-
-.btn-primary {
-  background: #fff;
-  color: #141414;
-}
-
-.btn-primary:hover {
-  background: #e8e8e8;
-}
-
-.btn-secondary {
-  background: rgba(109, 109, 110, 0.55);
-  border-color: rgba(255, 255, 255, 0.08);
-  color: #fff;
-  backdrop-filter: blur(8px);
-}
-
-.btn-secondary:hover {
-  background: rgba(109, 109, 110, 0.72);
-}
-
-.btn:focus {
-  box-shadow: 0 0 0 3px rgba(242, 245, 248, 0.9);
-}
-
-.btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
+  width: 15px;
+  height: 15px;
 }
 
 .row {
@@ -1430,14 +1334,8 @@ body.firetv .genre-option {
 
 .player-cc {
   min-width: 48px;
-  padding: 8px 12px;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--text);
   font-weight: 700;
   letter-spacing: 0.04em;
-  cursor: pointer;
 }
 
 .player-cc.is-on {
@@ -1446,19 +1344,7 @@ body.firetv .genre-option {
 }
 
 .player-cc.is-off {
-  opacity: 0.55;
-}
-
-.player-cc:disabled {
-  opacity: 0.35;
-  cursor: default;
-}
-
-#player-back:focus,
-.player-cc:focus {
-  box-shadow: 0 0 0 3px rgba(242, 245, 248, 0.9);
-  border-radius: 8px;
-  outline: none;
+  opacity: 0.6;
 }
 
 @media (max-width: 900px) {
@@ -1494,26 +1380,9 @@ body.firetv .genre-option {
 
 /* Netflix-style multi-user profiles (no auth/avatars needed) */
 .profile-nav-btn {
-  display: inline-flex;
-  align-items: center;
   gap: 8px;
   padding: 4px 12px 4px 5px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(16, 21, 28, 0.72);
-  color: var(--text);
   font-size: 0.85rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: border-color 0.15s ease, transform 0.15s ease, background 0.15s ease;
-}
-
-.profile-nav-btn:hover,
-.profile-nav-btn:focus {
-  outline: none;
-  border-color: #ffffff;
-  background: rgba(255, 255, 255, 0.14);
-  transform: scale(1.04);
 }
 
 .profile-nav-chip {
@@ -1697,21 +1566,8 @@ body.firetv .genre-option {
 }
 
 .profile-gate-cancel {
-  padding: 8px 20px;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  background: transparent;
-  color: #c5d0dc;
-  font-size: 0.92rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.profile-gate-cancel:hover,
-.profile-gate-cancel:focus {
-  outline: none;
-  border-color: #ffffff;
-  color: #ffffff;
+  padding: 8px 22px;
+  font-size: 0.9rem;
 }
 
 html.firetv .profile-gate {
@@ -1885,9 +1741,8 @@ html.firetv .profile-nav-chip {
 }
 
 .trailer-modal-actions .btn {
-  padding: 7px 12px;
-  font-size: 0.8rem;
-  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 0.78rem;
   gap: 6px;
   white-space: nowrap;
 }
@@ -1943,7 +1798,6 @@ html.firetv .trailer-modal-actions {
 html.firetv .trailer-modal-actions .btn {
   padding: 5px 10px;
   font-size: 0.72rem;
-  border-radius: 7px;
 }
 
 /* Full Screen trailer mode (works cleanly inside Fire TV WebView & PC browser) */

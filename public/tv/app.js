@@ -1267,11 +1267,31 @@ function buildCleanTrailerEmbedUrl(clip) {
   return clip?.embedUrl || 'about:blank';
 }
 
+const TRAILER_ICONS = {
+  play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>',
+  expand: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>',
+  compress: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z"/></svg>',
+  mute: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4zm11.5 3a3.5 3.5 0 0 0-1.5-2.9v5.8A3.5 3.5 0 0 0 15.5 12z"/></svg>',
+  unmute: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4zm12.5 3l2.1-2.1 1.4 1.4-2.1 2.1 2.1 2.1-1.4 1.4-2.1-2.1-2.1 2.1-1.4-1.4 2.1-2.1-2.1-2.1 1.4-1.4 2.1 2.1z"/></svg>',
+  next: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 18l8.5-6L6 6v12zm9-12v12h2V6h-2z"/></svg>',
+};
+
 function syncTrailerControlLabels() {
-  if (trailerPlayToggle) trailerPlayToggle.textContent = trailerIsPaused ? 'Play' : 'Pause';
-  if (trailerMuteToggle) trailerMuteToggle.textContent = trailerIsMuted ? 'Unmute' : 'Mute';
+  if (trailerPlayToggle) {
+    trailerPlayToggle.innerHTML = trailerIsPaused
+      ? `${TRAILER_ICONS.play}<span>Play</span>`
+      : `${TRAILER_ICONS.pause}<span>Pause</span>`;
+  }
+  if (trailerMuteToggle) {
+    trailerMuteToggle.innerHTML = trailerIsMuted
+      ? `${TRAILER_ICONS.unmute}<span>Unmute</span>`
+      : `${TRAILER_ICONS.mute}<span>Mute</span>`;
+  }
   if (trailerFullscreenToggle) {
-    trailerFullscreenToggle.textContent = trailerIsFullscreen ? 'Exit Full Screen' : 'Full Screen';
+    trailerFullscreenToggle.innerHTML = trailerIsFullscreen
+      ? `${TRAILER_ICONS.compress}<span>Exit Full Screen</span>`
+      : `${TRAILER_ICONS.expand}<span>Full Screen</span>`;
   }
   if (trailerShell) {
     trailerShell.classList.toggle('is-fullscreen', trailerIsFullscreen);
@@ -1341,8 +1361,9 @@ function renderActiveTrailerClip() {
   if (trailerNext) {
     const canNext = hasNextTrailerTarget();
     trailerNext.hidden = !canNext;
-    trailerNext.textContent =
+    const nextLabel =
       activeTrailerPlaylist && activeTrailerPlaylist.length > 1 ? 'Next Trailer' : 'Next Clip';
+    trailerNext.innerHTML = `${TRAILER_ICONS.next}<span>${nextLabel}</span>`;
   }
   trailerFrame.src = buildCleanTrailerEmbedUrl(clip);
 }

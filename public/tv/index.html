@@ -4,7 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Newflix TV</title>
-    <link rel="stylesheet" href="/tv/styles.css?v=20261212c" />
+    <link rel="stylesheet" href="/tv/styles.css?v=20261212d" />
+    <link rel="stylesheet" href="/glass-buttons.css?v=20261212d" />
   </head>
   <body>
     <div id="splash" class="splash" aria-hidden="false">
@@ -143,16 +144,22 @@
           <p id="trailer-overview" class="trailer-modal-overview"></p>
           <div id="trailer-clip-label" class="trailer-modal-clip"></div>
           <div class="trailer-modal-actions">
-            <button id="trailer-play-toggle" class="btn btn-primary" type="button" tabindex="0">Pause</button>
-            <button id="trailer-fullscreen-toggle" class="btn btn-secondary" type="button" tabindex="0">Full Screen</button>
-            <button id="trailer-mute-toggle" class="btn btn-secondary" type="button" tabindex="0">Mute</button>
-            <button id="trailer-next" class="btn btn-secondary" type="button" tabindex="0" hidden>Next Trailer</button>
-            <button id="trailer-back" class="btn btn-secondary" type="button" tabindex="0">Close</button>
+            <button id="trailer-play-toggle" class="btn btn-primary glass-btn glass-btn--primary glass-btn--sm" type="button" tabindex="0">Pause</button>
+            <button id="trailer-fullscreen-toggle" class="btn btn-secondary glass-btn glass-btn--sm" type="button" tabindex="0">Full Screen</button>
+            <button id="trailer-mute-toggle" class="btn btn-secondary glass-btn glass-btn--sm" type="button" tabindex="0">Mute</button>
+            <button id="trailer-next" class="btn btn-secondary glass-btn glass-btn--sm" type="button" tabindex="0" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 18l8.5-6L6 6v12zm9-12v12h2V6h-2z"/></svg>
+              <span>Next Trailer</span>
+            </button>
+            <button id="trailer-back" class="btn btn-secondary glass-btn glass-btn--sm" type="button" tabindex="0">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M18.3 5.71L12 12l6.3 6.29-1.41 1.42L10.59 13.4 4.29 19.71 2.88 18.3 9.17 12 2.88 5.71 4.29 4.29l6.3 6.3 6.29-6.3z"/></svg>
+              <span>Close</span>
+            </button>
           </div>
         </div>
       </div>
     </div>
 
-    <script src="/tv/app.js?v=20261212c"></script>
+    <script src="/tv/app.js?v=20261212d"></script>
   </body>
 </html>

@@ -1,0 +1,286 @@
+/* ==========================================================================
+   Unified Frosted-Glass (Glassmorphism) Button System
+   Shared across both Newflix TV (/tv/) and Newflix Admin (/)
+   ========================================================================== */
+
+:root {
+  --glass-bg: rgba(255, 255, 255, 0.08);
+  --glass-bg-scrim: linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(11, 15, 23, 0.24) 100%);
+  --glass-bg-hover: rgba(255, 255, 255, 0.16);
+  --glass-border: rgba(255, 255, 255, 0.16);
+  --glass-border-hover: rgba(255, 255, 255, 0.35);
+  --glass-text: #f8fafc;
+  --glass-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 4px 16px rgba(0, 0, 0, 0.35);
+  --glass-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 8px 22px rgba(0, 0, 0, 0.45);
+
+  --glass-primary-bg: rgba(255, 255, 255, 0.88);
+  --glass-primary-bg-hover: rgba(255, 255, 255, 0.96);
+  --glass-primary-border: rgba(255, 255, 255, 0.65);
+  --glass-primary-text: #0b0f17;
+  --glass-primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 4px 18px rgba(0, 0, 0, 0.36);
+  --glass-primary-shadow-hover: inset 0 1px 0 #ffffff, 0 0 22px rgba(255, 255, 255, 0.38), 0 6px 20px rgba(0, 0, 0, 0.42);
+
+  --glass-danger-bg: rgba(229, 9, 20, 0.14);
+  --glass-danger-bg-hover: rgba(229, 9, 20, 0.26);
+  --glass-danger-border: rgba(248, 113, 113, 0.38);
+  --glass-danger-border-hover: rgba(248, 113, 113, 0.65);
+  --glass-danger-text: #fecaca;
+
+  --glass-focus-ring: 0 0 0 2px #0b0f17, 0 0 0 4px rgba(255, 255, 255, 0.9), 0 0 18px rgba(229, 9, 20, 0.45);
+  --glass-transition: 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* 1. Default Glass Button (Secondary / Standard controls) */
+.glass-btn,
+.btn,
+.btn-secondary,
+.btn-tiny,
+.icon-btn,
+.genre-select,
+.genre-menu-close,
+.genre-option,
+.profile-nav-btn,
+.profile-gate-cancel,
+#player-back,
+.player-cc,
+#refresh-btn,
+.lan-chip,
+.card button[type="submit"],
+.modal-card button[type="submit"],
+.poster-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border-radius: 9999px;
+  border: 1px solid var(--glass-border);
+  background-color: var(--glass-bg);
+  background-image: var(--glass-bg-scrim);
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  box-shadow: var(--glass-shadow);
+  color: var(--glass-text);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+  outline: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color var(--glass-transition),
+    border-color var(--glass-transition),
+    box-shadow var(--glass-transition),
+    transform var(--glass-transition),
+    color var(--glass-transition),
+    opacity var(--glass-transition);
+}
+
+.glass-btn svg,
+.btn svg,
+#player-back svg,
+.player-cc svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.glass-btn:hover:not(:disabled),
+.btn:hover:not(:disabled),
+.btn-secondary:hover:not(:disabled),
+.btn-tiny:hover:not(:disabled),
+.icon-btn:hover:not(:disabled),
+.genre-select:hover:not(:disabled),
+.genre-menu-close:hover:not(:disabled),
+.genre-option:hover:not(:disabled),
+.profile-nav-btn:hover:not(:disabled),
+.profile-gate-cancel:hover:not(:disabled),
+#player-back:hover:not(:disabled),
+.player-cc:hover:not(:disabled),
+#refresh-btn:hover:not(:disabled),
+.lan-chip:hover:not(:disabled),
+.poster-actions button:hover:not(:disabled) {
+  background-color: var(--glass-bg-hover);
+  border-color: var(--glass-border-hover);
+  box-shadow: var(--glass-shadow-hover);
+  transform: translateY(-1px);
+  color: #ffffff;
+}
+
+/* 2. Primary / Active Glass Button (Play, Pause, primary submit actions) */
+.glass-btn--primary,
+.btn-primary,
+.card button[type="submit"],
+.modal-card button[type="submit"] {
+  background-color: var(--glass-primary-bg);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.35) 0%, rgba(255, 255, 255, 0) 100%);
+  border-color: var(--glass-primary-border);
+  box-shadow: var(--glass-primary-shadow);
+  color: var(--glass-primary-text);
+  font-weight: 700;
+  text-shadow: none;
+}
+
+.glass-btn--primary:hover:not(:disabled),
+.btn-primary:hover:not(:disabled),
+.card button[type="submit"]:hover:not(:disabled),
+.modal-card button[type="submit"]:hover:not(:disabled) {
+  background-color: var(--glass-primary-bg-hover);
+  border-color: rgba(255, 255, 255, 0.95);
+  box-shadow: var(--glass-primary-shadow-hover);
+  transform: translateY(-1px);
+  color: #0b0f17;
+}
+
+/* 3. Danger Glass Button (Delete / Remove destructive actions) */
+.glass-btn--danger,
+.btn-danger {
+  background-color: var(--glass-danger-bg);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0%, rgba(127, 29, 29, 0.2) 100%);
+  border-color: var(--glass-danger-border);
+  color: var(--glass-danger-text);
+}
+
+.glass-btn--danger:hover:not(:disabled),
+.btn-danger:hover:not(:disabled) {
+  background-color: var(--glass-danger-bg-hover);
+  border-color: var(--glass-danger-border-hover);
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+
+/* 4. Focus-visible & TV Remote Focus Ring (sharp glowing white + crimson ring) */
+.glass-btn:focus-visible,
+.btn:focus-visible,
+.btn-secondary:focus-visible,
+.btn-tiny:focus-visible,
+.icon-btn:focus-visible,
+.genre-select:focus-visible,
+.genre-menu-close:focus-visible,
+.genre-option:focus-visible,
+.profile-nav-btn:focus-visible,
+.profile-gate-cancel:focus-visible,
+#player-back:focus-visible,
+.player-cc:focus-visible,
+#refresh-btn:focus-visible,
+.lan-chip:focus-visible,
+.card button[type="submit"]:focus-visible,
+.modal-card button[type="submit"]:focus-visible,
+.poster-actions button:focus-visible,
+.menu-item:focus-visible,
+html.firetv .glass-btn:focus,
+html.firetv .btn:focus,
+html.firetv .icon-btn:focus,
+html.firetv .genre-select:focus,
+html.firetv .genre-menu-close:focus,
+html.firetv .genre-option:focus,
+html.firetv .profile-nav-btn:focus,
+html.firetv .profile-gate-cancel:focus,
+html.firetv #player-back:focus,
+html.firetv .player-cc:focus,
+html.firetv .menu-item:focus,
+body.firetv .glass-btn:focus,
+body.firetv .btn:focus,
+body.firetv .icon-btn:focus,
+body.firetv .genre-select:focus,
+body.firetv .genre-menu-close:focus,
+body.firetv .genre-option:focus,
+body.firetv .profile-nav-btn:focus,
+body.firetv .profile-gate-cancel:focus,
+body.firetv #player-back:focus,
+body.firetv .player-cc:focus,
+body.firetv .menu-item:focus {
+  outline: none;
+  border-color: rgba(255, 255, 255, 0.72);
+  box-shadow: var(--glass-focus-ring);
+}
+
+/* Keyboard/D-pad focus on non-FireTV TV preview as well */
+.tv-screen .btn:focus,
+.trailer-shell .btn:focus,
+.genre-menu-backdrop button:focus,
+.profile-gate button:focus {
+  outline: none;
+  box-shadow: var(--glass-focus-ring);
+}
+
+/* 5. Active / Pressed State */
+.glass-btn:active:not(:disabled),
+.btn:active:not(:disabled),
+.btn-secondary:active:not(:disabled),
+.btn-tiny:active:not(:disabled),
+.icon-btn:active:not(:disabled),
+.genre-select:active:not(:disabled),
+.genre-menu-close:active:not(:disabled),
+.genre-option:active:not(:disabled),
+.profile-nav-btn:active:not(:disabled),
+.profile-gate-cancel:active:not(:disabled),
+#player-back:active:not(:disabled),
+.player-cc:active:not(:disabled),
+#refresh-btn:active:not(:disabled),
+.lan-chip:active:not(:disabled),
+.card button[type="submit"]:active:not(:disabled),
+.modal-card button[type="submit"]:active:not(:disabled),
+.poster-actions button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* 6. Disabled State */
+.glass-btn:disabled,
+.btn:disabled,
+.btn-secondary:disabled,
+.btn-tiny:disabled,
+.icon-btn:disabled,
+#player-back:disabled,
+.player-cc:disabled,
+.card button[type="submit"]:disabled,
+.modal-card button[type="submit"]:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+}
+
+/* Size Utility Modifiers */
+.glass-btn--sm {
+  padding: 6px 12px;
+  font-size: 0.78rem;
+  gap: 6px;
+}
+
+.glass-btn--sm svg {
+  width: 13px;
+  height: 13px;
+}
+
+.glass-btn--icon {
+  padding: 0;
+}
+
+/* Fullscreen video overlay contrast safeguard: slightly darker frosted glass over bright video frames */
+.trailer-shell.is-fullscreen .trailer-modal-actions .btn-secondary,
+.player-chrome #player-back,
+.player-chrome .player-cc {
+  background-color: rgba(11, 15, 23, 0.52);
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+.trailer-shell.is-fullscreen .trailer-modal-actions .btn-secondary:hover:not(:disabled),
+.player-chrome #player-back:hover:not(:disabled),
+.player-chrome .player-cc:hover:not(:disabled) {
+  background-color: rgba(255, 255, 255, 0.22);
+  border-color: rgba(255, 255, 255, 0.45);
+}
+
+.player-chrome #player-back,
+.player-chrome .player-cc {
+  padding: 7px 14px;
+  font-size: 0.84rem;
+}
+
+/* Admin submit button padding defaults */
+.card button[type="submit"],
+.modal-card button[type="submit"] {
+  padding: 9px 18px;
+  font-size: 0.88rem;
+}
