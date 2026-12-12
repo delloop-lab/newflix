@@ -19,6 +19,7 @@ import {
 } from './services/profiles.js';
 import { applyGitHubUpdate, checkForGitHubUpdate } from './services/selfUpdate.js';
 import { getLatestTrailers, getTrailersForMedia } from './services/trailers.js';
+import { getRichMovieInfo } from './services/tmdb.js';
 import {
   deleteMovie,
   deleteSeries,
@@ -658,7 +659,14 @@ async function main(): Promise<void> {
   app.get<{ Params: { id: string } }>('/api/tv/movies/:id', async (request, reply) => {
     const movie = getTvMovie(Number(request.params.id), reqProfileId(request));
     if (!movie) return reply.code(404).send({ error: 'Movie not found' });
-    return movie;
+    let extra = null;
+    if (movie.tmdbId) {
+      extra = await Promise.race([
+        getRichMovieInfo(movie.tmdbId),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 2600)),
+      ]);
+    }
+    return { ...movie, extra };
   });
   app.post<{ Params: { id: string }; Body: { positionSeconds?: number; durationSeconds?: number } }>(
     '/api/tv/movies/:id/progress',

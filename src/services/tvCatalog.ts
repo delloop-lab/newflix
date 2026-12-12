@@ -418,6 +418,7 @@ export function getTvMovie(id: number, profileId?: number) {
     .prepare(
       `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
               m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds,
+              m.tmdb_id, m.file_size, m.container,
               COALESCE(w.watched, 0) AS watched,
               COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds
        FROM movies m
@@ -425,9 +426,16 @@ export function getTvMovie(id: number, profileId?: number) {
          ON w.profile_id = ? AND w.media_type = 'movie' AND w.media_id = m.id
        WHERE m.id = ?`,
     )
-    .get(pid, id) as MovieRow | undefined;
+    .get(pid, id) as
+    | (MovieRow & { tmdb_id: number | null; file_size: number | null; container: string | null })
+    | undefined;
   if (!movie) return null;
-  return mapMovie(movie);
+  return {
+    ...mapMovie(movie),
+    tmdbId: movie.tmdb_id ?? null,
+    fileSize: movie.file_size ?? null,
+    container: movie.container ?? null,
+  };
 }
 
 export async function getTvSeriesList(paths?: AppPaths) {

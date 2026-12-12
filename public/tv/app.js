@@ -890,6 +890,7 @@ function updateProfileNavButton() {
     profileBtn.hidden = true;
     return;
   }
+  const hasAvatar = Boolean(activeProfile.avatarUrl);
   if (profileBtnChip) {
     profileBtnChip.innerHTML = profileVisualHtml(activeProfile);
     profileBtnChip.style.background = activeProfile.color || '#e50914';
@@ -897,6 +898,9 @@ function updateProfileNavButton() {
   if (profileBtnName) {
     profileBtnName.textContent = activeProfile.name;
   }
+  profileBtn.classList.toggle('is-avatar-only', hasAvatar);
+  profileBtn.title = `Switch profile (${activeProfile.name})`;
+  profileBtn.setAttribute('aria-label', `Switch profile (${activeProfile.name})`);
   profileBtn.hidden = false;
 }
 
@@ -1883,6 +1887,21 @@ async function setWatched(kind, id, watched) {
   });
 }
 
+function formatFileSize(bytes) {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(2)} GB`;
+  if (n >= 1024 ** 2) return `${Math.round(n / 1024 ** 2)} MB`;
+  return `${Math.round(n / 1024)} KB`;
+}
+
+function formatReleaseDate(iso) {
+  if (!iso) return null;
+  const d = new Date(`${iso}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
 async function showMovie(id) {
   stopDownloadRefresh();
   const movie = await fetchJson(`/api/tv/movies/${id}`);
@@ -1890,28 +1909,83 @@ async function showMovie(id) {
   const preferredSub = (subs.items || []).find((item) => item.preferred) || (subs.items || [])[0];
   const resume = resumeLabel(movie);
   const playText = resume || 'Play';
+  const extra = movie.extra || {};
+
+  const badges = [];
+  if (extra.certification) {
+    badges.push(`<span class="detail-badge detail-badge--cert">${escapeHtml(extra.certification)}</span>`);
+  }
+  if (extra.imdbRating) {
+    const votes = extra.imdbVotes ? ` (${extra.imdbVotes})` : '';
+    badges.push(`<span class="detail-badge detail-badge--imdb">IMDb ★ ${escapeHtml(extra.imdbRating)}/10${escapeHtml(votes)}</span>`);
+  }
+  const tmdbScore = extra.tmdbRating ?? movie.rating;
+  if (tmdbScore != null) {
+    const tmdbVotes = extra.tmdbVotes ? ` (${Number(extra.tmdbVotes).toLocaleString()})` : '';
+    badges.push(`<span class="detail-badge detail-badge--tmdb">TMDB ★ ${escapeHtml(tmdbScore)}/10${escapeHtml(tmdbVotes)}</span>`);
+  }
+  if (extra.rottenTomatoes) {
+    badges.push(`<span class="detail-badge detail-badge--rt">RT ${escapeHtml(extra.rottenTomatoes)}</span>`);
+  }
+  if (extra.metacritic) {
+    badges.push(`<span class="detail-badge">Metacritic ${escapeHtml(extra.metacritic)}</span>`);
+  }
+  if (extra.imdbId && !extra.imdbRating) {
+    badges.push(`<span class="detail-badge detail-badge--imdb">IMDb ${escapeHtml(extra.imdbId)}</span>`);
+  }
+
+  const facts = [];
+  if (extra.directors?.length) {
+    facts.push({ label: 'Director', value: extra.directors.join(', ') });
+  }
+  if (extra.writers?.length) {
+    facts.push({ label: 'Writers', value: extra.writers.join(', ') });
+  }
+  if (extra.releaseDate) {
+    facts.push({ label: 'Released', value: formatReleaseDate(extra.releaseDate) });
+  }
+  if (extra.studios?.length) {
+    facts.push({ label: 'Studio', value: extra.studios.join(', ') });
+  }
+  if (extra.languages?.length) {
+    facts.push({ label: 'Language', value: extra.languages.join(', ') });
+  }
+  const fileBits = [
+    movie.container ? String(movie.container).toUpperCase() : null,
+    formatFileSize(movie.fileSize),
+    preferredSub ? `Subtitles: ${preferredSub.label}` : 'Subtitles: on first play',
+  ].filter(Boolean);
+  if (fileBits.length) {
+    facts.push({ label: 'Media File', value: fileBits.join(' · ') });
+  }
+  if (extra.cast?.length) {
+    const castLine = extra.cast
+      .map((c) => (c.character ? `${c.name} (${c.character})` : c.name))
+      .join(' · ');
+    facts.push({ label: 'Starring', value: castLine, wide: true });
+  }
+
   screen.innerHTML = `
     <section class="detail">
       <div class="detail-poster">${posterMarkup(movie)}</div>
       <div>
         <button class="btn btn-secondary" type="button" id="detail-back" tabindex="0">Back</button>
         <h1>${escapeHtml(displayTitle(movie.title))}</h1>
+        ${extra.tagline ? `<p class="detail-tagline">“${escapeHtml(extra.tagline)}”</p>` : ''}
+        ${badges.length ? `<div class="detail-badges">${badges.join('')}</div>` : ''}
         <div class="meta">${escapeHtml(
           [
             movie.year,
             movie.genres,
             movie.runtimeMinutes ? `${movie.runtimeMinutes} min` : null,
-            movie.rating != null ? `★ ${movie.rating}` : null,
             movie.watched ? 'Watched' : null,
-            movie.container ? String(movie.container).toUpperCase() : null,
-            preferredSub ? `Subs: ${preferredSub.label}` : 'No subtitles yet',
           ]
             .filter(Boolean)
             .join(' · '),
         )}</div>
         <p>${escapeHtml(movie.overview || 'No plot summary available yet.')}</p>
         ${playbackWarning(movie)}
-        <div class="hero-actions" style="margin-top:22px">
+        <div class="hero-actions" style="margin-top:18px">
           <button class="btn btn-primary" type="button" id="detail-play" tabindex="0">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
             ${escapeHtml(playText)}
@@ -1925,6 +1999,20 @@ async function showMovie(id) {
             ${movie.watched ? 'Mark unwatched' : 'Mark watched'}
           </button>
         </div>
+        ${
+          facts.length
+            ? `<div class="detail-facts-grid">
+                ${facts
+                  .map(
+                    (f) => `<div class="detail-fact${f.wide ? ' detail-fact--wide' : ''}">
+                      <span class="detail-fact-label">${escapeHtml(f.label)}</span>
+                      <span class="detail-fact-value">${escapeHtml(f.value)}</span>
+                    </div>`,
+                  )
+                  .join('')}
+              </div>`
+            : ''
+        }
       </div>
     </section>`;
 
