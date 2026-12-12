@@ -347,12 +347,31 @@ export async function applyGitHubUpdate(): Promise<ApplyUpdateResult> {
 
     const depsAfter = readPackageDeps(root);
     const dependenciesChanged = depsBefore !== depsAfter;
+    let dependenciesInstalled = false;
+
+    if (dependenciesChanged) {
+      try {
+        const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+        await execFileAsync(npmBin, ['install', '--no-audit', '--no-fund'], {
+          cwd: root,
+          timeout: 180_000,
+          windowsHide: true,
+          shell: process.platform === 'win32',
+        });
+        dependenciesInstalled = true;
+      } catch (installErr) {
+        logActivity('warn', 'system', 'Automatic npm install after update failed — run "npm install" manually', {
+          error: installErr instanceof Error ? installErr.message : String(installErr),
+        });
+      }
+    }
 
     logActivity('info', 'system', `Updated Newflix to ${latest.sha.slice(0, 7)} (${method})`, {
       previousSha: local.sha,
       newSha: latest.sha,
       message: latest.message,
       dependenciesChanged,
+      dependenciesInstalled,
     });
 
     return {
@@ -362,7 +381,7 @@ export async function applyGitHubUpdate(): Promise<ApplyUpdateResult> {
       newSha: latest.sha,
       shortSha: latest.sha.slice(0, 7),
       message: latest.message,
-      dependenciesChanged,
+      dependenciesChanged: dependenciesChanged && !dependenciesInstalled,
       restartScheduled: true,
     };
   } finally {
