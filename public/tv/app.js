@@ -1922,15 +1922,20 @@ async function showMovie(id) {
   const extra = movie.extra || {};
   const mediaInfo = movie.mediaInfo || null;
 
+  // Subtle watched progress bar on the poster when partially watched
+  const startSec = effectiveStartAt(movie);
+  const totalSec =
+    (Number(movie.durationSeconds) > 0 ? Number(movie.durationSeconds) : 0) ||
+    (Number(movie.runtimeMinutes) > 0 ? Number(movie.runtimeMinutes) * 60 : 0);
+  const progressPct =
+    !movie.watched && startSec > 0 && totalSec > 0
+      ? Math.max(2, Math.min(98, Math.round((startSec / totalSec) * 100)))
+      : 0;
+
+  // Top editorial badges: certification & scores only (keep technical stream specs in the specs panel)
   const badges = [];
   if (extra.certification) {
     badges.push(`<span class="detail-badge detail-badge--cert">${escapeHtml(extra.certification)}</span>`);
-  }
-  if (mediaInfo?.resolution) {
-    badges.push(`<span class="detail-badge">${escapeHtml(mediaInfo.resolution)}${mediaInfo.hdr ? ' HDR' : ''}</span>`);
-  }
-  if (mediaInfo?.primaryAudio) {
-    badges.push(`<span class="detail-badge">${escapeHtml(mediaInfo.primaryAudio)}</span>`);
   }
   if (extra.imdbRating) {
     const votes = extra.imdbVotes ? ` (${extra.imdbVotes})` : '';
@@ -1948,67 +1953,97 @@ async function showMovie(id) {
     badges.push(`<span class="detail-badge">Metacritic ${escapeHtml(extra.metacritic)}</span>`);
   }
 
-  const facts = [];
+  const metaLine = [
+    movie.year,
+    movie.genres,
+    movie.runtimeMinutes ? `${movie.runtimeMinutes} min` : null,
+    movie.watched ? 'Watched' : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  // Left panel: Story & People Credits
+  const topCredits = [];
   if (extra.directors?.length) {
-    facts.push({ label: 'Director', value: extra.directors.join(', ') });
+    topCredits.push({ label: 'Director', value: extra.directors.join(', ') });
   }
   if (extra.writers?.length) {
-    facts.push({ label: 'Writers', value: extra.writers.join(', ') });
-  }
-  if (extra.releaseDate) {
-    facts.push({ label: 'Released', value: formatReleaseDate(extra.releaseDate) });
+    topCredits.push({ label: 'Writers', value: extra.writers.join(', ') });
   }
   if (extra.studios?.length) {
-    facts.push({ label: 'Studio', value: extra.studios.join(', ') });
+    topCredits.push({ label: 'Studio', value: extra.studios.join(', ') });
+  }
+  const castItems = Array.isArray(extra.cast) ? extra.cast.slice(0, 8) : [];
+  const hasCreditsPanel = topCredits.length > 0 || castItems.length > 0;
+
+  // Right panel: Release & Technical Playback Specs
+  const specs = [];
+  if (extra.releaseDate) {
+    specs.push({ label: 'Released', value: formatReleaseDate(extra.releaseDate) });
   }
   if (extra.languages?.length) {
-    facts.push({ label: 'Language', value: extra.languages.join(', ') });
+    specs.push({ label: 'Language', value: extra.languages.join(', ') });
   }
   if (mediaInfo?.audioTracks?.length) {
     const trackText =
       mediaInfo.audioTracks.length > 1
-        ? `${mediaInfo.audioTracks.length} tracks: ${mediaInfo.audioTracks.map((t) => t.label).join(' / ')}`
+        ? `${mediaInfo.audioTracks.length} tracks · ${mediaInfo.audioTracks.map((t) => t.label).join(' / ')}`
         : mediaInfo.audioTracks[0].label;
-    facts.push({ label: 'Audio', value: trackText });
+    specs.push({ label: 'Audio', value: trackText });
   }
-  const fileBits = [
+  const videoText = [
     mediaInfo?.resolution ? `${mediaInfo.resolution}${mediaInfo.hdr ? ' HDR' : ''}` : null,
     mediaInfo?.videoCodec || null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  if (videoText) {
+    specs.push({ label: 'Video', value: videoText });
+  }
+  const fileText = [
     movie.container ? String(movie.container).toUpperCase() : null,
     formatFileSize(movie.fileSize),
-    preferredSub ? `Subtitles: ${preferredSub.label}` : 'Subtitles: on first play',
-  ].filter(Boolean);
-  if (fileBits.length) {
-    facts.push({ label: 'Media File', value: fileBits.join(' · ') });
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  if (fileText) {
+    specs.push({ label: 'File', value: fileText });
   }
-  if (extra.cast?.length) {
-    const castLine = extra.cast
-      .map((c) => (c.character ? `${c.name} (${c.character})` : c.name))
-      .join(' · ');
-    facts.push({ label: 'Starring', value: castLine, wide: true });
-  }
+  specs.push({
+    label: 'Subtitles',
+    value: preferredSub ? preferredSub.label : 'On first play',
+  });
 
   screen.innerHTML = `
-    <section class="detail">
-      <div class="detail-poster">${posterMarkup(movie)}</div>
-      <div>
-        <button class="btn btn-secondary" type="button" id="detail-back" tabindex="0">Back</button>
-        <h1>${escapeHtml(displayTitle(movie.title))}</h1>
+    <section class="detail detail--movie">
+      <div class="detail-poster">
+        ${posterMarkup(movie)}
+        ${
+          progressPct > 0
+            ? `<div class="detail-poster-progress" aria-label="${progressPct}% watched">
+                 <div class="detail-poster-progress-track">
+                   <div class="detail-poster-progress-fill" style="width:${progressPct}%"></div>
+                 </div>
+               </div>`
+            : ''
+        }
+      </div>
+      <div class="detail-main">
+        <div class="detail-header-row">
+          <h1>${escapeHtml(displayTitle(movie.title))}</h1>
+          <button class="btn btn-secondary detail-back-btn" type="button" id="detail-back" tabindex="0">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>
+            Back
+          </button>
+        </div>
         ${extra.tagline ? `<p class="detail-tagline">“${escapeHtml(extra.tagline)}”</p>` : ''}
-        ${badges.length ? `<div class="detail-badges">${badges.join('')}</div>` : ''}
-        <div class="meta">${escapeHtml(
-          [
-            movie.year,
-            movie.genres,
-            movie.runtimeMinutes ? `${movie.runtimeMinutes} min` : null,
-            movie.watched ? 'Watched' : null,
-          ]
-            .filter(Boolean)
-            .join(' · '),
-        )}</div>
-        <p>${escapeHtml(movie.overview || 'No plot summary available yet.')}</p>
+        <div class="detail-meta-strip">
+          ${metaLine ? `<span class="detail-meta-text">${escapeHtml(metaLine)}</span>` : ''}
+          ${badges.length ? `<div class="detail-badges">${badges.join('')}</div>` : ''}
+        </div>
+        <p class="detail-synopsis">${escapeHtml(movie.overview || 'No plot summary available yet.')}</p>
         ${playbackWarning(movie)}
-        <div class="hero-actions" style="margin-top:18px">
+        <div class="hero-actions detail-actions">
           <button class="btn btn-primary" type="button" id="detail-play" tabindex="0">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
             ${escapeHtml(playText)}
@@ -2022,20 +2057,59 @@ async function showMovie(id) {
             ${movie.watched ? 'Mark unwatched' : 'Mark watched'}
           </button>
         </div>
-        ${
-          facts.length
-            ? `<div class="detail-facts-grid">
-                ${facts
-                  .map(
-                    (f) => `<div class="detail-fact${f.wide ? ' detail-fact--wide' : ''}">
-                      <span class="detail-fact-label">${escapeHtml(f.label)}</span>
-                      <span class="detail-fact-value">${escapeHtml(f.value)}</span>
-                    </div>`,
-                  )
-                  .join('')}
-              </div>`
-            : ''
-        }
+        <div class="detail-panels ${hasCreditsPanel ? '' : 'detail-panels--single'}">
+          ${
+            hasCreditsPanel
+              ? `<div class="detail-panel detail-panel--credits">
+                   <div class="detail-panel-heading">Credits &amp; Cast</div>
+                   ${
+                     topCredits.length
+                       ? `<div class="detail-credits-top">
+                            ${topCredits
+                              .map(
+                                (c) => `<div class="detail-fact">
+                                  <span class="detail-fact-label">${escapeHtml(c.label)}</span>
+                                  <span class="detail-fact-value">${escapeHtml(c.value)}</span>
+                                </div>`,
+                              )
+                              .join('')}
+                          </div>`
+                       : ''
+                   }
+                   ${
+                     castItems.length
+                       ? `<div class="detail-cast-section">
+                            <span class="detail-fact-label">Starring</span>
+                            <div class="detail-cast-grid">
+                              ${castItems
+                                .map(
+                                  (c) => `<div class="detail-cast-item">
+                                    <span class="detail-cast-name">${escapeHtml(c.name)}</span>
+                                    ${c.character ? `<span class="detail-cast-role">${escapeHtml(c.character)}</span>` : ''}
+                                  </div>`,
+                                )
+                                .join('')}
+                            </div>
+                          </div>`
+                       : ''
+                   }
+                 </div>`
+              : ''
+          }
+          <div class="detail-panel detail-panel--specs">
+            <div class="detail-panel-heading">Details &amp; Playback</div>
+            <dl class="detail-specs-list">
+              ${specs
+                .map(
+                  (s) => `<div class="detail-spec-row">
+                    <dt>${escapeHtml(s.label)}</dt>
+                    <dd>${escapeHtml(s.value)}</dd>
+                  </div>`,
+                )
+                .join('')}
+            </dl>
+          </div>
+        </div>
       </div>
     </section>`;
 
