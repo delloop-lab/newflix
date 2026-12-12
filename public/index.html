@@ -4,8 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Newflix Admin</title>
-    <link rel="stylesheet" href="/styles.css?v=20261212e" />
-    <link rel="stylesheet" href="/glass-buttons.css?v=20261212e" />
+    <link rel="stylesheet" href="/styles.css?v=20261212f" />
+    <link rel="stylesheet" href="/glass-buttons.css?v=20261212f" />
   </head>
   <body>
     <div class="app">
@@ -53,24 +53,24 @@
         <section id="panel-library" class="panel">
           <div class="card">
             <h2>Movies in catalogue</h2>
-            <p class="muted">All catalogued movies. Use search to quickly find any title to Fix Match or Delete.</p>
+            <p class="muted">Click any title to expand its poster, overview, Fix Match, and Delete controls.</p>
             <div class="input-action-row" style="margin-bottom: 14px;">
               <input id="movie-search" type="text" placeholder="Filter movies by title, genre, or year…" />
               <span id="movie-count-label" class="muted" style="white-space: nowrap;"></span>
             </div>
-            <div id="movie-table" class="poster-grid poster-grid-roomy"></div>
+            <div id="movie-table" class="library-list"></div>
           </div>
         </section>
 
         <section id="panel-tv-library" class="panel">
           <div class="card">
             <h2>Series in catalogue</h2>
-            <p class="muted">One card per show. Episode counts and watch progress come from the library database.</p>
+            <p class="muted">Click any show to expand its poster, overview, Fix Match, and Delete controls.</p>
             <div class="input-action-row" style="margin-bottom: 14px;">
               <input id="series-search" type="text" placeholder="Filter TV shows by title or genre…" />
               <span id="series-count-label" class="muted" style="white-space: nowrap;"></span>
             </div>
-            <div id="series-table" class="poster-grid poster-grid-roomy"></div>
+            <div id="series-table" class="library-list"></div>
           </div>
         </section>
 
@@ -365,6 +365,6 @@
         <div id="modal-body"></div>
       </div>
     </div>
-    <script src="/app.js"></script>
+    <script src="/app.js?v=20261212f"></script>
   </body>
 </html>

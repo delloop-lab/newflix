@@ -220,14 +220,62 @@ function renderOverview(data) {
   }
 }
 
+const expandedLibraryKeys = new Set();
+
+function renderLibraryRow(kind, item) {
+  const isMovie = kind === 'movie';
+  const status = isMovie ? statusLabel(item) : seriesStatusLabel(item);
+  const facts = isMovie ? movieFacts(item) : seriesFacts(item);
+  const title = displayTitle(item.title);
+  const key = `${kind}:${item.id}`;
+  const isOpen = expandedLibraryKeys.has(key);
+  const posterMarkup = item.posterUrl
+    ? `<img data-src="${escapeHtml(item.posterUrl)}" ${isOpen ? `src="${escapeHtml(item.posterUrl)}"` : ''} alt="${escapeHtml(title)} poster" loading="lazy" />`
+    : `<div class="poster-fallback">${escapeHtml(title)}</div>`;
+
+  return `
+    <details class="library-item" data-library-key="${escapeHtml(key)}"${isOpen ? ' open' : ''}>
+      <summary class="library-item-summary">
+        <span class="library-item-chevron" aria-hidden="true">▸</span>
+        <span class="library-item-title">${escapeHtml(title)}</span>
+        ${facts ? `<span class="library-item-facts">${escapeHtml(facts)}</span>` : '<span class="library-item-facts"></span>'}
+        <span class="library-item-status">${badge(status.text, status.kind)}</span>
+      </summary>
+      <div class="library-item-body">
+        <div class="library-item-poster">${posterMarkup}</div>
+        <div class="library-item-details">
+          ${item.overview ? `<p class="library-item-overview">${escapeHtml(item.overview)}</p>` : '<p class="library-item-overview">No overview saved yet.</p>'}
+          <div class="library-item-actions">
+            <button type="button" class="btn-secondary card-rematch-btn" data-kind="${kind}" data-id="${item.id}" data-title="${escapeHtml(title)}" data-year="${item.year || ''}">Fix Match</button>
+            <button type="button" class="btn-danger card-delete-btn" data-kind="${kind}" data-id="${item.id}" data-title="${escapeHtml(title)}">Delete</button>
+          </div>
+        </div>
+      </div>
+    </details>`;
+}
+
 function bindLibraryCardActions(container) {
+  container.querySelectorAll('.library-item').forEach((details) => {
+    details.addEventListener('toggle', () => {
+      const key = details.dataset.libraryKey;
+      if (details.open) {
+        if (key) expandedLibraryKeys.add(key);
+        const img = details.querySelector('img[data-src]:not([src])');
+        if (img) img.setAttribute('src', img.getAttribute('data-src') || '');
+      } else if (key) {
+        expandedLibraryKeys.delete(key);
+      }
+    });
+  });
   container.querySelectorAll('.card-delete-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (event) => {
+      event.stopPropagation();
       openDeleteModal(btn.dataset.kind, Number(btn.dataset.id), btn.dataset.title || '');
     });
   });
   container.querySelectorAll('.card-rematch-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (event) => {
+      event.stopPropagation();
       openRematchModal(
         btn.dataset.kind,
         Number(btn.dataset.id),
@@ -261,9 +309,7 @@ function renderLibrary(data) {
     return;
   }
 
-  mount.innerHTML = filtered
-    .map((movie) => renderPosterCard(movie, { showOverview: true, showActions: true }))
-    .join('');
+  mount.innerHTML = filtered.map((movie) => renderLibraryRow('movie', movie)).join('');
   bindLibraryCardActions(mount);
 }
 
@@ -290,9 +336,7 @@ function renderTvLibrary(data) {
     return;
   }
 
-  mount.innerHTML = filtered
-    .map((item) => renderSeriesCard(item, { showOverview: true, showActions: true }))
-    .join('');
+  mount.innerHTML = filtered.map((item) => renderLibraryRow('series', item)).join('');
   bindLibraryCardActions(mount);
 }
 
