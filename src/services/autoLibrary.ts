@@ -11,8 +11,6 @@ import { getAllocatedBytes, isEffectivelyComplete } from './sparseFile.js';
 import { scanLibraryFolders, isLibraryScanRunning } from './libraryScanner.js';
 import { verifyMediaFile } from './mediaHealth.js';
 
-const VIDEO_EXTENSIONS = new Set(['.mkv', '.mp4', '.avi', '.m4v', '.mov', '.wmv', '.ts', '.m2ts']);
-
 export class AutoLibraryService {
   private timer: NodeJS.Timeout | null = null;
   private running = false;
@@ -119,7 +117,7 @@ export class AutoLibraryService {
       for (const entry of entries) {
         const full = path.join(dir, entry.name);
         if (entry.isDirectory()) walk(full);
-        else if (entry.isFile() && VIDEO_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
+        else if (entry.isFile() && isVideoFile(full)) {
           found.push(full);
         }
       }

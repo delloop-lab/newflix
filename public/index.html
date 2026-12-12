@@ -60,12 +60,26 @@
         </section>
 
         <section id="panel-library" class="panel">
+          <div class="card" id="movie-duplicates-card" hidden>
+            <div class="torlnk-head-row">
+              <div>
+                <h2>Duplicate movies</h2>
+                <p class="muted" id="movie-duplicates-sub">Review exact file paths below. Cleaning removes duplicate database entries only — no files are ever deleted from disk.</p>
+              </div>
+              <div class="torlnk-alerts-actions">
+                <button id="movie-duplicates-clean-all-btn" type="button" class="btn-secondary">Auto-Clean All (Keep Best, DB Only)</button>
+                <button id="movie-duplicates-hide-btn" type="button" class="btn-secondary">Hide</button>
+              </div>
+            </div>
+            <div id="movie-duplicates-list" class="list"></div>
+          </div>
           <div class="card">
             <h2>Movies in catalogue</h2>
             <p class="muted">Click any title to expand its poster, overview, Fix Match, and Delete controls.</p>
             <div class="input-action-row" style="margin-bottom: 14px;">
               <input id="movie-search" type="text" placeholder="Filter movies by title, genre, or year…" />
               <span id="movie-count-label" class="muted" style="white-space: nowrap;"></span>
+              <button id="movie-duplicates-btn" type="button" class="btn-secondary">Find Duplicates</button>
               <button id="movie-health-btn" type="button" class="btn-secondary">Check Health</button>
             </div>
             <div id="movie-table" class="library-list"></div>

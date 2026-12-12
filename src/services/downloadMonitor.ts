@@ -6,6 +6,7 @@ import { getDb, logActivity } from '../db/database.js';
 import { getAllocatedBytes, isEffectivelyComplete } from './sparseFile.js';
 import { verifyMediaFile } from './mediaHealth.js';
 import { isFileActiveInTorlnk } from './torlnk.js';
+import { isIgnoredSidecarOrExtra } from './filenameParse.js';
 
 const VIDEO_EXTENSIONS = new Set([
   '.mkv',
@@ -101,6 +102,7 @@ export class DownloadMonitor {
     if (PARTIAL_HINTS.some((hint) => lower.endsWith(hint) || lower.includes(hint))) {
       return false;
     }
+    if (isIgnoredSidecarOrExtra(filePath)) return false;
     return VIDEO_EXTENSIONS.has(path.extname(lower));
   }
 

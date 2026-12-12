@@ -55,6 +55,11 @@ import {
   stopEpisodeAdvisorScheduler,
   triggerEpisodeAdvisorScan,
 } from './services/episodeAdvisor.js';
+import {
+  deduplicateAllMovies,
+  deduplicateMovieGroup,
+  findMovieDuplicates,
+} from './services/movieDuplicates.js';
 import { ensureMediaFolders } from './services/ensureFolders.js';
 import { getOverview } from './services/systemStatus.js';
 import { DownloadMonitor } from './services/downloadMonitor.js';
@@ -183,6 +188,25 @@ async function main(): Promise<void> {
   app.get('/api/library/scan/status', async () => getLibraryScanProgress());
 
   app.get('/api/library/health', async () => getLibraryHealthStatus());
+  app.get('/api/library/movies/duplicates', async () => findMovieDuplicates());
+  app.post<{ Body: { keepId?: number; removeIds?: number[] } }>(
+    '/api/library/movies/duplicates/resolve',
+    async (request, reply) => {
+      const keepId = Number(request.body?.keepId);
+      const removeIds = Array.isArray(request.body?.removeIds)
+        ? request.body.removeIds.map(Number).filter(Number.isFinite)
+        : [];
+      if (!Number.isFinite(keepId) || !removeIds.length) {
+        return reply.code(400).send({ error: 'keepId and removeIds are required' });
+      }
+      try {
+        return deduplicateMovieGroup(keepId, removeIds);
+      } catch (error) {
+        return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
+      }
+    },
+  );
+  app.post('/api/library/movies/duplicates/resolve-all', async () => deduplicateAllMovies());
 
   app.post<{ Body: { limit?: number; forceRecheck?: boolean } }>(
     '/api/library/health/scan',

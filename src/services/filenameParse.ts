@@ -58,8 +58,48 @@ export type ParsedFilename = {
   year: number | null;
 };
 
+const IGNORED_EXTRA_DIRS = new Set([
+  'sample',
+  'samples',
+  'extras',
+  'extra',
+  'featurettes',
+  'featurette',
+  'bonus',
+  'trailers',
+  'trailer',
+  'deleted scenes',
+  'behind the scenes',
+  'special features',
+  'interviews',
+]);
+
+export function isIgnoredSidecarOrExtra(filePath: string): boolean {
+  const lower = filePath.toLowerCase();
+  if (lower.endsWith('.browser.mp4') || lower.endsWith('.remux.mp4')) return true;
+
+  const parts = filePath.split(/[/\\]/).filter(Boolean);
+  const base = (parts[parts.length - 1] ?? '').toLowerCase();
+  const baseNoExt = base.replace(/\.[^.]+$/i, '');
+
+  // Skip videos inside Sample/, Extras/, Featurettes/, Trailers/, Bonus/ subfolders
+  for (let i = 0; i < parts.length - 1; i += 1) {
+    if (IGNORED_EXTRA_DIRS.has(parts[i].toLowerCase())) return true;
+  }
+
+  // Skip standalone or trailing sample/trailer/promo clips (e.g. "sample.mkv", "Movie-sample.mkv", "Movie.trailer.mp4")
+  // Never match words inside real movie titles like "Trailer Park Boys (2006).mkv".
+  if (/^(sample|trailer|featurette|rarbg\.com|etrg)(?:[\s._-]*\d+)?$/i.test(baseNoExt)) return true;
+  if (/[\s._-](sample|trailer|featurette|rarbg\.com)(?:[\s._-]*\d+)?$/i.test(baseNoExt)) {
+    return true;
+  }
+
+  return false;
+}
+
 export function isVideoFile(filePath: string): boolean {
   const lower = filePath.toLowerCase();
+  if (isIgnoredSidecarOrExtra(filePath)) return false;
   return VIDEO_EXTENSIONS.some((ext) => lower.endsWith(ext));
 }
 

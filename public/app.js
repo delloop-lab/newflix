@@ -3029,3 +3029,165 @@ void refreshTorlnkAlerts();
 setInterval(() => {
   void refreshTorlnkAlerts();
 }, 60000);
+
+async function loadMovieDuplicates(showWhenEmpty = false) {
+  const card = el('movie-duplicates-card');
+  const list = el('movie-duplicates-list');
+  const sub = el('movie-duplicates-sub');
+  const cleanAllBtn = el('movie-duplicates-clean-all-btn');
+  const triggerBtn = el('movie-duplicates-btn');
+  if (!card || !list) return;
+
+  if (triggerBtn) triggerBtn.disabled = true;
+  try {
+    const res = await fetch('/api/library/movies/duplicates');
+    if (!res.ok) return;
+    const data = await res.json();
+    const groups = data.groups || [];
+
+    if (triggerBtn) {
+      triggerBtn.textContent =
+        groups.length > 0 ? `Duplicates (${groups.length})` : 'Find Duplicates';
+    }
+
+    if (!groups.length) {
+      if (showWhenEmpty) {
+        card.hidden = false;
+        if (cleanAllBtn) cleanAllBtn.hidden = true;
+        if (sub) sub.textContent = 'No duplicate movie entries found in the catalogue.';
+        list.innerHTML = '<div class="empty">All movies in your catalogue are unique — no duplicates found.</div>';
+      } else {
+        card.hidden = true;
+      }
+      return;
+    }
+
+    card.hidden = false;
+    if (cleanAllBtn) cleanAllBtn.hidden = false;
+    const b = data.breakdown || {};
+    const parts = [];
+    if (b.realSecondCopies) parts.push(`${b.realSecondCopies} 2nd cop${b.realSecondCopies === 1 ? 'y' : 'ies'} on disk`);
+    if (b.browserRemuxes) parts.push(`${b.browserRemuxes} browser remux${b.browserRemuxes === 1 ? '' : 'es'}`);
+    if (b.samples) parts.push(`${b.samples} sample/extra`);
+    if (b.missingFiles) parts.push(`${b.missingFiles} missing file${b.missingFiles === 1 ? '' : 's'}`);
+    if (b.sameFileDupes) parts.push(`${b.sameFileDupes} same-file duplicate${b.sameFileDupes === 1 ? '' : 's'}`);
+
+    if (sub) {
+      sub.textContent = `${groups.length} movie${groups.length === 1 ? '' : 's'} with ${data.extraRows} extra DB entr${data.extraRows === 1 ? 'y' : 'ies'}${parts.length ? ` (${parts.join(' · ')})` : ''}. Cleaning removes duplicate database rows only — files on disk are never deleted.`;
+    }
+
+    list.innerHTML = groups
+      .map((g) => {
+        const allIds = g.copies.map((c) => c.id);
+        return `
+          <div class="dup-group">
+            <div class="dup-group-head">
+              ${
+                g.posterUrl
+                  ? `<img class="torlnk-alert-poster" src="${escapeHtml(g.posterUrl)}" alt="" loading="lazy" />`
+                  : '<div class="torlnk-alert-poster torlnk-alert-poster--empty">MOV</div>'
+              }
+              <div>
+                <strong>${escapeHtml(g.title)}${g.year ? ` (${g.year})` : ''}</strong>
+                <div class="muted" style="font-size:0.8rem;">${g.copies.length} entries in catalogue</div>
+              </div>
+            </div>
+            <div class="dup-copies">
+              ${g.copies
+                .map((c) => {
+                  const removeIds = allIds.filter((id) => id !== c.id).join(',');
+                  const badgeClass =
+                    c.recommended
+                      ? 'is-best'
+                      : c.reason === 'missing'
+                        ? 'is-missing'
+                        : c.reason === 'second_copy'
+                          ? 'is-second'
+                          : 'is-junk';
+                  return `
+                    <div class="dup-copy-row${c.recommended ? ' is-recommended' : ''}">
+                      <div class="dup-copy-info">
+                        <div class="dup-copy-top">
+                          <span class="dup-reason-pill ${badgeClass}">${escapeHtml(c.recommended ? 'Recommended · Best Copy' : c.reasonLabel)}</span>
+                          <span class="muted">${escapeHtml(formatTorlnkBytes(c.fileSize))}${c.existsOnDisk ? '' : ' · not found on disk'}</span>
+                        </div>
+                        <code class="dup-copy-path">${escapeHtml(c.filePath)}</code>
+                      </div>
+                      <button
+                        type="button"
+                        class="btn-secondary"
+                        data-dup-keep="${c.id}"
+                        data-dup-remove="${removeIds}"
+                      >Keep This Copy</button>
+                    </div>`;
+                })
+                .join('')}
+            </div>
+          </div>`;
+      })
+      .join('');
+
+    list.querySelectorAll('[data-dup-keep]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const keepId = Number(btn.dataset.dupKeep);
+        const removeIds = String(btn.dataset.dupRemove || '')
+          .split(',')
+          .map(Number)
+          .filter(Number.isFinite);
+        btn.disabled = true;
+        btn.textContent = 'Cleaning…';
+        try {
+          const res2 = await fetch('/api/library/movies/duplicates/resolve', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ keepId, removeIds }),
+          });
+          if (!res2.ok) throw new Error('Failed to clean duplicate');
+          await loadMovieDuplicates(true);
+          if (typeof refreshAll === 'function') await refreshAll();
+        } catch {
+          btn.disabled = false;
+          btn.textContent = 'Keep This Copy';
+        }
+      });
+    });
+  } finally {
+    if (triggerBtn) triggerBtn.disabled = false;
+  }
+}
+
+el('movie-duplicates-btn')?.addEventListener('click', () => {
+  void loadMovieDuplicates(true);
+});
+
+el('movie-duplicates-hide-btn')?.addEventListener('click', () => {
+  const card = el('movie-duplicates-card');
+  if (card) card.hidden = true;
+});
+
+el('movie-duplicates-clean-all-btn')?.addEventListener('click', async () => {
+  const btn = el('movie-duplicates-clean-all-btn');
+  if (!confirm('Keep the recommended best copy for every duplicate movie and remove extra database entries?\n\nNo media files will be deleted from disk.')) {
+    return;
+  }
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Cleaning…';
+  }
+  try {
+    const res = await fetch('/api/library/movies/duplicates/resolve-all', { method: 'POST' });
+    if (res.ok) {
+      await loadMovieDuplicates(true);
+      if (typeof refreshAll === 'function') await refreshAll();
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Auto-Clean All (Keep Best, DB Only)';
+    }
+  }
+});
+
+document.querySelector('[data-panel="library"]')?.addEventListener('click', () => {
+  void loadMovieDuplicates(false);
+});

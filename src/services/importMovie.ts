@@ -141,10 +141,73 @@ export async function importMovieFromFile(
   // Use current time for genuine new downloads; preserve real NAS file mtime for existing catalog scans.
   const dateAdded = isNewDownload ? toSqliteUtc(new Date()) : toSqliteUtc(new Date(stats.mtimeMs));
 
-  const existing = db.prepare('SELECT id FROM movies WHERE file_path = ? OR file_path = ?').get(
-    filePath,
-    finalPath,
-  ) as { id: number } | undefined;
+  const existingByPath = db
+    .prepare('SELECT id, file_path, file_size FROM movies WHERE LOWER(file_path) = LOWER(?) OR LOWER(file_path) = LOWER(?)')
+    .get(filePath, finalPath) as { id: number; file_path: string; file_size: number | null } | undefined;
+
+  // Prevent duplicate movie cards when a second copy (or moved/renamed file) resolves to the same TMDB movie.
+  const existingByTmdb =
+    !existingByPath && details.id
+      ? (db
+          .prepare('SELECT id, file_path, file_size FROM movies WHERE tmdb_id = ? ORDER BY id ASC LIMIT 1')
+          .get(details.id) as { id: number; file_path: string; file_size: number | null } | undefined)
+      : undefined;
+
+  if (existingByTmdb) {
+    const prevExists = Boolean(existingByTmdb.file_path && existsSync(existingByTmdb.file_path));
+    const prevSize = Number(existingByTmdb.file_size) || 0;
+    const isSamePath =
+      path.normalize(existingByTmdb.file_path || '').toLowerCase() ===
+      path.normalize(finalPath).toLowerCase();
+
+    if (prevExists && !isSamePath) {
+      // Record duplicate pair (without duplicating entries in `duplicates`)
+      const alreadyLogged = db
+        .prepare(
+          `SELECT id FROM duplicates
+           WHERE media_type = 'movie' AND resolved = 0
+             AND ((LOWER(path_a) = LOWER(?) AND LOWER(path_b) = LOWER(?))
+               OR (LOWER(path_a) = LOWER(?) AND LOWER(path_b) = LOWER(?)))
+           LIMIT 1`,
+        )
+        .get(existingByTmdb.file_path, finalPath, finalPath, existingByTmdb.file_path);
+      if (!alreadyLogged) {
+        db.prepare(
+          `INSERT INTO duplicates (media_type, title, path_a, path_b, reason)
+           VALUES ('movie', ?, ?, ?, ?)`,
+        ).run(
+          details.title,
+          existingByTmdb.file_path,
+          finalPath,
+          `Duplicate TMDB match (#${details.id}) — kept single movie card`,
+        );
+      }
+
+      // If existing copy is already as large/better, keep it and skip inserting a duplicate row!
+      if (stats.size <= prevSize * 1.05) {
+        logActivity('info', 'import', `Skipped duplicate copy of "${details.title}" (kept existing library file)`, {
+          movieId: existingByTmdb.id,
+          tmdbId: details.id,
+          keptPath: existingByTmdb.file_path,
+          skippedPath: finalPath,
+        });
+        return {
+          ok: true,
+          movieId: existingByTmdb.id,
+          title: details.title,
+          year,
+          tmdbId: details.id,
+          posterPath: localPoster,
+          backdropPath: localBackdrop,
+          filePath: existingByTmdb.file_path,
+          message: `"${details.title}" is already in the library (kept existing copy)`,
+        };
+      }
+      // Otherwise fall through and upgrade existingByTmdb to the higher-quality (larger) copy!
+    }
+  }
+
+  const existing = existingByPath ?? existingByTmdb;
 
   const payload = {
     title: details.title,

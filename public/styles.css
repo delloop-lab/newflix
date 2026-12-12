@@ -1292,3 +1292,88 @@ select:focus {
     flex-wrap: wrap;
   }
 }
+
+.dup-group {
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.02);
+  margin-bottom: 10px;
+}
+
+.dup-group-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.dup-copies {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dup-copy-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.dup-copy-row.is-recommended {
+  border-color: rgba(52, 211, 153, 0.35);
+  background: rgba(52, 211, 153, 0.05);
+}
+
+.dup-copy-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.dup-copy-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 0.78rem;
+}
+
+.dup-copy-path {
+  display: block;
+  font-size: 0.76rem;
+  color: var(--muted, #9aa4b2);
+  word-break: break-all;
+}
+
+.dup-reason-pill {
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+.dup-reason-pill.is-best {
+  background: rgba(52, 211, 153, 0.18);
+  color: #34d399;
+}
+
+.dup-reason-pill.is-second {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fbbf24;
+}
+
+.dup-reason-pill.is-missing {
+  background: rgba(229, 9, 20, 0.2);
+  color: #ff6b73;
+}
+
+.dup-reason-pill.is-junk {
+  background: rgba(148, 163, 184, 0.18);
+  color: #cbd5e1;
+}
