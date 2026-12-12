@@ -1904,6 +1904,12 @@ body.firetv .profile-nav-btn {
   color: var(--accent);
 }
 
+.profile-gate-add-form[hidden],
+.profile-gate-cancel[hidden],
+[hidden] {
+  display: none !important;
+}
+
 .profile-gate-add-form {
   display: flex;
   flex-direction: column;
@@ -1940,8 +1946,8 @@ body.firetv .profile-nav-btn {
 }
 
 .profile-gate-cancel {
-  padding: 8px 22px;
-  font-size: 0.9rem;
+  padding: 5px 14px;
+  font-size: 0.78rem;
 }
 
 html.firetv .profile-gate {
