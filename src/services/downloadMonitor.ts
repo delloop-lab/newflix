@@ -36,6 +36,8 @@ export class DownloadMonitor {
   private probing = new Set<string>();
   private lastWarnReason = new Map<string, string>();
   private timer: NodeJS.Timeout | null = null;
+  private tickCount = 0;
+  private watchFolders: string[] = [];
   private readonly paths: AppPaths;
   private readonly onStable: StableHandler | null;
 
@@ -46,16 +48,20 @@ export class DownloadMonitor {
 
   start(): void {
     const folders = this.paths.downloadWatchFolders.filter((folder) => existsSync(folder));
+    this.watchFolders = folders;
     if (folders.length === 0) {
       logActivity('warn', 'downloads', 'No download watch folders exist yet');
       return;
     }
 
-    // ignoreInitial: only notice NEW files after startup for queueing.
-    // Progress UI still discovers in-progress files via activeDownloads scans.
+    // Use polling so Windows mapped SMB/NAS drives (e.g. Z:\downloads) never trigger
+    // native fs.watch UNKNOWN (-4094) errors under Node 24 / chokidar.
     this.watcher = watch(folders, {
       persistent: true,
       ignoreInitial: true,
+      usePolling: true,
+      interval: 5000,
+      binaryInterval: 5000,
       awaitWriteFinish: {
         stabilityThreshold: 5000,
         pollInterval: 1000,
@@ -66,10 +72,21 @@ export class DownloadMonitor {
     this.watcher.on('add', (filePath) => this.onMaybeVideo(filePath, 'add'));
     this.watcher.on('change', (filePath) => this.onMaybeVideo(filePath, 'change'));
     this.watcher.on('unlink', (filePath) => this.onRemoved(filePath));
+    this.watcher.on('error', (error: unknown) => {
+      logActivity('warn', 'downloads', 'Download folder watcher error (continuing with periodic scan)', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
 
-    this.timer = setInterval(() => this.checkStability(), 10_000);
+    this.timer = setInterval(() => {
+      this.tickCount += 1;
+      if (this.tickCount % 3 === 0 && this.watchFolders.length) {
+        this.seedExistingVideos(this.watchFolders);
+      }
+      this.checkStability();
+    }, 10_000);
     this.seedExistingVideos(folders);
-    logActivity('info', 'downloads', 'Download monitor started', { folders });
+    logActivity('info', 'downloads', 'Download monitor started', { folders, polling: true });
   }
 
   /** Track videos already present so stability/import still works after restart. */
