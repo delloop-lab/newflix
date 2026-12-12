@@ -24,10 +24,12 @@ import { probeDetailedMediaInfo } from './services/mediaCompat.js';
 import {
   deleteMovie,
   deleteSeries,
+  deleteEpisode,
   rematchMovie,
   rematchSeries,
   searchTmdbForAdmin,
 } from './services/libraryManage.js';
+import { getLastLibraryHealthReport, scanLibraryHealth } from './services/mediaHealth.js';
 import { ensureMediaFolders } from './services/ensureFolders.js';
 import { getOverview } from './services/systemStatus.js';
 import { DownloadMonitor } from './services/downloadMonitor.js';
@@ -152,6 +154,19 @@ async function main(): Promise<void> {
   app.post('/api/library/scan', async () => startFullLibraryScan(paths));
   app.get('/api/library/scan/status', async () => getLibraryScanProgress());
 
+  app.get<{ Querystring: { scan?: string } }>('/api/library/health', async (request) => {
+    if (request.query.scan === '1') {
+      const report = await scanLibraryHealth();
+      return { report };
+    }
+    return { report: getLastLibraryHealthReport() };
+  });
+
+  app.post('/api/library/health/scan', async () => {
+    const report = await scanLibraryHealth();
+    return { report };
+  });
+
   // Admin Library management: Delete (with explicit deleteFiles opt-in) & Fix TMDB Match
   app.delete<{ Params: { id: string }; Querystring: { deleteFiles?: string } }>(
     '/api/movies/:id',
@@ -173,6 +188,19 @@ async function main(): Promise<void> {
       if (!Number.isFinite(id)) return reply.code(400).send({ error: 'Invalid series id' });
       try {
         return deleteSeries(paths, id, { deleteFiles: request.query.deleteFiles === 'true' });
+      } catch (error) {
+        return reply.code(404).send({ error: error instanceof Error ? error.message : String(error) });
+      }
+    },
+  );
+
+  app.delete<{ Params: { id: string }; Querystring: { deleteFiles?: string } }>(
+    '/api/episodes/:id',
+    async (request, reply) => {
+      const id = Number(request.params.id);
+      if (!Number.isFinite(id)) return reply.code(400).send({ error: 'Invalid episode id' });
+      try {
+        return deleteEpisode(paths, id, { deleteFiles: request.query.deleteFiles === 'true' });
       } catch (error) {
         return reply.code(404).send({ error: error instanceof Error ? error.message : String(error) });
       }

@@ -1,7 +1,8 @@
 import { existsSync, readdirSync, rmSync, rmdirSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
-import type { AppPaths } from '../config/loadPaths.js';
+import { getAllMovieFolders, type AppPaths } from '../config/loadPaths.js';
 import { getDb, logActivity } from '../db/database.js';
+import { removeFaultyItemFromHealthCache } from './mediaHealth.js';
 import {
   downloadBackdrop,
   downloadPoster,
@@ -67,9 +68,13 @@ export function deleteMovie(
   removeSubtitleRows('movie', id);
   db.prepare(`DELETE FROM profile_watch_state WHERE media_type = 'movie' AND media_id = ?`).run(id);
   db.prepare('DELETE FROM movies WHERE id = ?').run(id);
+  removeFaultyItemFromHealthCache('movie', id);
 
   let deletedFiles = false;
-  if (options.deleteFiles && movie.file_path && isUnderDirectory(movie.file_path, paths.movies)) {
+  const movieRoot = movie.file_path
+    ? getAllMovieFolders(paths).find((folder) => isUnderDirectory(movie.file_path, folder))
+    : undefined;
+  if (options.deleteFiles && movie.file_path && movieRoot) {
     const dir = path.dirname(movie.file_path);
     if (existsSync(movie.file_path)) {
       unlinkSync(movie.file_path);
@@ -83,7 +88,7 @@ export function deleteMovie(
         /* ignore */
       }
     }
-    cleanupEmptyDirTree(dir, paths.movies);
+    cleanupEmptyDirTree(dir, movieRoot);
   }
 
   logActivity('info', 'library', `Deleted movie "${movie.title}"`, {
@@ -115,6 +120,7 @@ export function deleteSeries(
   for (const ep of episodes) {
     removeSubtitleRows('episode', ep.id);
     db.prepare(`DELETE FROM profile_watch_state WHERE media_type = 'episode' AND media_id = ?`).run(ep.id);
+    removeFaultyItemFromHealthCache('episode', ep.id);
   }
 
   let deletedFiles = false;
@@ -163,6 +169,69 @@ export function deleteSeries(
   });
 
   return { ok: true, title: series.title, episodesRemoved: episodes.length, deletedFiles };
+}
+
+export function deleteEpisode(
+  paths: AppPaths,
+  id: number,
+  options: { deleteFiles?: boolean } = {},
+): { ok: boolean; title: string; deletedFiles: boolean } {
+  const db = getDb();
+  const episode = db
+    .prepare(
+      `SELECT e.id, e.series_id, e.season_number, e.episode_number, e.title, e.file_path,
+              s.title AS series_title
+       FROM episodes e
+       JOIN series s ON s.id = e.series_id
+       WHERE e.id = ?`,
+    )
+    .get(id) as
+    | {
+        id: number;
+        series_id: number;
+        season_number: number;
+        episode_number: number;
+        title: string | null;
+        file_path: string;
+        series_title: string;
+      }
+    | undefined;
+  if (!episode) {
+    throw new Error('Episode not found');
+  }
+
+  removeSubtitleRows('episode', id);
+  db.prepare(`DELETE FROM profile_watch_state WHERE media_type = 'episode' AND media_id = ?`).run(id);
+  db.prepare('DELETE FROM episodes WHERE id = ?').run(id);
+  removeFaultyItemFromHealthCache('episode', id);
+
+  let deletedFiles = false;
+  if (options.deleteFiles && episode.file_path && isUnderDirectory(episode.file_path, paths.tv)) {
+    const dir = path.dirname(episode.file_path);
+    if (existsSync(episode.file_path)) {
+      unlinkSync(episode.file_path);
+      deletedFiles = true;
+    }
+    const remux = episode.file_path.replace(/\.[^.]+$/, '.newflix.mp4');
+    if (remux !== episode.file_path && existsSync(remux)) {
+      try {
+        unlinkSync(remux);
+      } catch {
+        /* ignore */
+      }
+    }
+    cleanupEmptyDirTree(dir, paths.tv);
+  }
+
+  const epCode = `S${String(episode.season_number).padStart(2, '0')}E${String(episode.episode_number).padStart(2, '0')}`;
+  const label = `${episode.series_title} ${epCode}`;
+  logActivity('info', 'library', `Deleted TV episode "${label}"`, {
+    episodeId: id,
+    deletedFiles,
+    filePath: episode.file_path,
+  });
+
+  return { ok: true, title: label, deletedFiles };
 }
 
 export async function searchTmdbForAdmin(

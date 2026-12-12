@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { AppPaths } from '../config/loadPaths.js';
 import { getDb, logActivity } from '../db/database.js';
 import { getAllocatedBytes, isEffectivelyComplete } from './sparseFile.js';
+import { verifyMediaFile } from './mediaHealth.js';
 
 const VIDEO_EXTENSIONS = new Set([
   '.mkv',
@@ -30,6 +31,8 @@ type StableHandler = (filePath: string, size: number) => void | Promise<void>;
 export class DownloadMonitor {
   private watcher: FSWatcher | null = null;
   private tracked = new Map<string, TrackedFile>();
+  private probing = new Set<string>();
+  private lastWarnReason = new Map<string, string>();
   private timer: NodeJS.Timeout | null = null;
   private readonly paths: AppPaths;
   private readonly onStable: StableHandler | null;
@@ -132,6 +135,8 @@ export class DownloadMonitor {
   }
 
   private onRemoved(filePath: string): void {
+    this.probing.delete(filePath);
+    this.lastWarnReason.delete(filePath);
     if (this.tracked.delete(filePath)) {
       this.recordEvent(filePath, 'unlink', false, null, 'File disappeared from watch folder');
     }
@@ -162,24 +167,61 @@ export class DownloadMonitor {
       }
 
       // Sparse torrents keep a fixed logical size while still downloading.
-      // Only import when allocated data is ~complete AND stable for ~30s.
-      if (tracked.stableChecks === 3 && isEffectivelyComplete(allocated, size)) {
-        this.enqueueForReview(tracked.path, size);
-        this.recordEvent(
-          tracked.path,
-          'stable',
-          true,
-          allocated,
-          'Download allocated data stable — queued for library import',
-        );
-        if (this.onStable) {
-          void Promise.resolve(this.onStable(tracked.path, size)).catch((error: unknown) => {
-            logActivity('error', 'downloads', 'Stable-download handler failed', {
-              path: tracked.path,
-              error: error instanceof Error ? error.message : String(error),
-            });
+      // Only import when allocated data is ~complete, stable for ~30s, AND passes
+      // media header/ffprobe validation (rejects pre-allocated zero-filled files).
+      if (
+        tracked.stableChecks >= 3 &&
+        isEffectivelyComplete(allocated, size) &&
+        !this.probing.has(tracked.path)
+      ) {
+        this.probing.add(tracked.path);
+        const filePath = tracked.path;
+        void verifyMediaFile(filePath)
+          .then((health) => {
+            this.probing.delete(filePath);
+            if (!this.tracked.has(filePath)) return;
+            if (!health.ok) {
+              tracked.stableChecks = 0;
+              if (this.lastWarnReason.get(filePath) !== health.reason) {
+                this.lastWarnReason.set(filePath, health.reason);
+                this.recordEvent(
+                  filePath,
+                  'incomplete',
+                  false,
+                  allocated,
+                  `Waiting — file not playable yet (${health.reason})`,
+                );
+                logActivity('warn', 'downloads', 'Skipped incomplete or unplayable download', {
+                  path: filePath,
+                  code: health.code,
+                  reason: health.reason,
+                });
+              }
+              return;
+            }
+
+            this.lastWarnReason.delete(filePath);
+            this.tracked.delete(filePath);
+            this.enqueueForReview(filePath, size);
+            this.recordEvent(
+              filePath,
+              'stable',
+              true,
+              allocated,
+              'Download verified playable — queued for library import',
+            );
+            if (this.onStable) {
+              void Promise.resolve(this.onStable(filePath, size)).catch((error: unknown) => {
+                logActivity('error', 'downloads', 'Stable-download handler failed', {
+                  path: filePath,
+                  error: error instanceof Error ? error.message : String(error),
+                });
+              });
+            }
+          })
+          .catch(() => {
+            this.probing.delete(filePath);
           });
-        }
       }
     }
   }

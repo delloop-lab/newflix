@@ -17,6 +17,7 @@ import {
   cleanupDownloadReleaseFolder,
 } from './fileOrganize.js';
 import { syncSubtitlesForMedia } from './subtitles.js';
+import { verifyMediaFile } from './mediaHealth.js';
 
 export type ImportResult = {
   ok: boolean;
@@ -54,6 +55,16 @@ export async function importMovieFromFile(
   }
   if (!isVideoFile(filePath)) {
     return { ok: false, filePath, message: 'Not a supported video file' };
+  }
+
+  const health = await verifyMediaFile(filePath);
+  if (!health.ok) {
+    logActivity('warn', 'import', 'Rejected faulty or incomplete movie file', {
+      filePath,
+      code: health.code,
+      reason: health.reason,
+    });
+    return { ok: false, filePath, message: health.reason };
   }
 
   const parsed = parseMovieFilename(filePath);

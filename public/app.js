@@ -221,6 +221,19 @@ function renderOverview(data) {
 }
 
 const expandedLibraryKeys = new Set();
+let latestHealthReport = null;
+let healthScanBusy = false;
+
+function faultyInfoForItem(kind, item) {
+  if (!latestHealthReport || !Array.isArray(latestHealthReport.items)) return null;
+  if (kind === 'movie') {
+    return latestHealthReport.items.find((f) => f.mediaType === 'movie' && f.id === item.id) || null;
+  }
+  const epFaults = latestHealthReport.items.filter(
+    (f) => f.mediaType === 'episode' && f.seriesId === item.id,
+  );
+  return epFaults.length ? { count: epFaults.length, reason: epFaults[0].reason } : null;
+}
 
 function renderLibraryRow(kind, item) {
   const isMovie = kind === 'movie';
@@ -229,6 +242,10 @@ function renderLibraryRow(kind, item) {
   const title = displayTitle(item.title);
   const key = `${kind}:${item.id}`;
   const isOpen = expandedLibraryKeys.has(key);
+  const fault = faultyInfoForItem(kind, item);
+  const faultBadge = fault
+    ? badge(fault.count ? `${fault.count} faulty` : 'Faulty', 'danger')
+    : '';
   const posterMarkup = item.posterUrl
     ? `<img data-src="${escapeHtml(item.posterUrl)}" ${isOpen ? `src="${escapeHtml(item.posterUrl)}"` : ''} alt="${escapeHtml(title)} poster" loading="lazy" />`
     : `<div class="poster-fallback">${escapeHtml(title)}</div>`;
@@ -239,11 +256,12 @@ function renderLibraryRow(kind, item) {
         <span class="library-item-chevron" aria-hidden="true">▸</span>
         <span class="library-item-title">${escapeHtml(title)}</span>
         ${facts ? `<span class="library-item-facts">${escapeHtml(facts)}</span>` : '<span class="library-item-facts"></span>'}
-        <span class="library-item-status">${badge(status.text, status.kind)}</span>
+        <span class="library-item-status">${faultBadge}${badge(status.text, status.kind)}</span>
       </summary>
       <div class="library-item-body">
         <div class="library-item-poster">${posterMarkup}</div>
         <div class="library-item-details">
+          ${fault ? `<p class="library-item-overview" style="color: #fca5a5;"><strong>Health issue:</strong> ${escapeHtml(fault.reason)}</p>` : ''}
           ${item.overview ? `<p class="library-item-overview">${escapeHtml(item.overview)}</p>` : '<p class="library-item-overview">No overview saved yet.</p>'}
           <div class="library-item-actions">
             <button type="button" class="btn-secondary card-rematch-btn" data-kind="${kind}" data-id="${item.id}" data-title="${escapeHtml(title)}" data-year="${item.year || ''}">Fix Match</button>
@@ -837,6 +855,129 @@ function renderStatus(data) {
       </div>`,
     )
     .join('');
+
+  renderMediaHealth(data.healthReport ?? latestHealthReport);
+}
+
+function healthCodeLabel(code) {
+  if (code === 'incomplete') return 'Incomplete';
+  if (code === 'missing') return 'Missing';
+  if (code === 'empty') return 'Empty';
+  return 'Corrupt';
+}
+
+function renderFaultyRowsHtml(items) {
+  return items
+    .map(
+      (item) => `
+      <div class="row">
+        <div style="min-width: 0;">
+          <strong>${escapeHtml(item.title)}</strong>
+          <span class="muted" style="margin-left: 6px; font-size: 0.82rem;">${escapeHtml(item.subtitle || '')}</span>
+          <div class="meta" style="color: #fca5a5;">${escapeHtml(item.reason)}</div>
+          <div class="meta">${escapeHtml(item.filePath || '')}</div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px; flex-shrink: 0;">
+          ${badge(healthCodeLabel(item.code), 'danger')}
+          <button
+            type="button"
+            class="btn-danger health-delete-btn"
+            data-kind="${escapeHtml(item.mediaType)}"
+            data-id="${item.id}"
+            data-title="${escapeHtml(item.title)}"
+          >Delete</button>
+        </div>
+      </div>`,
+    )
+    .join('');
+}
+
+function bindHealthDeleteButtons(container) {
+  if (!container) return;
+  container.querySelectorAll('.health-delete-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      openDeleteModal(
+        btn.dataset.kind,
+        Number(btn.dataset.id),
+        btn.dataset.title || 'item',
+        { defaultDeleteFiles: true },
+      );
+    });
+  });
+}
+
+function renderMediaHealth(report) {
+  latestHealthReport = report || null;
+  const listEl = el('media-health-list');
+  const statusEl = el('health-scan-status');
+  const overviewCard = el('overview-health-card');
+  const overviewList = el('overview-health-list');
+
+  if (listEl) {
+    if (!report) {
+      listEl.innerHTML =
+        '<div class="empty">No scan run yet. Click <strong>Scan Media Health</strong> to verify all movies and episodes.</div>';
+      if (statusEl && !healthScanBusy) statusEl.textContent = '';
+    } else if (report.faultyCount === 0) {
+      const secs = ((report.durationMs || 0) / 1000).toFixed(1);
+      listEl.innerHTML = `
+        <div class="row">
+          <div>
+            <strong>All catalogued media is playable</strong>
+            <div class="meta">${report.totalMovies} movie(s) and ${report.totalEpisodes} episode(s) verified in ${secs}s</div>
+          </div>
+          ${badge('All healthy', 'ok')}
+        </div>`;
+      if (statusEl && !healthScanBusy) {
+        statusEl.textContent = `Last checked ${new Date(report.checkedAt).toLocaleTimeString()}`;
+      }
+    } else {
+      listEl.innerHTML = renderFaultyRowsHtml(report.items);
+      bindHealthDeleteButtons(listEl);
+      if (statusEl && !healthScanBusy) {
+        statusEl.textContent = `${report.faultyCount} faulty file(s) out of ${report.totalMovies + report.totalEpisodes} checked`;
+      }
+    }
+  }
+
+  if (overviewCard && overviewList) {
+    if (report && report.faultyCount > 0) {
+      overviewCard.hidden = false;
+      overviewList.innerHTML = renderFaultyRowsHtml(report.items);
+      bindHealthDeleteButtons(overviewList);
+    } else {
+      overviewCard.hidden = true;
+      overviewList.innerHTML = '';
+    }
+  }
+}
+
+async function runMediaHealthScan({ switchToStatus = false } = {}) {
+  if (healthScanBusy) return;
+  healthScanBusy = true;
+  if (switchToStatus) setActivePanel('status');
+
+  const buttons = [el('scan-health-btn'), el('movie-health-btn'), el('series-health-btn')].filter(Boolean);
+  buttons.forEach((b) => { b.disabled = true; });
+  const statusEl = el('health-scan-status');
+  if (statusEl) statusEl.textContent = 'Scanning library with ffprobe…';
+
+  try {
+    const response = await fetch('/api/library/health/scan', { method: 'POST' });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || 'Media health scan failed');
+    renderMediaHealth(payload.report);
+    if (latest) {
+      latest.healthReport = payload.report;
+      renderLibrary(latest);
+      renderTvLibrary(latest);
+    }
+  } catch (error) {
+    if (statusEl) statusEl.textContent = error instanceof Error ? error.message : String(error);
+  } finally {
+    healthScanBusy = false;
+    buttons.forEach((b) => { b.disabled = false; });
+  }
 }
 
 function closeAdminModal() {
@@ -852,14 +993,14 @@ function openAdminModal(title, bodyHtml) {
   modal.hidden = false;
 }
 
-function openDeleteModal(kind, id, title) {
-  const label = kind === 'series' ? 'TV series' : 'movie';
+function openDeleteModal(kind, id, title, { defaultDeleteFiles = false } = {}) {
+  const label = kind === 'series' ? 'TV series' : kind === 'episode' ? 'TV episode' : 'movie';
   openAdminModal(
     `Delete ${label}`,
     `
       <p>Remove <strong>${escapeHtml(title)}</strong> from the Newflix catalogue?</p>
       <label class="checkbox-row">
-        <input id="modal-delete-files" type="checkbox" />
+        <input id="modal-delete-files" type="checkbox"${defaultDeleteFiles ? ' checked' : ''} />
         <span>Also permanently delete the video file(s) from disk</span>
       </label>
       <div class="queue-toolbar" style="margin-bottom: 0;">
@@ -877,7 +1018,12 @@ function openDeleteModal(kind, id, title) {
     btn.disabled = true;
     status.textContent = 'Deleting…';
     try {
-      const endpoint = kind === 'series' ? `/api/series/${id}` : `/api/movies/${id}`;
+      const endpoint =
+        kind === 'series'
+          ? `/api/series/${id}`
+          : kind === 'episode'
+            ? `/api/episodes/${id}`
+            : `/api/movies/${id}`;
       const response = await fetch(`${endpoint}?deleteFiles=${deleteFiles ? 'true' : 'false'}`, {
         method: 'DELETE',
       });
@@ -1481,13 +1627,14 @@ function renderAll(data) {
 }
 
 async function refresh() {
-  const [overviewResponse, downloadsResponse, pathsResponse, firetvResponse, envResponse, profilesResponse] = await Promise.all([
+  const [overviewResponse, downloadsResponse, pathsResponse, firetvResponse, envResponse, profilesResponse, healthResponse] = await Promise.all([
     fetch('/api/overview'),
     fetch('/api/tv/downloads'),
     fetch('/api/paths'),
     fetch('/api/firetv'),
     fetch('/api/settings/env'),
     fetch('/api/profiles'),
+    fetch('/api/library/health'),
   ]);
   if (!overviewResponse.ok) {
     throw new Error(`Overview request failed (${overviewResponse.status})`);
@@ -1502,7 +1649,10 @@ async function refresh() {
   const firetv = firetvResponse.ok ? await firetvResponse.json() : null;
   const envSettings = envResponse.ok ? await envResponse.json() : null;
   const profiles = profilesResponse.ok ? await profilesResponse.json() : null;
-  renderAll({ ...data, activeDownloads, pathsConfig, firetv, envSettings, profiles });
+  const healthPayload = healthResponse.ok ? await healthResponse.json() : null;
+  const healthReport = healthPayload?.report ?? latestHealthReport;
+  if (healthReport) latestHealthReport = healthReport;
+  renderAll({ ...data, activeDownloads, pathsConfig, firetv, envSettings, profiles, healthReport });
 }
 
 document.querySelectorAll('.nav-item').forEach((button) => {
@@ -1517,6 +1667,18 @@ el('refresh-btn').addEventListener('click', () => {
 
 el('scan-library-btn')?.addEventListener('click', () => {
   void scanLibraryFolders();
+});
+
+el('scan-health-btn')?.addEventListener('click', () => {
+  void runMediaHealthScan();
+});
+
+el('movie-health-btn')?.addEventListener('click', () => {
+  void runMediaHealthScan({ switchToStatus: true });
+});
+
+el('series-health-btn')?.addEventListener('click', () => {
+  void runMediaHealthScan({ switchToStatus: true });
 });
 
 el('movie-search')?.addEventListener('input', () => {

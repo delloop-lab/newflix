@@ -4,8 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Newflix Admin</title>
-    <link rel="stylesheet" href="/styles.css?v=20261212g" />
-    <link rel="stylesheet" href="/glass-buttons.css?v=20261212g" />
+    <link rel="stylesheet" href="/styles.css?v=20261212h" />
+    <link rel="stylesheet" href="/glass-buttons.css?v=20261212h" />
   </head>
   <body>
     <div class="app">
@@ -40,6 +40,11 @@
 
         <section id="panel-overview" class="panel active">
           <div class="stat-grid" id="stat-grid"></div>
+          <div id="overview-health-card" class="card" hidden>
+            <h2>Faulty media detected</h2>
+            <p class="muted">Incomplete, missing, or corrupt files found during the latest media health scan.</p>
+            <div id="overview-health-list" class="list"></div>
+          </div>
           <div class="card">
             <h2>Recently added</h2>
             <div id="recent-movies" class="poster-grid"></div>
@@ -57,6 +62,7 @@
             <div class="input-action-row" style="margin-bottom: 14px;">
               <input id="movie-search" type="text" placeholder="Filter movies by title, genre, or year…" />
               <span id="movie-count-label" class="muted" style="white-space: nowrap;"></span>
+              <button id="movie-health-btn" type="button" class="btn-secondary">Check Health</button>
             </div>
             <div id="movie-table" class="library-list"></div>
           </div>
@@ -69,6 +75,7 @@
             <div class="input-action-row" style="margin-bottom: 14px;">
               <input id="series-search" type="text" placeholder="Filter TV shows by title or genre…" />
               <span id="series-count-label" class="muted" style="white-space: nowrap;"></span>
+              <button id="series-health-btn" type="button" class="btn-secondary">Check Health</button>
             </div>
             <div id="series-table" class="library-list"></div>
           </div>
@@ -353,6 +360,17 @@
 
         <section id="panel-status" class="panel">
           <div class="card">
+            <h2>Media health check</h2>
+            <p class="muted">
+              Verifies every catalogued movie and TV episode for missing files, incomplete/zero-filled downloads, and corrupt containers via <code>ffprobe</code>.
+            </p>
+            <div class="queue-toolbar">
+              <button id="scan-health-btn" type="button" class="glass-btn glass-btn--primary">Scan Media Health</button>
+              <span id="health-scan-status" class="muted"></span>
+            </div>
+            <div id="media-health-list" class="list"></div>
+          </div>
+          <div class="card">
             <h2>Tools and database</h2>
             <div id="system-tools" class="list"></div>
           </div>
@@ -372,6 +390,6 @@
         <div id="modal-body"></div>
       </div>
     </div>
-    <script src="/app.js?v=20261212g"></script>
+    <script src="/app.js?v=20261212h"></script>
   </body>
 </html>

@@ -9,6 +9,7 @@ import { importEpisodeFromFile } from './importEpisode.js';
 import { isUnderDirectory } from './fileOrganize.js';
 import { getAllocatedBytes, isEffectivelyComplete } from './sparseFile.js';
 import { scanLibraryFolders, isLibraryScanRunning } from './libraryScanner.js';
+import { verifyMediaFile } from './mediaHealth.js';
 
 const VIDEO_EXTENSIONS = new Set(['.mkv', '.mp4', '.avi', '.m4v', '.mov', '.wmv', '.ts', '.m2ts']);
 
@@ -71,7 +72,7 @@ export class AutoLibraryService {
     if (this.running) return;
     this.running = true;
     try {
-      this.scanDownloadFoldersIntoQueue();
+      await this.scanDownloadFoldersIntoQueue();
       await this.processPendingQueue();
       // Scan organised library folders once at boot, then every 30 minutes (90 × 20s ticks),
       // staying quiet in Activity unless new files were actually imported or failed.
@@ -88,13 +89,20 @@ export class AutoLibraryService {
     }
   }
 
-  private scanDownloadFoldersIntoQueue(): void {
+  private async scanDownloadFoldersIntoQueue(): Promise<void> {
     for (const root of this.autoRoots) {
       if (!existsSync(root)) continue;
       for (const filePath of this.listVideos(root)) {
         if (!this.isFileStable(filePath)) continue;
         if (this.isAlreadyInLibrary(filePath)) continue;
-        this.enqueue(filePath, 'pending', 'Discovered stable download during folder scan');
+        const health = await verifyMediaFile(filePath);
+        if (!health.ok) {
+          // Leave pre-allocated / incomplete downloads untouched until they finish.
+          if (health.code === 'incomplete') continue;
+          this.enqueue(filePath, 'review', `Faulty download detected: ${health.reason}`);
+          continue;
+        }
+        this.enqueue(filePath, 'pending', 'Discovered verified download during folder scan');
       }
     }
   }
@@ -223,6 +231,31 @@ export class AutoLibraryService {
          SET status = 'skipped', error_message = ?, updated_at = datetime('now')
          WHERE id = ?`,
       ).run('Source file no longer exists', queueId);
+      return;
+    }
+
+    const health = await verifyMediaFile(filePath);
+    if (!health.ok) {
+      if (health.code === 'incomplete') {
+        // Still downloading / pre-allocated zeroes — keep pending and retry on future tick.
+        db.prepare(
+          `UPDATE processing_queue
+           SET error_message = ?, updated_at = datetime('now')
+           WHERE id = ?`,
+        ).run(`Waiting for download to complete (${health.reason})`, queueId);
+        return;
+      }
+      db.prepare(
+        `UPDATE processing_queue
+         SET status = 'review', error_message = ?, requires_confirmation = 1,
+             updated_at = datetime('now')
+         WHERE id = ?`,
+      ).run(health.reason, queueId);
+      logActivity('warn', 'auto', 'Blocked faulty download from entering library', {
+        filePath,
+        code: health.code,
+        reason: health.reason,
+      });
       return;
     }
 
