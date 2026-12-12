@@ -2535,24 +2535,26 @@ async function refreshTorlnkQueue() {
     list.innerHTML = items
       .map((dl) => {
         const id = dl.id || dl.infoHash || '';
-        const rawProg = Number(dl.progress ?? 0);
-        const pct = Math.max(0, Math.min(100, Math.round(rawProg <= 1 ? rawProg * 100 : rawProg)));
-        const stateStr = String(dl.state || dl.status || 'downloading');
+        const pct = Math.max(0, Math.min(100, Math.round(Number(dl.progress ?? 0))));
+        const stateStr = String(dl.status || 'downloading');
         const isPaused = stateStr.toLowerCase().includes('pause');
-        const speed = formatTorlnkSpeed(dl.downloadSpeed);
-        const sizeLabel = formatTorlnkBytes(dl.total || dl.sizeBytes);
-        const meta = [stateStr, `${pct}%`, sizeLabel !== '—' ? sizeLabel : null, speed || null]
+        const speed = formatTorlnkSpeed(dl.speed);
+        const peers = Number(dl.peers) > 0 ? `${dl.peers} peers` : null;
+        const meta = [stateStr, `${pct}%`, speed || null, peers, dl.trackerError || null]
           .filter(Boolean)
           .join(' · ');
         return `
-          <div class="row">
-            <div>
+          <div class="row" style="align-items:center;">
+            <div style="flex:1;min-width:0;">
               <strong>${escapeHtml(dl.name || id)}</strong>
               <div class="meta">${escapeHtml(meta)}</div>
+              <div style="margin-top:6px;height:5px;border-radius:999px;background:rgba(255,255,255,0.1);overflow:hidden;max-width:460px;">
+                <div style="height:100%;width:${pct}%;background:#e50914;transition:width 0.3s ease;"></div>
+              </div>
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
               <button type="button" class="btn-secondary torlnk-dl-btn" data-torlnk-ctrl="${escapeHtml(id)}" data-torlnk-act="${isPaused ? 'resume' : 'pause'}">${isPaused ? 'Resume' : 'Pause'}</button>
-              <button type="button" class="btn-secondary torlnk-dl-btn" data-torlnk-ctrl="${escapeHtml(id)}" data-torlnk-act="remove">Remove</button>
+              <button type="button" class="btn-secondary torlnk-dl-btn" data-torlnk-ctrl="${escapeHtml(id)}" data-torlnk-act="remove">Stop &amp; Remove</button>
             </div>
           </div>`;
       })
@@ -2580,7 +2582,7 @@ async function refreshTorlnkQueue() {
     if (!torlnkState.queueTimer) {
       torlnkState.queueTimer = setInterval(() => {
         void refreshTorlnkQueue();
-      }, 4000);
+      }, 2000);
     }
   } catch {
     /* ignore transient errors */

@@ -375,36 +375,41 @@ type RawTorlnkDownload = {
   id?: string;
   infoHash?: string;
   name?: string;
-  state?: string;
   status?: string;
   progress?: number;
-  downloaded?: number;
-  total?: number;
-  sizeBytes?: number;
-  downloadSpeed?: number;
-  uploadSpeed?: number;
   peers?: number;
-  eta?: number | null;
-  done?: boolean;
+  speed?: number;
+  uploaded?: number;
+  trackerError?: string;
+  seedTimeMs?: number;
+  seedUntil?: number | null;
 };
 
 export async function getTorlnkDownloads(): Promise<{
   serving: boolean;
   downloadDir: string | null;
   items: RawTorlnkDownload[];
+  seeds: RawTorlnkDownload[];
 }> {
   if (!(await isTorlnkServeHealthy())) {
-    return { serving: false, downloadDir: managedDir, items: [] };
+    return { serving: false, downloadDir: managedDir, items: [], seeds: [] };
   }
   const res = await fetch(`${TORLNK_BASE_URL}/downloads`, {
     signal: AbortSignal.timeout(3000),
   });
   if (!res.ok) {
-    return { serving: true, downloadDir: managedDir, items: [] };
+    return { serving: true, downloadDir: managedDir, items: [], seeds: [] };
   }
-  const body = (await res.json()) as RawTorlnkDownload[] | { downloads?: RawTorlnkDownload[]; items?: RawTorlnkDownload[] };
-  const items = Array.isArray(body) ? body : body.downloads ?? body.items ?? [];
-  return { serving: true, downloadDir: managedDir, items };
+  const body = (await res.json()) as {
+    downloads?: RawTorlnkDownload[];
+    seeds?: RawTorlnkDownload[];
+  };
+  return {
+    serving: true,
+    downloadDir: managedDir,
+    items: Array.isArray(body.downloads) ? body.downloads : [],
+    seeds: Array.isArray(body.seeds) ? body.seeds : [],
+  };
 }
 
 export type SafeTorlnkAction = 'pause' | 'resume' | 'stop-seed' | 'remove';
@@ -434,33 +439,51 @@ export async function controlTorlnkDownload(id: string, action: SafeTorlnkAction
 }
 
 /**
- * Hard never-seed enforcer: checks active torlnk jobs and immediately stops seeding
- * + removes finished entries (keeping the downloaded files intact!) so Windows releases
- * file locks for Newflix's DownloadMonitor to import into the NAS.
+ * Hard never-seed enforcer: checks torlnk's `seeds` list and finished `downloads`
+ * (note: torlnk reports progress as integer 0..100, NOT 0..1!).
+ * Immediately stops seeding and removes completed entries WITHOUT deleting files
+ * so Windows releases file locks for Newflix's DownloadMonitor to import into the NAS.
  */
 async function enforceNeverSeedPass(): Promise<void> {
   try {
-    const { serving, items } = await getTorlnkDownloads();
-    if (!serving || !items.length) {
+    const { serving, items, seeds } = await getTorlnkDownloads();
+    if (!serving || (!items.length && !seeds.length)) {
       if (neverSeedTimer) {
         clearInterval(neverSeedTimer);
         neverSeedTimer = null;
       }
       return;
     }
+
+    // 1. Immediately stop & remove anything that entered the `seeds` list
+    for (const seed of seeds) {
+      const id = seed.id || seed.infoHash;
+      if (!id) continue;
+      try {
+        await controlTorlnkDownload(id, 'stop-seed');
+      } catch {
+        /* ignore if already stopped */
+      }
+      try {
+        await controlTorlnkDownload(id, 'remove');
+        logActivity('info', 'torlnk', `Download finished — stopped seeding and released file(s): ${seed.name || id}`);
+      } catch {
+        /* ignore if already removed */
+      }
+    }
+
+    // 2. Also handle items in `downloads` that truly reached 100% / done
     for (const item of items) {
       const id = item.id || item.infoHash;
       if (!id) continue;
-      const stateStr = String(item.state || item.status || '').toLowerCase();
-      const progress = Number(item.progress ?? 0);
+      const statusStr = String(item.status || '').toLowerCase();
+      const progressPct = Number(item.progress ?? 0);
       const isComplete =
-        Boolean(item.done) ||
-        progress >= 1 ||
-        progress >= 100 ||
-        stateStr.includes('seed') ||
-        stateStr === 'done' ||
-        stateStr === 'complete' ||
-        stateStr === 'finished';
+        statusStr === 'done' ||
+        statusStr === 'complete' ||
+        statusStr === 'finished' ||
+        statusStr === 'seeding' ||
+        (statusStr !== 'downloading' && progressPct >= 100);
 
       if (isComplete) {
         try {
@@ -469,7 +492,6 @@ async function enforceNeverSeedPass(): Promise<void> {
           /* ignore if already stopped */
         }
         try {
-          // 'remove' drops it from torlnk queue WITHOUT deleting downloaded files
           await controlTorlnkDownload(id, 'remove');
           logActivity('info', 'torlnk', `Download finished — stopped seeding and released file(s): ${item.name || id}`);
         } catch {
