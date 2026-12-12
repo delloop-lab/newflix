@@ -346,8 +346,8 @@ echo   Portable tools copied [OK].
 
 echo.
 echo [Step 4/6] Copying Node dependencies (~4,400 files, 8 threads)...
-echo   (Folder names scroll live below as packages copy -- typically 30-90 seconds from USB)
-robocopy "%~dp0newflix\node_modules" "%TARGET%\node_modules" /E /MT:8 /R:2 /W:2 /NFL /NJH /NJS /NC /NS /NP
+echo   (Files scroll live below as packages copy -- typically 10-60 seconds from USB)
+robocopy "%~dp0newflix\node_modules" "%TARGET%\node_modules" /E /MT:8 /R:2 /W:2 /NDL /NJH /NJS /NC /NS /NP
 if errorlevel 8 goto :copy_failed
 echo   Node dependencies copied [OK].
 
@@ -364,7 +364,7 @@ if not exist "%TARGET%\node_modules\tsx\dist\cli.mjs" (
   echo   [MISSING] %TARGET%\node_modules\tsx\dist\cli.mjs
   set "VERIFY_ERR=1"
 ) else (
-  echo   [OK] TypeScript runtime (tsx) found
+  echo   [OK] TypeScript runtime tsx found
 )
 if not exist "%TARGET%\src\server.ts" (
   echo   [MISSING] %TARGET%\src\server.ts
