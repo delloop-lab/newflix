@@ -756,7 +756,7 @@ async function main(): Promise<void> {
   });
 
   app.get('/api/tv/trailers/latest', async () => ({
-    items: await getLatestTrailers(15),
+    items: await getLatestTrailers(20),
   }));
 
   app.get<{ Params: { id: string } }>('/api/subtitles/:id', async (request, reply) => {

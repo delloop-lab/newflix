@@ -1502,7 +1502,7 @@ function bindLatestTrailerCards(root, items) {
 async function appendLatestTrailersRowToHome() {
   try {
     const data = await fetchJson('/api/tv/trailers/latest');
-    const items = (data.items || []).slice(0, 15);
+    const items = (data.items || []).slice(0, 20);
     cachedLatestTrailers = items;
     if (!items.length || currentNav !== 'home' || isProfileGateOpen()) return;
     if (screen.querySelector('.row-latest-trailers')) return;
@@ -1534,10 +1534,10 @@ async function appendLatestTrailersRowToHome() {
 async function showLatestTrailers() {
   stopDownloadRefresh();
   setActiveNav('trailers');
-  screen.innerHTML = `<div class="empty">Loading latest 15 trailers…</div>`;
+  screen.innerHTML = `<div class="empty">Loading latest trailers…</div>`;
   try {
     const data = await fetchJson('/api/tv/trailers/latest');
-    const items = (data.items || []).slice(0, 15);
+    const items = (data.items || []).slice(0, 20);
     cachedLatestTrailers = items;
     if (!items.length) {
       screen.innerHTML = `

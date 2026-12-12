@@ -119,16 +119,13 @@ function mapSeries(series: SeriesRow) {
   };
 }
 
-/** Stable daily pick so Featured changes once per calendar day. */
+/** Stable daily rotation so Hero advances to a different eligible movie every calendar day. */
 function pickDailyFeatured<T extends { id: number }>(items: T[]): T | null {
   if (!items.length) return null;
+  const stable = [...items].sort((a, b) => a.id - b.id);
   const now = new Date();
-  const dayKey = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
-  let hash = 0;
-  for (let i = 0; i < dayKey.length; i += 1) {
-    hash = (hash * 31 + dayKey.charCodeAt(i)) >>> 0;
-  }
-  return items[hash % items.length] ?? null;
+  const dayNumber = Math.floor(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86_400_000);
+  return stable[dayNumber % stable.length] ?? null;
 }
 
 export async function getTvHome(paths?: AppPaths, profileId?: number) {
@@ -321,10 +318,26 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
       .all() as SeriesRow[]
   ).map(mapSeries);
 
-  // Featured: any unwatched movie for this profile, rotated once per day (prefer titles with a wide backdrop)
+  // Featured Hero: rotate daily across any NOT-YET-PLAYED movie downloaded in the last 14 days
+  // (preferring titles with a wide backdrop, with graceful fallbacks if none match).
+  const unplayedMovies = unwatchedMovies.filter((movie) => (movie.resumePositionSeconds ?? 0) <= 0);
+  const recentUnplayedMovies = unplayedMovies.filter((movie) => isFresh(movie.dateAdded, 14));
+  const recentUnplayedWithArt = recentUnplayedMovies.filter((movie) => movie.backdropUrl);
+  const unplayedWithArt = unplayedMovies.filter((movie) => movie.backdropUrl);
   const unwatchedWithArt = unwatchedMovies.filter((movie) => movie.backdropUrl);
+  const heroPool = recentUnplayedWithArt.length
+    ? recentUnplayedWithArt
+    : recentUnplayedMovies.length
+      ? recentUnplayedMovies
+      : unplayedWithArt.length
+        ? unplayedWithArt
+        : unplayedMovies.length
+          ? unplayedMovies
+          : unwatchedWithArt.length
+            ? unwatchedWithArt
+            : unwatchedMovies;
   const hero =
-    pickDailyFeatured(unwatchedWithArt.length ? unwatchedWithArt : unwatchedMovies) ??
+    pickDailyFeatured(heroPool) ??
     newReleases.find((item) => item.type === 'movie' && item.backdropUrl) ??
     newReleases[0] ??
     null;

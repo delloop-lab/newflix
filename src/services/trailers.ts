@@ -48,12 +48,19 @@ type TmdbListEntry = {
   popularity?: number;
 };
 
-const LATEST_CACHE_KEY = 'tmdb_latest_trailers_v1';
-const LATEST_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const LATEST_CACHE_KEY = 'tmdb_latest_trailers_v2';
+const LATEST_CACHE_TTL_MS = 48 * 60 * 60 * 1000; // Every 2nd day (48 hours)
+const LATEST_MAX_TRAILERS = 20;
 const MEDIA_HIT_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const MEDIA_MISS_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
-let memLatestCache: { fetchedAt: number; items: LatestTrailerItem[] } | null = null;
+function currentTwoDayBucket(): number {
+  const now = new Date();
+  const dayNumber = Math.floor(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86_400_000);
+  return Math.floor(dayNumber / 2);
+}
+
+let memLatestCache: { fetchedAt: number; bucket: number; items: LatestTrailerItem[] } | null = null;
 let latestInFlight: Promise<LatestTrailerItem[]> | null = null;
 
 function getTmdbKey(): string | null {
@@ -212,13 +219,21 @@ export async function getTrailersForMedia(
   return clips;
 }
 
-function readPersistedLatest(): { fetchedAt: number; items: LatestTrailerItem[] } | null {
+function readPersistedLatest(): { fetchedAt: number; bucket: number; items: LatestTrailerItem[] } | null {
   try {
     const raw = getSetting(LATEST_CACHE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as { fetchedAt?: number; items?: LatestTrailerItem[] };
+    const parsed = JSON.parse(raw) as {
+      fetchedAt?: number;
+      bucket?: number;
+      items?: LatestTrailerItem[];
+    };
     if (Array.isArray(parsed.items) && typeof parsed.fetchedAt === 'number') {
-      return { fetchedAt: parsed.fetchedAt, items: parsed.items };
+      return {
+        fetchedAt: parsed.fetchedAt,
+        bucket: typeof parsed.bucket === 'number' ? parsed.bucket : -1,
+        items: parsed.items,
+      };
     }
   } catch {
     /* ignore */
@@ -226,12 +241,14 @@ function readPersistedLatest(): { fetchedAt: number; items: LatestTrailerItem[] 
   return null;
 }
 
-async function fetchLatestTrailersFromTmdb(limit: number): Promise<LatestTrailerItem[]> {
+async function fetchLatestTrailersFromTmdb(limit: number, bucket: number): Promise<LatestTrailerItem[]> {
   if (!getTmdbKey()) return [];
 
-  const [upcoming, nowPlaying, onAir] = await Promise.all([
+  const [upcoming1, upcoming2, nowPlaying1, nowPlaying2, onAir1] = await Promise.all([
     tmdbFetch<{ results?: TmdbListEntry[] }>('/movie/upcoming', { language: 'en-US', page: 1 }),
+    tmdbFetch<{ results?: TmdbListEntry[] }>('/movie/upcoming', { language: 'en-US', page: 2 }),
     tmdbFetch<{ results?: TmdbListEntry[] }>('/movie/now_playing', { language: 'en-US', page: 1 }),
+    tmdbFetch<{ results?: TmdbListEntry[] }>('/movie/now_playing', { language: 'en-US', page: 2 }),
     tmdbFetch<{ results?: TmdbListEntry[] }>('/tv/on_the_air', { language: 'en-US', page: 1 }),
   ]);
 
@@ -254,17 +271,23 @@ async function fetchLatestTrailersFromTmdb(limit: number): Promise<LatestTrailer
     }
   };
 
-  addList(upcoming?.results, 'movie');
-  addList(nowPlaying?.results, 'movie');
-  addList(onAir?.results, 'series');
+  addList(upcoming1?.results, 'movie');
+  addList(nowPlaying1?.results, 'movie');
+  addList(onAir1?.results, 'series');
+  addList(upcoming2?.results, 'movie');
+  addList(nowPlaying2?.results, 'movie');
 
-  // Prefer newest releases first (tie-break by popularity)
-  const candidates = [...dedup.values()]
-    .sort((a, b) => {
-      if (b.dateMs !== a.dateMs) return b.dateMs - a.dateMs;
-      return (b.entry.popularity ?? 0) - (a.entry.popularity ?? 0);
-    })
-    .slice(0, 32);
+  // Prefer newest releases first (tie-break by popularity), with enough candidates to fill 20+ trailers
+  const sortedCandidates = [...dedup.values()].sort((a, b) => {
+    if (b.dateMs !== a.dateMs) return b.dateMs - a.dateMs;
+    return (b.entry.popularity ?? 0) - (a.entry.popularity ?? 0);
+  });
+
+  // Rotate the pool slightly every 2nd day so the lineup refreshes noticeably while keeping fresh releases
+  const poolSize = Math.min(sortedCandidates.length, 54);
+  const pool = sortedCandidates.slice(0, poolSize);
+  const rotateOffset = pool.length > limit ? (bucket * 7) % Math.max(1, pool.length - limit + 1) : 0;
+  const candidates = [...pool.slice(rotateOffset), ...pool.slice(0, rotateOffset)];
 
   const collected: LatestTrailerItem[] = [];
   const BATCH_SIZE = 6;
@@ -317,7 +340,7 @@ async function fetchLatestTrailersFromTmdb(limit: number): Promise<LatestTrailer
     }
   }
 
-  // Sort by newest trailer publish timestamp (fallback to release date) and take latest 15
+  // Sort by newest trailer publish timestamp (fallback to release date) and take up to limit (20)
   return collected
     .sort((a, b) => {
       const aPub = Date.parse(a.trailer.publishedAt ?? a.releaseDate ?? '') || 0;
@@ -327,23 +350,36 @@ async function fetchLatestTrailersFromTmdb(limit: number): Promise<LatestTrailer
     .slice(0, limit);
 }
 
-export async function getLatestTrailers(limit = 15): Promise<LatestTrailerItem[]> {
+export async function getLatestTrailers(limit = LATEST_MAX_TRAILERS): Promise<LatestTrailerItem[]> {
+  const cappedLimit = Math.min(Math.max(1, limit), LATEST_MAX_TRAILERS);
   const now = Date.now();
-  if (memLatestCache && now - memLatestCache.fetchedAt < LATEST_CACHE_TTL_MS && memLatestCache.items.length) {
-    return memLatestCache.items.slice(0, limit);
+  const bucket = currentTwoDayBucket();
+
+  if (
+    memLatestCache &&
+    memLatestCache.bucket === bucket &&
+    now - memLatestCache.fetchedAt < LATEST_CACHE_TTL_MS &&
+    memLatestCache.items.length
+  ) {
+    return memLatestCache.items.slice(0, cappedLimit);
   }
 
   const persisted = readPersistedLatest();
-  if (persisted && now - persisted.fetchedAt < LATEST_CACHE_TTL_MS && persisted.items.length) {
+  if (
+    persisted &&
+    persisted.bucket === bucket &&
+    now - persisted.fetchedAt < LATEST_CACHE_TTL_MS &&
+    persisted.items.length
+  ) {
     memLatestCache = persisted;
-    return persisted.items.slice(0, limit);
+    return persisted.items.slice(0, cappedLimit);
   }
 
   if (!latestInFlight) {
-    latestInFlight = fetchLatestTrailersFromTmdb(Math.max(limit, 15))
+    latestInFlight = fetchLatestTrailersFromTmdb(LATEST_MAX_TRAILERS, bucket)
       .then((items) => {
         if (items.length) {
-          const payload = { fetchedAt: Date.now(), items };
+          const payload = { fetchedAt: Date.now(), bucket, items };
           memLatestCache = payload;
           try {
             setSetting(LATEST_CACHE_KEY, JSON.stringify(payload));
@@ -361,5 +397,5 @@ export async function getLatestTrailers(limit = 15): Promise<LatestTrailerItem[]
   }
 
   const items = await latestInFlight;
-  return items.slice(0, limit);
+  return items.slice(0, cappedLimit);
 }
