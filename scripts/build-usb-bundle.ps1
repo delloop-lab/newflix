@@ -168,6 +168,60 @@ set "MEDIA=Z:\"
 set /p "MEDIA=Media drive or root folder [%MEDIA%]: "
 
 echo.
+echo Checking target folder: %TARGET%
+if not exist "%TARGET%" (
+  echo Target folder does not exist yet -- will be created fresh.
+  goto :check_media
+)
+
+set "HAS_FILES="
+for /f "delims=" %%A in ('dir /b /a "%TARGET%" 2^>nul') do set "HAS_FILES=1"
+if not defined HAS_FILES (
+  echo Target folder exists and is empty -- safe to install.
+  goto :check_media
+)
+
+if exist "%TARGET%\START-NEWFLIX.bat" goto :confirm_update
+
+echo.
+echo ====================================================================
+echo   WARNING: "%TARGET%" is NOT empty and is NOT a Newflix folder!
+echo ====================================================================
+echo Existing items inside "%TARGET%":
+dir /b "%TARGET%"
+echo.
+echo Installing here would mix Newflix files into your existing folder.
+echo Recommendation: press Enter to cancel, then use an empty folder like D:\projects\newflix
+echo.
+set "CONFIRM="
+set /p "CONFIRM=Type YES to force writing here, or press Enter to cancel: "
+if /i not "%CONFIRM%"=="YES" (
+  echo Cancelled. No files were written.
+  pause
+  exit /b 0
+)
+goto :check_media
+
+:confirm_update
+echo.
+echo Existing Newflix installation detected in "%TARGET%".
+echo Your existing data\ (database, artwork) and config\paths.local.json will be preserved.
+set "CONFIRM="
+set /p "CONFIRM=Update this existing Newflix install? [Y/N, default N]: "
+if /i not "%CONFIRM%"=="Y" (
+  echo Cancelled. No files were written.
+  pause
+  exit /b 0
+)
+
+:check_media
+if exist "%MEDIA%" (
+  echo Media root "%MEDIA%" found -- existing media files will NOT be modified or overwritten.
+) else (
+  echo Note: Media root "%MEDIA%" is not reachable right now -- you can set exact paths in Admin -^> Settings.
+)
+
+echo.
 echo Installing Newflix app to: %TARGET%
 echo Default media root:        %MEDIA%
 echo Cache ^& SQLite database:   %TARGET%\data
