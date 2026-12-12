@@ -176,6 +176,31 @@ CREATE TABLE IF NOT EXISTS media_health_cache (
   PRIMARY KEY (media_type, media_id)
 );
 
+CREATE TABLE IF NOT EXISTS episode_alerts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  series_id INTEGER NOT NULL REFERENCES series(id) ON DELETE CASCADE,
+  season_number INTEGER NOT NULL,
+  episode_number INTEGER NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('new', 'missing')),
+  release_name TEXT NOT NULL,
+  info_hash TEXT,
+  magnet TEXT,
+  link TEXT,
+  source TEXT,
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  seeders INTEGER NOT NULL DEFAULT 0,
+  dismissed INTEGER NOT NULL DEFAULT 0,
+  discovered_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(series_id, season_number, episode_number)
+);
+
+CREATE TABLE IF NOT EXISTS series_watch_state (
+  series_id INTEGER PRIMARY KEY REFERENCES series(id) ON DELETE CASCADE,
+  muted INTEGER NOT NULL DEFAULT 0,
+  last_checked_at TEXT
+);
+
 CREATE INDEX IF NOT EXISTS idx_movies_title ON movies(sort_title, title);
 CREATE INDEX IF NOT EXISTS idx_movies_year ON movies(year);
 CREATE INDEX IF NOT EXISTS idx_episodes_series ON episodes(series_id, season_number, episode_number);

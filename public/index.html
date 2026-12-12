@@ -20,7 +20,10 @@
           <button class="nav-item" data-panel="tv-library">TV Library</button>
           <button class="nav-item" data-panel="queue">Processing Queue</button>
           <button class="nav-item" data-panel="downloads">Download Monitoring</button>
-          <button class="nav-item" data-panel="torlnk">Find &amp; Download</button>
+          <button class="nav-item" data-panel="torlnk">
+            <span>Find &amp; Download</span>
+            <span id="nav-torlnk-badge" class="nav-alert-badge" hidden>0</span>
+          </button>
           <button class="nav-item" data-panel="firetv">Fire TV</button>
           <button class="nav-item" data-panel="settings">Settings</button>
           <button class="nav-item" data-panel="status">System Status</button>
@@ -129,6 +132,26 @@
             <div id="torlnk-queue-list" class="list">
               <div class="empty">No active torlnk downloads.</div>
             </div>
+          </div>
+
+          <div class="card" id="torlnk-alerts-card">
+            <div class="torlnk-head-row">
+              <div>
+                <h2>New Episodes Available</h2>
+                <p class="muted" id="torlnk-alerts-sub">Checks your TV shows via torlnk every 4 hours · Advisory only (you choose what to download).</p>
+              </div>
+              <div class="torlnk-alerts-actions">
+                <label class="torlnk-toggle-label">
+                  <input id="torlnk-alerts-show-missing" type="checkbox" />
+                  <span>Include missing earlier episodes</span>
+                </label>
+                <button id="torlnk-check-alerts-btn" type="button" class="btn-secondary">Check Now</button>
+              </div>
+            </div>
+            <div id="torlnk-alerts-list" class="list">
+              <div class="empty">Click <strong>Check Now</strong> to scan your TV shows for new episodes available on torlnk.</div>
+            </div>
+            <div id="torlnk-watched-series" class="torlnk-watched-series" hidden></div>
           </div>
 
           <div class="card">

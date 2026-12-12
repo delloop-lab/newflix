@@ -2731,4 +2731,250 @@ el('torlnk-refresh-queue-btn')?.addEventListener('click', () => {
 document.querySelector('[data-panel="torlnk"]')?.addEventListener('click', () => {
   void refreshTorlnkStatus();
   void refreshTorlnkQueue();
+  void refreshTorlnkAlerts();
 });
+
+let torlnkAlertsState = {
+  alerts: [],
+  series: [],
+  newCount: 0,
+  missingCount: 0,
+  scan: null,
+  pollTimer: null,
+};
+
+function updateTorlnkAlertBadge(newCount) {
+  const badge = el('nav-torlnk-badge');
+  if (!badge) return;
+  if (newCount > 0) {
+    badge.textContent = String(newCount);
+    badge.hidden = false;
+    badge.title = `${newCount} new episode${newCount === 1 ? '' : 's'} available for manual download`;
+  } else {
+    badge.hidden = true;
+  }
+}
+
+function renderTorlnkAlerts() {
+  const list = el('torlnk-alerts-list');
+  const sub = el('torlnk-alerts-sub');
+  const checkBtn = el('torlnk-check-alerts-btn');
+  const watchedWrap = el('torlnk-watched-series');
+  const showMissing = Boolean(el('torlnk-alerts-show-missing')?.checked);
+  if (!list) return;
+
+  const { scan, alerts, series, newCount, missingCount } = torlnkAlertsState;
+  updateTorlnkAlertBadge(newCount);
+
+  if (checkBtn) {
+    checkBtn.disabled = Boolean(scan?.running);
+    checkBtn.textContent = scan?.running
+      ? `Checking ${scan.checked}/${scan.total}…`
+      : 'Check Now';
+  }
+
+  if (sub) {
+    if (scan?.running) {
+      sub.textContent = `Scanning ${scan.currentTitle || 'TV shows'} (${scan.checked}/${scan.total}) via torlnk…`;
+    } else if (scan?.lastScanAt) {
+      const when = new Date(scan.lastScanAt.endsWith('Z') ? scan.lastScanAt : `${scan.lastScanAt}Z`).toLocaleTimeString([], {
+        hour: 'numeric',
+        minute: '2-digit',
+      });
+      sub.textContent = `Last checked ${when} · ${newCount} new${missingCount ? `, ${missingCount} earlier missing` : ''} · Manual download only`;
+    } else {
+      sub.textContent = 'Checks your TV shows via torlnk every 4 hours · Advisory only (you choose what to download).';
+    }
+  }
+
+  const visible = alerts.filter((a) => (showMissing ? true : a.kind === 'new'));
+
+  if (!visible.length) {
+    if (missingCount > 0 && !showMissing) {
+      list.innerHTML = `<div class="empty">No brand-new episodes yet. (${missingCount} earlier missing episode${missingCount === 1 ? '' : 's'} available — check <strong>Include missing earlier episodes</strong> above to view.)</div>`;
+    } else {
+      list.innerHTML = `<div class="empty">${
+        scan?.lastScanAt
+          ? 'You are all caught up! No new episodes found yet.'
+          : 'Click <strong>Check Now</strong> to scan your TV shows for new episodes available on torlnk.'
+      }</div>`;
+    }
+  } else {
+    list.innerHTML = visible
+      .map((a) => {
+        const kindBadge =
+          a.kind === 'new'
+            ? '<span class="torlnk-alert-pill is-new">NEW</span>'
+            : '<span class="torlnk-alert-pill is-missing">MISSING</span>';
+        const poster = a.posterUrl
+          ? `<img class="torlnk-alert-poster" src="${escapeHtml(a.posterUrl)}" alt="" loading="lazy" />`
+          : '<div class="torlnk-alert-poster torlnk-alert-poster--empty">TV</div>';
+        return `
+          <div class="list-item torlnk-alert-row">
+            ${poster}
+            <div class="torlnk-alert-body">
+              <div class="torlnk-alert-title">
+                ${kindBadge}
+                <strong>${escapeHtml(a.seriesTitle)}</strong>
+                <span class="torlnk-alert-code">${escapeHtml(a.episodeCode)}</span>
+              </div>
+              <div class="torlnk-alert-meta muted">
+                ${escapeHtml(a.releaseName)} · ${escapeHtml(a.source || 'torlnk')} · ${escapeHtml(formatTorlnkBytes(a.sizeBytes))} · ${Number(a.seeders || 0).toLocaleString()} seeders
+              </div>
+            </div>
+            <div class="torlnk-alert-btns">
+              <button
+                type="button"
+                class="btn-secondary torlnk-dl-btn${a.downloading ? ' is-queued' : ''}"
+                data-alert-dl="${a.id}"
+                ${a.downloading ? 'disabled' : ''}
+              >${a.downloading ? 'Downloading…' : 'Download'}</button>
+              <button
+                type="button"
+                class="btn-secondary"
+                data-alert-dismiss="${a.id}"
+                title="Hide this episode alert"
+              >Dismiss</button>
+            </div>
+          </div>`;
+      })
+      .join('');
+
+    list.querySelectorAll('[data-alert-dl]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = Number(btn.dataset.alertDl);
+        const alert = torlnkAlertsState.alerts.find((x) => x.id === id);
+        if (!alert) return;
+        btn.disabled = true;
+        btn.textContent = 'Starting…';
+        try {
+          const res = await fetch('/api/torlnk/add', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              magnet: alert.magnet,
+              link: alert.link,
+              name: alert.releaseName,
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Could not queue download');
+          alert.downloading = true;
+          btn.textContent = 'Queued ✓';
+          btn.classList.add('is-queued');
+          await refreshTorlnkQueue();
+        } catch (err) {
+          btn.disabled = false;
+          btn.textContent = 'Download';
+          const feedback = el('torlnk-feedback');
+          if (feedback) feedback.textContent = err instanceof Error ? err.message : String(err);
+        }
+      });
+    });
+
+    list.querySelectorAll('[data-alert-dismiss]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = Number(btn.dataset.alertDismiss);
+        btn.disabled = true;
+        try {
+          await fetch(`/api/torlnk/alerts/${id}/dismiss`, { method: 'POST' });
+          await refreshTorlnkAlerts();
+        } catch {
+          btn.disabled = false;
+        }
+      });
+    });
+  }
+
+  if (watchedWrap) {
+    if (!series.length) {
+      watchedWrap.hidden = true;
+    } else {
+      watchedWrap.hidden = false;
+      watchedWrap.innerHTML = `
+        <span class="muted">Watched TV shows (click to mute/unmute):</span>
+        ${series
+          .map(
+            (s) => `
+              <button
+                type="button"
+                class="torlnk-watch-chip${s.muted ? ' is-muted' : ''}"
+                data-watch-series="${s.id}"
+                data-watch-muted="${s.muted ? '1' : '0'}"
+                title="${s.muted ? 'Alerts muted — click to watch' : 'Watching for new episodes — click to mute'}"
+              >${escapeHtml(s.title)}${s.latestCode ? ` (${escapeHtml(s.latestCode)})` : ''}${s.muted ? ' · muted' : ''}</button>`,
+          )
+          .join('')}`;
+
+      watchedWrap.querySelectorAll('[data-watch-series]').forEach((chip) => {
+        chip.addEventListener('click', async () => {
+          const seriesId = Number(chip.dataset.watchSeries);
+          const nextMuted = chip.dataset.watchMuted !== '1';
+          chip.disabled = true;
+          try {
+            await fetch(`/api/torlnk/alerts/series/${seriesId}/mute`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ muted: nextMuted }),
+            });
+            await refreshTorlnkAlerts();
+          } finally {
+            chip.disabled = false;
+          }
+        });
+      });
+    }
+  }
+}
+
+async function refreshTorlnkAlerts() {
+  try {
+    const res = await fetch('/api/torlnk/alerts');
+    if (!res.ok) return;
+    const data = await res.json();
+    torlnkAlertsState.alerts = data.alerts || [];
+    torlnkAlertsState.series = data.series || [];
+    torlnkAlertsState.newCount = Number(data.newCount) || 0;
+    torlnkAlertsState.missingCount = Number(data.missingCount) || 0;
+    torlnkAlertsState.scan = data.scan || null;
+    renderTorlnkAlerts();
+
+    if (torlnkAlertsState.scan?.running) {
+      if (!torlnkAlertsState.pollTimer) {
+        torlnkAlertsState.pollTimer = setInterval(() => {
+          void refreshTorlnkAlerts();
+        }, 2000);
+      }
+    } else if (torlnkAlertsState.pollTimer) {
+      clearInterval(torlnkAlertsState.pollTimer);
+      torlnkAlertsState.pollTimer = null;
+    }
+  } catch {
+    /* ignore transient alert fetch error */
+  }
+}
+
+el('torlnk-check-alerts-btn')?.addEventListener('click', async () => {
+  const btn = el('torlnk-check-alerts-btn');
+  if (btn) btn.disabled = true;
+  try {
+    await fetch('/api/torlnk/alerts/check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    await refreshTorlnkAlerts();
+  } catch {
+    if (btn) btn.disabled = false;
+  }
+});
+
+el('torlnk-alerts-show-missing')?.addEventListener('change', () => {
+  renderTorlnkAlerts();
+});
+
+// Check alert badge on initial Admin load and every 60s
+void refreshTorlnkAlerts();
+setInterval(() => {
+  void refreshTorlnkAlerts();
+}, 60000);

@@ -47,6 +47,14 @@ import {
   stopManagedTorlnkServe,
   type SafeTorlnkAction,
 } from './services/torlnk.js';
+import {
+  dismissEpisodeAlert,
+  getEpisodeAlertsState,
+  setSeriesAlertMuted,
+  startEpisodeAdvisorScheduler,
+  stopEpisodeAdvisorScheduler,
+  triggerEpisodeAdvisorScan,
+} from './services/episodeAdvisor.js';
 import { ensureMediaFolders } from './services/ensureFolders.js';
 import { getOverview } from './services/systemStatus.js';
 import { DownloadMonitor } from './services/downloadMonitor.js';
@@ -241,6 +249,26 @@ async function main(): Promise<void> {
       } catch (error) {
         return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
       }
+    },
+  );
+  app.get('/api/torlnk/alerts', async () => getEpisodeAlertsState());
+  app.post<{ Body: { seriesId?: number } }>('/api/torlnk/alerts/check', async (request) => {
+    const rawId = request.body?.seriesId;
+    const seriesId = typeof rawId === 'number' && Number.isFinite(rawId) ? rawId : undefined;
+    return triggerEpisodeAdvisorScan({ seriesId, reason: 'manual' });
+  });
+  app.post<{ Params: { id: string } }>('/api/torlnk/alerts/:id/dismiss', async (request, reply) => {
+    const id = Number(request.params.id);
+    if (!Number.isFinite(id)) return reply.code(400).send({ error: 'Invalid alert id' });
+    return { ok: dismissEpisodeAlert(id) };
+  });
+  app.post<{ Params: { seriesId: string }; Body: { muted?: boolean } }>(
+    '/api/torlnk/alerts/series/:seriesId/mute',
+    async (request, reply) => {
+      const seriesId = Number(request.params.seriesId);
+      if (!Number.isFinite(seriesId)) return reply.code(400).send({ error: 'Invalid series id' });
+      setSeriesAlertMuted(seriesId, Boolean(request.body?.muted));
+      return { ok: true };
     },
   );
   app.get('/api/torlnk/downloads', async () => getTorlnkDownloads());
@@ -1004,6 +1032,7 @@ async function main(): Promise<void> {
   const shutdown = async () => {
     monitor.stop();
     autoLibrary.stop();
+    stopEpisodeAdvisorScheduler();
     stopManagedTorlnkServe();
     await app.close();
     process.exit(0);
@@ -1019,6 +1048,8 @@ async function main(): Promise<void> {
   await app.listen({ port: PORT, host: HOST });
   // Non-blocking auto-resume for local torlnk serve (never-seed enforced)
   void ensureTorlnkServe(paths).catch(() => {});
+  // Advisory-only periodic new-episode checker (never auto-downloads)
+  startEpisodeAdvisorScheduler();
   logActivity('info', 'system', 'Newflix Media Manager started', {
     port: PORT,
     host: HOST,
