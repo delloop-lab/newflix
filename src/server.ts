@@ -264,11 +264,12 @@ async function main(): Promise<void> {
     tv: paths.tv,
     downloadWatchFolders: paths.downloadWatchFolders,
     incomingFolder: paths.downloadWatchFolders[0] ?? '',
-    completedFolder: paths.downloadWatchFolders[1] ?? '',
+    completedFolder: paths.downloadWatchFolders[1] ?? paths.downloadWatchFolders[0] ?? '',
     artworkCache: paths.artworkCache,
     subtitlesCache: paths.subtitlesCache,
     temp: paths.temp,
     database: paths.database,
+    projectRoot: getProjectRoot(),
     configFile: getLocalConfigFile(),
   }));
 
@@ -325,7 +326,7 @@ async function main(): Promise<void> {
         initDatabase(paths);
       }
 
-      ensureMediaFolders(paths);
+      const warnings = ensureMediaFolders(paths);
       setSetting('environment', paths.environment);
       setSetting('movies_path', paths.movies);
       setSetting('tv_path', paths.tv);
@@ -341,6 +342,7 @@ async function main(): Promise<void> {
         temp: paths.temp,
         database: paths.database,
         databaseSwitched,
+        warnings,
         downloadWatchFolders: paths.downloadWatchFolders,
       });
 
@@ -348,6 +350,7 @@ async function main(): Promise<void> {
         ok: true,
         savedTo: getLocalConfigFile(),
         databaseSwitched,
+        warnings,
         paths: {
           environment: paths.environment,
           mediaRoot: paths.mediaRoot,
@@ -357,9 +360,10 @@ async function main(): Promise<void> {
           subtitlesCache: paths.subtitlesCache,
           temp: paths.temp,
           database: paths.database,
+          projectRoot: getProjectRoot(),
           downloadWatchFolders: paths.downloadWatchFolders,
           incomingFolder: paths.downloadWatchFolders[0] ?? '',
-          completedFolder: paths.downloadWatchFolders[1] ?? '',
+          completedFolder: paths.downloadWatchFolders[1] ?? paths.downloadWatchFolders[0] ?? '',
         },
       };
     } catch (error) {

@@ -23,27 +23,47 @@ export function getLocalConfigFile(): string {
   return path.join(projectRoot, 'config', 'paths.local.json');
 }
 
-function resolveConfigFile(): string {
+function resolveConfigFile(): { file: string; isLocal: boolean } {
   const local = getLocalConfigFile();
   const main = path.join(projectRoot, 'config', 'paths.json');
-  if (existsSync(local)) return local;
-  return main;
+  if (existsSync(local)) return { file: local, isLocal: true };
+  return { file: main, isLocal: false };
 }
 
 export function getProjectRoot(): string {
   return projectRoot;
 }
 
+/** On Windows, check whether a drive-letter root (like D:\) exists on this PC. */
+function isDriveAvailable(targetPath: string): boolean {
+  if (process.platform !== 'win32') return true;
+  const trimmed = targetPath.trim();
+  const driveMatch = trimmed.match(/^([a-zA-Z]):[\\/]/);
+  if (driveMatch) {
+    return existsSync(`${driveMatch[1]}:\\`);
+  }
+  return true;
+}
+
+function fallbackIfDriveMissing(configured: string, fallback: string): string {
+  return isDriveAvailable(configured) ? configured : fallback;
+}
+
 function normalizePaths(parsed: AppPaths): AppPaths {
+  const uniqueWatch = Array.from(
+    new Set(
+      parsed.downloadWatchFolders
+        .map((folder) => folder.trim())
+        .filter(Boolean)
+        .map((folder) => path.resolve(folder)),
+    ),
+  );
   return {
     ...parsed,
     mediaRoot: path.resolve(parsed.mediaRoot),
     movies: path.resolve(parsed.movies),
     tv: path.resolve(parsed.tv),
-    downloadWatchFolders: parsed.downloadWatchFolders
-      .map((folder) => folder.trim())
-      .filter(Boolean)
-      .map((folder) => path.resolve(folder)),
+    downloadWatchFolders: uniqueWatch.length ? uniqueWatch : [path.resolve(parsed.mediaRoot, 'downloads')],
     artworkCache: path.resolve(parsed.artworkCache),
     subtitlesCache: path.resolve(parsed.subtitlesCache),
     temp: path.resolve(parsed.temp),
@@ -52,13 +72,46 @@ function normalizePaths(parsed: AppPaths): AppPaths {
 }
 
 export function loadPaths(): AppPaths {
-  const configFile = resolveConfigFile();
+  const { file: configFile, isLocal } = resolveConfigFile();
   if (!existsSync(configFile)) {
     throw new Error(`Path config not found: ${configFile}`);
   }
 
   const raw = JSON.parse(readFileSync(configFile, 'utf8')) as unknown;
   const parsed = PathsSchema.parse(raw);
+
+  // When booting from the repo's default config/paths.json on a new PC (e.g. fresh GitHub download),
+  // gracefully fall back to <appFolder>\data\... if the DEV drive (like D:\) does not exist here,
+  // or if database still points to another PC's dev repo folder.
+  if (!isLocal) {
+    const appData = path.join(projectRoot, 'data');
+    const resolvedDb = path.resolve(parsed.database);
+    const pointsToOtherDevRepo =
+      resolvedDb.toLowerCase().startsWith('c:\\projects\\newflix\\') &&
+      projectRoot.toLowerCase() !== 'c:\\projects\\newflix';
+
+    const adjusted: AppPaths = {
+      ...parsed,
+      mediaRoot: fallbackIfDriveMissing(parsed.mediaRoot, appData),
+      movies: fallbackIfDriveMissing(parsed.movies, path.join(appData, 'movies')),
+      tv: fallbackIfDriveMissing(parsed.tv, path.join(appData, 'tv')),
+      downloadWatchFolders: parsed.downloadWatchFolders.map((folder, idx) =>
+        fallbackIfDriveMissing(
+          folder,
+          path.join(appData, 'downloads', idx === 0 ? 'incoming' : 'completed'),
+        ),
+      ),
+      artworkCache: fallbackIfDriveMissing(parsed.artworkCache, path.join(appData, 'library-artwork')),
+      subtitlesCache: fallbackIfDriveMissing(parsed.subtitlesCache, path.join(appData, 'subtitles')),
+      temp: fallbackIfDriveMissing(parsed.temp, path.join(appData, 'temp')),
+      database:
+        pointsToOtherDevRepo || !isDriveAvailable(parsed.database)
+          ? path.join(appData, 'library.sqlite')
+          : parsed.database,
+    };
+    return normalizePaths(adjusted);
+  }
+
   return normalizePaths(parsed);
 }
 

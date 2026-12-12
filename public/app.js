@@ -535,6 +535,7 @@ function renderOpenSubtitles(data) {
 
 let pathsFormLoaded = false;
 let pathsFormDirty = false;
+let detectedProjectRoot = '';
 let fireTvUrlLoaded = false;
 let fireTvUrlDirty = false;
 
@@ -548,6 +549,10 @@ function formatBytes(bytes) {
 
 function renderSettings(data) {
   renderOpenSubtitles(data);
+
+  if (data.pathsConfig?.projectRoot) {
+    detectedProjectRoot = data.pathsConfig.projectRoot;
+  }
 
   if (data.pathsConfig && (!pathsFormLoaded || !pathsFormDirty)) {
     const mediaRootInput = el('path-media-root');
@@ -1628,12 +1633,23 @@ el('fill-from-root-btn')?.addEventListener('click', () => {
   if (el('path-completed')) el('path-completed').value = joinWinPath(root, 'downloads', 'completed');
   if (el('path-movies')) el('path-movies').value = joinWinPath(root, 'movies');
   if (el('path-tv')) el('path-tv').value = joinWinPath(root, 'tv');
-  if (el('path-artwork')) el('path-artwork').value = joinWinPath(root, 'library-artwork');
-  if (el('path-subtitles')) el('path-subtitles').value = joinWinPath(root, 'subtitles');
-  if (el('path-temp')) el('path-temp').value = joinWinPath(root, 'temp');
   pathsFormDirty = true;
   if (status) {
-    status.textContent = `Filled all media subfolders under ${root} — review and click Save & Apply All Folders.`;
+    status.textContent = `Filled Incoming, Completed, Movies, and TV under ${root} — review and click Save & Apply All Folders.`;
+  }
+});
+
+el('fill-app-data-btn')?.addEventListener('click', () => {
+  const status = el('save-paths-status');
+  const appRoot = detectedProjectRoot || 'C:\\Newflix';
+  const dataDir = joinWinPath(appRoot, 'data');
+  if (el('path-artwork')) el('path-artwork').value = joinWinPath(dataDir, 'library-artwork');
+  if (el('path-subtitles')) el('path-subtitles').value = joinWinPath(dataDir, 'subtitles');
+  if (el('path-temp')) el('path-temp').value = joinWinPath(dataDir, 'temp');
+  if (el('path-database')) el('path-database').value = joinWinPath(dataDir, 'library.sqlite');
+  pathsFormDirty = true;
+  if (status) {
+    status.textContent = `Set Artwork, Subtitles, Temp, and Database under ${dataDir} — click Save & Apply All Folders to activate.`;
   }
 });
 
@@ -1705,9 +1721,13 @@ el('paths-form')?.addEventListener('submit', async (event) => {
     if (!response.ok) throw new Error(payload.error || 'Failed to save paths');
     pathsFormDirty = false;
     if (status) {
+      const warnText =
+        Array.isArray(payload.warnings) && payload.warnings.length
+          ? ` Warning: could not auto-create ${payload.warnings.map((w) => `${w.folder} (${w.error})`).join('; ')}.`
+          : '';
       status.textContent = payload.databaseSwitched
-        ? `Saved to ${payload.savedTo}, switched SQLite database, and applied live! Click "Scan all library folders" in Overview to index existing media.`
-        : `Saved to ${payload.savedTo} and applied live!`;
+        ? `Saved to ${payload.savedTo}, switched SQLite database, and applied live! Click "Scan all library folders" in Overview to index existing media.${warnText}`
+        : `Saved to ${payload.savedTo} and applied live!${warnText}`;
     }
     await refresh();
   } catch (error) {
