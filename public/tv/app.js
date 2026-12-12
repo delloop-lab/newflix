@@ -1699,7 +1699,7 @@ function renderNewPopularPage(items, selectedGenre = 'all') {
   const filtered = filterByGenre(items, selectedGenre);
   const featured = pickFeaturedItem(filtered);
   screen.innerHTML = `
-    ${categoryBarMarkup('NEW', collectGenres(items), selectedGenre)}
+    ${categoryBarMarkup('New', collectGenres(items), selectedGenre)}
     ${featured ? renderHero(featured) : items.length ? '<div class="empty">No titles in this genre</div>' : ''}
     <section class="row row-new-releases">
       <div class="row-heading">

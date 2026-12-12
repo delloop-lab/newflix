@@ -636,10 +636,19 @@ code {
 }
 
 .input-action-row {
-  display: grid;
-  grid-template-columns: 1fr auto;
+  display: flex;
   gap: 8px;
   align-items: center;
+}
+
+.input-action-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.input-action-row button {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 input[type="text"],

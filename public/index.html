@@ -219,10 +219,18 @@
           <div class="card">
             <h2>Folder paths (DEV / PROD setup)</h2>
             <p class="muted">
-              Select your <strong>Incoming</strong>, <strong>Completed</strong>, <strong>Movies</strong>, and <strong>TV</strong> folders here.
-              Changes are saved to <code>config/paths.local.json</code> and take effect immediately — no manual JSON editing needed when moving to PROD.
+              Edit <strong>all</strong> storage folders here to point Newflix at any drive, NAS share, or your own PROD layout.
+              Changes are saved to <code>config/paths.local.json</code> (never overwritten by updates) and applied live.
             </p>
             <form id="paths-form" class="paths-form">
+              <div class="form-row">
+                <label for="path-media-root">Media root folder <span class="muted">(optional shortcut for auto-filling subfolders)</span></label>
+                <div class="input-action-row">
+                  <input id="path-media-root" type="text" placeholder="D:\newflix-media or Z:\Media" required />
+                  <button type="button" class="btn-secondary browse-folder-btn" data-target="path-media-root">Browse…</button>
+                  <button type="button" id="fill-from-root-btn" class="btn-secondary" title="Fill all media subfolders under this root">Fill subfolders</button>
+                </div>
+              </div>
               <div class="form-row">
                 <label for="path-incoming">Incoming downloads folder</label>
                 <div class="input-action-row">
@@ -251,6 +259,34 @@
                   <button type="button" class="btn-secondary browse-folder-btn" data-target="path-tv">Browse…</button>
                 </div>
               </div>
+              <div class="form-row">
+                <label for="path-artwork">Artwork cache folder <span class="muted">(posters, backdrops, profile photos)</span></label>
+                <div class="input-action-row">
+                  <input id="path-artwork" type="text" placeholder="D:\newflix-media\library-artwork" required />
+                  <button type="button" class="btn-secondary browse-folder-btn" data-target="path-artwork">Browse…</button>
+                </div>
+              </div>
+              <div class="form-row">
+                <label for="path-subtitles">Subtitles cache folder</label>
+                <div class="input-action-row">
+                  <input id="path-subtitles" type="text" placeholder="D:\newflix-media\subtitles" required />
+                  <button type="button" class="btn-secondary browse-folder-btn" data-target="path-subtitles">Browse…</button>
+                </div>
+              </div>
+              <div class="form-row">
+                <label for="path-temp">Temp working folder</label>
+                <div class="input-action-row">
+                  <input id="path-temp" type="text" placeholder="D:\newflix-media\temp" required />
+                  <button type="button" class="btn-secondary browse-folder-btn" data-target="path-temp">Browse…</button>
+                </div>
+              </div>
+              <div class="form-row">
+                <label for="path-database">Database file path <span class="muted">(SQLite file — pick a folder to use <code>library.sqlite</code> inside it)</span></label>
+                <div class="input-action-row">
+                  <input id="path-database" type="text" placeholder="C:\Newflix\data\library.sqlite" required />
+                  <button type="button" class="btn-secondary browse-folder-btn" data-target="path-database" data-file-mode="sqlite">Browse folder…</button>
+                </div>
+              </div>
               <div class="form-row form-row-inline">
                 <div class="form-field">
                   <label for="path-environment">Environment</label>
@@ -260,7 +296,7 @@
                   </select>
                 </div>
                 <div class="form-field form-field-btn">
-                  <button id="save-paths-btn" type="submit">Save &amp; Apply Folders</button>
+                  <button id="save-paths-btn" type="submit">Save &amp; Apply All Folders</button>
                 </div>
               </div>
               <div id="save-paths-status" class="muted form-hint"></div>

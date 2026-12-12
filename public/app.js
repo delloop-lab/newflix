@@ -550,15 +550,25 @@ function renderSettings(data) {
   renderOpenSubtitles(data);
 
   if (data.pathsConfig && (!pathsFormLoaded || !pathsFormDirty)) {
+    const mediaRootInput = el('path-media-root');
     const incomingInput = el('path-incoming');
     const completedInput = el('path-completed');
     const moviesInput = el('path-movies');
     const tvInput = el('path-tv');
+    const artworkInput = el('path-artwork');
+    const subtitlesInput = el('path-subtitles');
+    const tempInput = el('path-temp');
+    const databaseInput = el('path-database');
     const envSelect = el('path-environment');
+    if (mediaRootInput) mediaRootInput.value = data.pathsConfig.mediaRoot || '';
     if (incomingInput) incomingInput.value = data.pathsConfig.incomingFolder || '';
     if (completedInput) completedInput.value = data.pathsConfig.completedFolder || '';
     if (moviesInput) moviesInput.value = data.pathsConfig.movies || '';
     if (tvInput) tvInput.value = data.pathsConfig.tv || '';
+    if (artworkInput) artworkInput.value = data.pathsConfig.artworkCache || '';
+    if (subtitlesInput) subtitlesInput.value = data.pathsConfig.subtitlesCache || '';
+    if (tempInput) tempInput.value = data.pathsConfig.temp || '';
+    if (databaseInput) databaseInput.value = data.pathsConfig.database || '';
     if (envSelect) envSelect.value = data.pathsConfig.environment === 'production' ? 'production' : 'development';
     pathsFormLoaded = true;
   }
@@ -1581,7 +1591,18 @@ el('env-form')?.addEventListener('submit', async (event) => {
   }
 });
 
-['path-incoming', 'path-completed', 'path-movies', 'path-tv', 'path-environment'].forEach((id) => {
+[
+  'path-media-root',
+  'path-incoming',
+  'path-completed',
+  'path-movies',
+  'path-tv',
+  'path-artwork',
+  'path-subtitles',
+  'path-temp',
+  'path-database',
+  'path-environment',
+].forEach((id) => {
   el(id)?.addEventListener('input', () => {
     pathsFormDirty = true;
   });
@@ -1590,25 +1611,62 @@ el('env-form')?.addEventListener('submit', async (event) => {
   });
 });
 
+function joinWinPath(base, ...parts) {
+  const cleanBase = String(base || '').trim().replace(/[\\/]+$/, '');
+  const sep = cleanBase.includes('/') && !cleanBase.includes('\\') ? '/' : '\\';
+  return [cleanBase, ...parts.map((p) => String(p).replace(/^[\\/]+|[\\/]+$/g, ''))].join(sep);
+}
+
+el('fill-from-root-btn')?.addEventListener('click', () => {
+  const root = el('path-media-root')?.value?.trim() || '';
+  const status = el('save-paths-status');
+  if (!root) {
+    if (status) status.textContent = 'Enter or browse a Media root folder first.';
+    return;
+  }
+  if (el('path-incoming')) el('path-incoming').value = joinWinPath(root, 'downloads', 'incoming');
+  if (el('path-completed')) el('path-completed').value = joinWinPath(root, 'downloads', 'completed');
+  if (el('path-movies')) el('path-movies').value = joinWinPath(root, 'movies');
+  if (el('path-tv')) el('path-tv').value = joinWinPath(root, 'tv');
+  if (el('path-artwork')) el('path-artwork').value = joinWinPath(root, 'library-artwork');
+  if (el('path-subtitles')) el('path-subtitles').value = joinWinPath(root, 'subtitles');
+  if (el('path-temp')) el('path-temp').value = joinWinPath(root, 'temp');
+  pathsFormDirty = true;
+  if (status) {
+    status.textContent = `Filled all media subfolders under ${root} — review and click Save & Apply All Folders.`;
+  }
+});
+
 document.querySelectorAll('.browse-folder-btn').forEach((btn) => {
   btn.addEventListener('click', async () => {
     const targetId = btn.dataset.target;
+    const isSqliteMode = btn.dataset.fileMode === 'sqlite';
     const input = targetId ? el(targetId) : null;
     const status = el('save-paths-status');
     btn.disabled = true;
     if (status) status.textContent = 'Opening folder picker on this PC…';
+    let initialDir = input?.value?.trim() || '';
+    let dbFileName = 'library.sqlite';
+    if (isSqliteMode && initialDir) {
+      const match = initialDir.match(/^(.*)[\\/]([^\\/]+\.(?:sqlite|sqlite3|db))$/i);
+      if (match) {
+        initialDir = match[1];
+        dbFileName = match[2];
+      }
+    }
     try {
       const response = await fetch('/api/system/browse-folder', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ initialDir: input?.value?.trim() || '' }),
+        body: JSON.stringify({ initialDir }),
       });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || 'Folder picker failed');
       if (payload.path && input) {
-        input.value = payload.path;
+        const nextVal = isSqliteMode ? joinWinPath(payload.path, dbFileName) : payload.path;
+        input.value = nextVal;
         pathsFormDirty = true;
-        if (status) status.textContent = `Selected: ${payload.path} (click Save & Apply Folders to activate)`;
+        if (status) status.textContent = `Selected: ${nextVal} (click Save & Apply All Folders to activate)`;
       } else if (status) {
         status.textContent = 'Folder selection cancelled.';
       }
@@ -1625,23 +1683,32 @@ el('paths-form')?.addEventListener('submit', async (event) => {
   const status = el('save-paths-status');
   const btn = el('save-paths-btn');
   if (btn) btn.disabled = true;
-  if (status) status.textContent = 'Saving folders and restarting download watcher…';
+  if (status) status.textContent = 'Saving all folders and applying live…';
   try {
     const response = await fetch('/api/paths', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        mediaRoot: el('path-media-root')?.value?.trim(),
         incomingFolder: el('path-incoming')?.value?.trim(),
         completedFolder: el('path-completed')?.value?.trim(),
         movies: el('path-movies')?.value?.trim(),
         tv: el('path-tv')?.value?.trim(),
+        artworkCache: el('path-artwork')?.value?.trim(),
+        subtitlesCache: el('path-subtitles')?.value?.trim(),
+        temp: el('path-temp')?.value?.trim(),
+        database: el('path-database')?.value?.trim(),
         environment: el('path-environment')?.value || 'development',
       }),
     });
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || 'Failed to save paths');
     pathsFormDirty = false;
-    if (status) status.textContent = `Saved to ${payload.savedTo} and applied live!`;
+    if (status) {
+      status.textContent = payload.databaseSwitched
+        ? `Saved to ${payload.savedTo}, switched SQLite database, and applied live! Click "Scan all library folders" in Overview to index existing media.`
+        : `Saved to ${payload.savedTo} and applied live!`;
+    }
     await refresh();
   } catch (error) {
     if (status) status.textContent = error instanceof Error ? error.message : String(error);

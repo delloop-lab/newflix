@@ -17,6 +17,15 @@ export function initDatabase(paths: AppPaths): Database.Database {
   const dir = path.dirname(paths.database);
   mkdirSync(dir, { recursive: true });
 
+  if (db) {
+    try {
+      db.close();
+    } catch {
+      /* ignore close errors when switching database files */
+    }
+    db = null;
+  }
+
   db = new Database(paths.database);
   db.pragma('foreign_keys = ON');
   db.pragma('journal_mode = WAL');

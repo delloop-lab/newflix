@@ -96,10 +96,33 @@ async function main(): Promise<void> {
     prefix: '/',
   });
 
-  await app.register(fastifyStatic, {
-    root: paths.artworkCache,
-    prefix: '/artwork/',
-    decorateReply: false,
+  const artworkMimeTypes: Record<string, string> = {
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.png': 'image/png',
+    '.webp': 'image/webp',
+    '.gif': 'image/gif',
+    '.svg': 'image/svg+xml',
+  };
+
+  // Serve artwork dynamically from current paths.artworkCache so folder edits apply live without restart.
+  app.get<{ Params: { file: string } }>('/artwork/:file', async (request, reply) => {
+    const safeName = path.basename(request.params.file || '');
+    if (!safeName || safeName === '.' || safeName === '..') {
+      return reply.code(400).send({ error: 'Invalid artwork filename' });
+    }
+    const fullPath = path.join(paths.artworkCache, safeName);
+    if (!existsSync(fullPath)) {
+      return reply.code(404).send({ error: 'Artwork not found' });
+    }
+    const stat = statSync(fullPath);
+    if (!stat.isFile()) {
+      return reply.code(404).send({ error: 'Artwork not found' });
+    }
+    const ext = path.extname(safeName).toLowerCase();
+    reply.header('Content-Type', artworkMimeTypes[ext] || 'application/octet-stream');
+    reply.header('Cache-Control', 'public, max-age=86400');
+    return reply.send(createReadStream(fullPath));
   });
 
   app.get('/api/health', async () => ({ ok: true, service: 'newflix-manager' }));
@@ -252,10 +275,15 @@ async function main(): Promise<void> {
   app.put<{
     Body: {
       environment?: string;
+      mediaRoot?: string;
       incomingFolder?: string;
       completedFolder?: string;
       movies?: string;
       tv?: string;
+      artworkCache?: string;
+      subtitlesCache?: string;
+      temp?: string;
+      database?: string;
       downloadWatchFolders?: string[];
     };
   }>('/api/paths', async (request, reply) => {
@@ -272,12 +300,30 @@ async function main(): Promise<void> {
         return reply.code(400).send({ error: 'At least one download watch folder (incoming or completed) is required' });
       }
 
+      const previousDatabase = paths.database;
+      let nextDatabase = (body.database ?? paths.database).trim() || paths.database;
+      // If the user selected or typed a folder path instead of a .sqlite/.db file, append library.sqlite.
+      const dbExt = path.extname(nextDatabase).toLowerCase();
+      if (!dbExt || (existsSync(nextDatabase) && statSync(nextDatabase).isDirectory())) {
+        nextDatabase = path.join(nextDatabase, 'library.sqlite');
+      }
+
       saveLocalPaths(paths, {
         environment: body.environment?.trim() || paths.environment,
+        mediaRoot: body.mediaRoot?.trim() || paths.mediaRoot,
         movies: body.movies?.trim() || paths.movies,
         tv: body.tv?.trim() || paths.tv,
+        artworkCache: body.artworkCache?.trim() || paths.artworkCache,
+        subtitlesCache: body.subtitlesCache?.trim() || paths.subtitlesCache,
+        temp: body.temp?.trim() || paths.temp,
+        database: nextDatabase,
         downloadWatchFolders: watchFolders,
       });
+
+      const databaseSwitched = path.resolve(previousDatabase) !== path.resolve(paths.database);
+      if (databaseSwitched) {
+        initDatabase(paths);
+      }
 
       ensureMediaFolders(paths);
       setSetting('environment', paths.environment);
@@ -287,18 +333,30 @@ async function main(): Promise<void> {
 
       logActivity('info', 'settings', 'Updated folder paths from Admin and restarted download monitor', {
         environment: paths.environment,
+        mediaRoot: paths.mediaRoot,
         movies: paths.movies,
         tv: paths.tv,
+        artworkCache: paths.artworkCache,
+        subtitlesCache: paths.subtitlesCache,
+        temp: paths.temp,
+        database: paths.database,
+        databaseSwitched,
         downloadWatchFolders: paths.downloadWatchFolders,
       });
 
       return {
         ok: true,
         savedTo: getLocalConfigFile(),
+        databaseSwitched,
         paths: {
           environment: paths.environment,
+          mediaRoot: paths.mediaRoot,
           movies: paths.movies,
           tv: paths.tv,
+          artworkCache: paths.artworkCache,
+          subtitlesCache: paths.subtitlesCache,
+          temp: paths.temp,
+          database: paths.database,
           downloadWatchFolders: paths.downloadWatchFolders,
           incomingFolder: paths.downloadWatchFolders[0] ?? '',
           completedFolder: paths.downloadWatchFolders[1] ?? '',
