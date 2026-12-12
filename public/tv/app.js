@@ -629,11 +629,16 @@ function playFromStartButton(attrs = '') {
     </button>`;
 }
 
-function landscapeCard(item, { showNewBadge = false } = {}) {
+function landscapeCard(item) {
   const title = displayTitle(item.title);
   const artUrl = item.backdropUrl || item.posterUrl || '';
-  const showRecent = showNewBadge || item.isNew;
   const resume = resumeLabel(item);
+  const meta = [
+    item.year,
+    item.runtimeMinutes ? `${item.runtimeMinutes} min` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
   return `
     <button
       class="billboard ${item.watched ? 'is-watched' : ''}"
@@ -650,16 +655,18 @@ function landscapeCard(item, { showNewBadge = false } = {}) {
         }
         <div class="billboard-shade"></div>
         ${item.watched ? '<span class="billboard-watched">Watched</span>' : ''}
-        ${showRecent && !item.watched ? '<span class="billboard-badge">Recently Added</span>' : ''}
         ${resume ? `<span class="billboard-resume">${escapeHtml(resume)}</span>` : ''}
-        <div class="billboard-title ${showRecent && !item.watched ? 'has-badge' : ''}">${escapeHtml(title)}</div>
+        <div class="billboard-copy">
+          <div class="billboard-title">${escapeHtml(title)}</div>
+          ${meta ? `<div class="billboard-meta">${escapeHtml(meta)}</div>` : ''}
+        </div>
       </div>
     </button>`;
 }
 
 function posterButton(item, { showNewBadge = false, layout = 'poster' } = {}) {
   if (layout === 'landscape' || item.cardStyle === 'landscape') {
-    return landscapeCard(item, { showNewBadge });
+    return landscapeCard(item);
   }
 
   const title = displayTitle(item.title);
@@ -679,13 +686,18 @@ function posterButton(item, { showNewBadge = false, layout = 'poster' } = {}) {
     : [subtitle, resume].filter(Boolean).join(' · ');
   const percent = Math.max(0, Math.min(100, Math.round(Number(item.progressPercent) || 0)));
   const badgeText = isStopped ? 'STOPPED' : item.status === 'finalizing' ? 'Almost ready' : 'Downloading';
+  // Keep badges low-clutter: reserve corner highlight for standout NEW EPISODE, WATCHED, or active downloads.
+  const showEpisodeBadge = !downloading && !item.watched && item.type === 'series' && Boolean(item.isNew);
+  const showExplicitNew = !downloading && !item.watched && showNewBadge && Boolean(item.isNew) && item.type !== 'series';
   const badge = downloading
     ? `<span class="poster-download-badge ${isStopped ? 'is-stopped' : ''}">${badgeText}</span>`
     : item.watched
       ? `<span class="poster-watched-badge">Watched</span>`
-      : showNewBadge || item.isNew
-        ? `<span class="poster-new-badge">${item.type === 'series' ? 'New episode' : 'New'}</span>`
-        : '';
+      : showEpisodeBadge
+        ? `<span class="poster-new-badge">New episode</span>`
+        : showExplicitNew
+          ? `<span class="poster-new-badge">New</span>`
+          : '';
   const progress = downloading
     ? `<div class="poster-download-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}" aria-label="${isStopped ? `Download stopped at ${percent} percent` : `Download ${percent} percent`}">
          <div class="poster-download-bar-track">
@@ -703,24 +715,24 @@ function posterButton(item, { showNewBadge = false, layout = 'poster' } = {}) {
           ${posterMarkup(item)}
           ${progress}
         </div>
-        <div class="poster-caption">
-          ${escapeHtml(title)}
-          <span>${escapeHtml(captionExtra)}</span>
-        </div>
-      </button>`;
-  }
+                <div class="poster-caption">
+                  <strong class="poster-caption-title">${escapeHtml(title)}</strong>
+                  <span>${escapeHtml(captionExtra)}</span>
+                </div>
+              </button>`;
+          }
 
-  return `
-    <button class="poster ${item.watched ? 'is-watched' : ''}" type="button" data-open-type="${escapeHtml(item.type)}" data-open-id="${item.id}" tabindex="0">
-      <div class="poster-frame">
-        ${badge}
-        ${posterMarkup(item)}
-      </div>
-      <div class="poster-caption">
-        ${escapeHtml(title)}
-        <span>${escapeHtml(captionExtra)}</span>
-      </div>
-    </button>`;
+          return `
+            <button class="poster ${item.watched ? 'is-watched' : ''}" type="button" data-open-type="${escapeHtml(item.type)}" data-open-id="${item.id}" tabindex="0">
+              <div class="poster-frame">
+                ${badge}
+                ${posterMarkup(item)}
+              </div>
+              <div class="poster-caption">
+                <strong class="poster-caption-title">${escapeHtml(title)}</strong>
+                <span>${escapeHtml(captionExtra)}</span>
+              </div>
+            </button>`;
 }
 
 function categoryBarMarkup(title, genres, selectedGenre = 'all') {
@@ -1142,7 +1154,7 @@ function renderRows(rows) {
               ? row.items
                   .map((item) =>
                     posterButton(item, {
-                      showNewBadge: isNewRow || (isLandscape && item.isNew),
+                      showNewBadge: false,
                       layout: isLandscape ? 'landscape' : 'poster',
                     }),
                   )
@@ -1621,7 +1633,6 @@ async function appendLatestTrailersRowToHome() {
     section.innerHTML = `
       <div class="row-heading">
         <h2 class="row-title">Latest Trailers</h2>
-        <span class="row-pill">Top ${items.length} from TMDB</span>
       </div>
       <div class="rail rail-trailers">
         ${items.map((item, idx) => trailerCardHtml(item, idx)).join('')}
@@ -1714,7 +1725,6 @@ async function showLatestTrailers() {
       <section class="row row-latest-trailers">
         <div class="row-heading">
           <h2 class="row-title">All Latest Trailers</h2>
-          <span class="row-pill">Latest ${items.length} from TMDB</span>
         </div>
         <div class="trailer-grid">
           ${items.map((item, idx) => trailerCardHtml(item, idx)).join('')}
@@ -1910,10 +1920,17 @@ async function showMovie(id) {
   const resume = resumeLabel(movie);
   const playText = resume || 'Play';
   const extra = movie.extra || {};
+  const mediaInfo = movie.mediaInfo || null;
 
   const badges = [];
   if (extra.certification) {
     badges.push(`<span class="detail-badge detail-badge--cert">${escapeHtml(extra.certification)}</span>`);
+  }
+  if (mediaInfo?.resolution) {
+    badges.push(`<span class="detail-badge">${escapeHtml(mediaInfo.resolution)}${mediaInfo.hdr ? ' HDR' : ''}</span>`);
+  }
+  if (mediaInfo?.primaryAudio) {
+    badges.push(`<span class="detail-badge">${escapeHtml(mediaInfo.primaryAudio)}</span>`);
   }
   if (extra.imdbRating) {
     const votes = extra.imdbVotes ? ` (${extra.imdbVotes})` : '';
@@ -1929,9 +1946,6 @@ async function showMovie(id) {
   }
   if (extra.metacritic) {
     badges.push(`<span class="detail-badge">Metacritic ${escapeHtml(extra.metacritic)}</span>`);
-  }
-  if (extra.imdbId && !extra.imdbRating) {
-    badges.push(`<span class="detail-badge detail-badge--imdb">IMDb ${escapeHtml(extra.imdbId)}</span>`);
   }
 
   const facts = [];
@@ -1950,7 +1964,16 @@ async function showMovie(id) {
   if (extra.languages?.length) {
     facts.push({ label: 'Language', value: extra.languages.join(', ') });
   }
+  if (mediaInfo?.audioTracks?.length) {
+    const trackText =
+      mediaInfo.audioTracks.length > 1
+        ? `${mediaInfo.audioTracks.length} tracks: ${mediaInfo.audioTracks.map((t) => t.label).join(' / ')}`
+        : mediaInfo.audioTracks[0].label;
+    facts.push({ label: 'Audio', value: trackText });
+  }
   const fileBits = [
+    mediaInfo?.resolution ? `${mediaInfo.resolution}${mediaInfo.hdr ? ' HDR' : ''}` : null,
+    mediaInfo?.videoCodec || null,
     movie.container ? String(movie.container).toUpperCase() : null,
     formatFileSize(movie.fileSize),
     preferredSub ? `Subtitles: ${preferredSub.label}` : 'Subtitles: on first play',

@@ -20,6 +20,7 @@ import {
 import { applyGitHubUpdate, checkForGitHubUpdate } from './services/selfUpdate.js';
 import { getLatestTrailers, getTrailersForMedia } from './services/trailers.js';
 import { getRichMovieInfo } from './services/tmdb.js';
+import { probeDetailedMediaInfo } from './services/mediaCompat.js';
 import {
   deleteMovie,
   deleteSeries,
@@ -657,8 +658,11 @@ async function main(): Promise<void> {
     getTvMovies(request.query.sort === 'recent' ? 'recent' : 'alpha', paths, reqProfileId(request)),
   );
   app.get<{ Params: { id: string } }>('/api/tv/movies/:id', async (request, reply) => {
-    const movie = getTvMovie(Number(request.params.id), reqProfileId(request));
+    const movieId = Number(request.params.id);
+    const movie = getTvMovie(movieId, reqProfileId(request));
     if (!movie) return reply.code(404).send({ error: 'Movie not found' });
+    const filePath = getMovieFilePath(movieId);
+    const mediaInfo = filePath ? probeDetailedMediaInfo(filePath) : null;
     let extra = null;
     if (movie.tmdbId) {
       extra = await Promise.race([
@@ -666,7 +670,7 @@ async function main(): Promise<void> {
         new Promise<null>((resolve) => setTimeout(() => resolve(null), 2600)),
       ]);
     }
-    return { ...movie, extra };
+    return { ...movie, mediaInfo, extra };
   });
   app.post<{ Params: { id: string }; Body: { positionSeconds?: number; durationSeconds?: number } }>(
     '/api/tv/movies/:id/progress',

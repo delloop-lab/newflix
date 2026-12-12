@@ -56,7 +56,7 @@ function artworkUrl(artworkPath: string | null | undefined): string | null {
   return `/artwork/${encodeURIComponent(path.basename(artworkPath))}`;
 }
 
-function isFresh(dateAdded: string | null | undefined, withinDays = 14): boolean {
+function isFresh(dateAdded: string | null | undefined, withinDays = 7): boolean {
   if (!dateAdded) return false;
   const added = Date.parse(dateAdded.replace(' ', 'T') + 'Z');
   if (Number.isNaN(added)) return false;
@@ -281,7 +281,7 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
       return bTime - aTime;
     })
     .slice(0, 24)
-    .map((item) => ({ ...item, isNew: true }));
+    .map((item) => ({ ...item, isNew: isFresh(item.dateAdded, 7) }));
 
   const movies = (
     db

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { logActivity } from '../db/database.js';
@@ -11,6 +11,23 @@ export type StreamProbe = {
   audioCodec: string | null;
   hasSubtitles: boolean;
   durationSeconds: number | null;
+};
+
+export type DetailedAudioTrack = {
+  codec: string;
+  channels: string | null;
+  language: string | null;
+  title: string | null;
+  label: string;
+};
+
+export type DetailedMediaInfo = {
+  resolution: string | null;
+  videoCodec: string | null;
+  hdr: boolean;
+  primaryAudio: string | null;
+  audioTracks: DetailedAudioTrack[];
+  subtitleTrackCount: number;
 };
 
 function runFfprobeJson(filePath: string): Record<string, unknown> | null {
@@ -46,6 +63,168 @@ export function isBrowserPlayableCodecs(probe: StreamProbe): boolean {
   const videoOk = Boolean(probe.videoCodec && BROWSER_VIDEO.has(probe.videoCodec.toLowerCase()));
   const audioOk = Boolean(probe.audioCodec && BROWSER_AUDIO.has(probe.audioCodec.toLowerCase()));
   return videoOk && audioOk;
+}
+
+const detailedProbeCache = new Map<string, { mtimeMs: number; info: DetailedMediaInfo }>();
+
+function friendlyVideoCodec(raw?: string): string | null {
+  const c = (raw || '').toLowerCase();
+  if (!c) return null;
+  if (c === 'h264' || c === 'avc1') return 'H.264';
+  if (c === 'hevc' || c === 'h265' || c === 'hev1' || c === 'hvc1') return 'HEVC';
+  if (c === 'av1') return 'AV1';
+  if (c === 'vp9') return 'VP9';
+  if (c === 'mpeg4' || c === 'xvid') return 'MPEG-4';
+  return c.toUpperCase();
+}
+
+function friendlyResolution(width?: number, height?: number): string | null {
+  const w = Number(width) || 0;
+  const h = Number(height) || 0;
+  if (w >= 3600 || h >= 2000) return '4K UHD';
+  if (w >= 1800 || h >= 1000) return '1080p';
+  if (w >= 1200 || h >= 680) return '720p';
+  if (w > 0 || h > 0) return 'SD';
+  return null;
+}
+
+function friendlyAudioCodec(raw?: string, profile?: string, title?: string): string {
+  const c = (raw || '').toLowerCase();
+  const p = (profile || '').toLowerCase();
+  const t = (title || '').toLowerCase();
+  const isAtmos = p.includes('atmos') || t.includes('atmos');
+  if (c === 'truehd') return isAtmos ? 'Dolby TrueHD Atmos' : 'Dolby TrueHD';
+  if (c === 'eac3') return isAtmos ? 'Dolby Digital Plus Atmos' : 'Dolby Digital Plus';
+  if (c === 'ac3') return 'Dolby Digital';
+  if (c === 'dts') {
+    if (p.includes('dts:x') || t.includes('dts:x')) return 'DTS:X';
+    if (p.includes('ma') || p.includes('hd')) return 'DTS-HD MA';
+    return 'DTS';
+  }
+  if (c === 'aac') return 'AAC';
+  if (c === 'flac') return 'FLAC';
+  if (c === 'opus') return 'Opus';
+  if (c === 'mp3') return 'MP3';
+  if (c.startsWith('pcm')) return 'PCM';
+  return c ? c.toUpperCase() : 'Audio';
+}
+
+function friendlyChannels(channels?: number, layout?: string): string | null {
+  const l = (layout || '').toLowerCase();
+  if (l.includes('7.1')) return '7.1';
+  if (l.includes('5.1')) return '5.1';
+  if (l.includes('2.1')) return '2.1';
+  if (l === 'stereo') return 'Stereo';
+  if (l === 'mono') return 'Mono';
+  if (channels === 8) return '7.1';
+  if (channels === 6) return '5.1';
+  if (channels === 2) return 'Stereo';
+  if (channels === 1) return 'Mono';
+  return channels ? `${channels}ch` : null;
+}
+
+const LANG_NAMES: Record<string, string> = {
+  eng: 'English', en: 'English',
+  spa: 'Spanish', es: 'Spanish',
+  fra: 'French', fre: 'French', fr: 'French',
+  deu: 'German', ger: 'German', de: 'German',
+  ita: 'Italian', it: 'Italian',
+  jpn: 'Japanese', ja: 'Japanese',
+  kor: 'Korean', ko: 'Korean',
+  zho: 'Chinese', chi: 'Chinese', zh: 'Chinese',
+  por: 'Portuguese', pt: 'Portuguese',
+  rus: 'Russian', ru: 'Russian',
+  hin: 'Hindi', hi: 'Hindi',
+  nld: 'Dutch', dut: 'Dutch', nl: 'Dutch',
+  pol: 'Polish', pl: 'Polish',
+  swe: 'Swedish', sv: 'Swedish',
+};
+
+function friendlyLang(raw?: string): string | null {
+  const code = (raw || '').trim().toLowerCase();
+  if (!code || code === 'und' || code === 'unk') return null;
+  return LANG_NAMES[code] || code.toUpperCase();
+}
+
+export function probeDetailedMediaInfo(filePath: string): DetailedMediaInfo | null {
+  if (!filePath || !existsSync(filePath)) return null;
+  let mtimeMs = 0;
+  try {
+    mtimeMs = statSync(filePath).mtimeMs;
+  } catch {
+    return null;
+  }
+  const cached = detailedProbeCache.get(filePath);
+  if (cached && cached.mtimeMs === mtimeMs) {
+    return cached.info;
+  }
+
+  const result = spawnSync(
+    'ffprobe',
+    [
+      '-v', 'error',
+      '-show_entries',
+      'stream=codec_type,codec_name,profile,width,height,channels,channel_layout,color_transfer:stream_tags=language,title',
+      '-of', 'json',
+      filePath,
+    ],
+    { encoding: 'utf8', windowsHide: true, timeout: 2500 },
+  );
+  if (result.status !== 0 || !result.stdout) return null;
+
+  try {
+    const parsed = JSON.parse(result.stdout) as {
+      streams?: Array<{
+        codec_type?: string;
+        codec_name?: string;
+        profile?: string;
+        width?: number;
+        height?: number;
+        channels?: number;
+        channel_layout?: string;
+        color_transfer?: string;
+        tags?: { language?: string; title?: string };
+      }>;
+    };
+    const streams = parsed.streams ?? [];
+    const video = streams.find((s) => s.codec_type === 'video');
+    const audioStreams = streams.filter((s) => s.codec_type === 'audio');
+    const subtitleTrackCount = streams.filter((s) => s.codec_type === 'subtitle').length;
+
+    const colorTransfer = (video?.color_transfer || '').toLowerCase();
+    const hdr = colorTransfer === 'smpte2084' || colorTransfer === 'arib-std-b67';
+
+    const audioTracks: DetailedAudioTrack[] = audioStreams.map((a) => {
+      const codec = friendlyAudioCodec(a.codec_name, a.profile, a.tags?.title);
+      const channels = friendlyChannels(a.channels, a.channel_layout);
+      const language = friendlyLang(a.tags?.language);
+      const title = (a.tags?.title || '').trim() || null;
+      const parts = [language, [codec, channels].filter(Boolean).join(' ')].filter(Boolean);
+      const label = title && !parts.join(' ').toLowerCase().includes(title.toLowerCase()) && title.length <= 32
+        ? `${parts.join(' · ')} (${title})`
+        : parts.join(' · ');
+      return { codec, channels, language, title, label: label || codec };
+    });
+
+    const firstAudio = audioTracks[0];
+    const primaryAudio = firstAudio
+      ? [firstAudio.codec, firstAudio.channels].filter(Boolean).join(' ')
+      : null;
+
+    const info: DetailedMediaInfo = {
+      resolution: friendlyResolution(video?.width, video?.height),
+      videoCodec: friendlyVideoCodec(video?.codec_name),
+      hdr,
+      primaryAudio,
+      audioTracks,
+      subtitleTrackCount,
+    };
+
+    detailedProbeCache.set(filePath, { mtimeMs, info });
+    return info;
+  } catch {
+    return null;
+  }
 }
 
 export function browserSidecarPath(filePath: string): string {
