@@ -19,6 +19,10 @@ const panelMeta = {
     title: 'Download Monitoring',
     subtitle: 'Live download progress and watched folders',
   },
+  torlnk: {
+    title: 'Find & Download',
+    subtitle: 'Headless torrent search via torlnk with automatic never-seed enforcement',
+  },
   firetv: {
     title: 'Fire TV',
     subtitle: 'Manage Fire Sticks, push APK updates, and auto-configure PROD server URL',
@@ -2312,3 +2316,363 @@ setInterval(() => {
     /* keep last good view if refresh fails briefly */
   });
 }, 8000);
+
+// ── torlnk Headless Search & Never-Seed Download Panel ─────────────────────
+const torlnkState = {
+  results: [],
+  selectedKeys: new Set(),
+  queuedKeys: new Set(),
+  queueTimer: null,
+};
+
+function torlnkRowKey(item, idx) {
+  return item.infoHash || item.magnet || item.link || `row-${idx}`;
+}
+
+function formatTorlnkBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n <= 0) return '—';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let val = n;
+  let u = 0;
+  while (val >= 1024 && u < units.length - 1) {
+    val /= 1024;
+    u += 1;
+  }
+  return `${val >= 10 || u < 2 ? val.toFixed(0) : val.toFixed(1)} ${units[u]}`;
+}
+
+function formatTorlnkSpeed(bps) {
+  const n = Number(bps) || 0;
+  if (n <= 0) return '';
+  return `${formatTorlnkBytes(n)}/s`;
+}
+
+function syncTorlnkBulkBar() {
+  const bar = el('torlnk-bulk-bar');
+  const count = el('torlnk-selected-count');
+  const n = torlnkState.selectedKeys.size;
+  if (bar) bar.hidden = n === 0;
+  if (count) count.textContent = `${n} selected`;
+}
+
+async function refreshTorlnkStatus() {
+  const line = el('torlnk-status-line');
+  const startBtn = el('torlnk-start-btn');
+  const sub = el('torlnk-queue-sub');
+  try {
+    const res = await fetch('/api/torlnk/status');
+    if (!res.ok) return;
+    const st = await res.json();
+    if (!st.installed) {
+      if (line) line.textContent = 'torlnk is not installed yet (run npm install torlnk).';
+      if (startBtn) startBtn.hidden = true;
+      return;
+    }
+    const ver = st.version ? `v${st.version}` : '';
+    if (st.serving) {
+      if (line) line.textContent = `torlnk ${ver} · serve online (${st.apiUrl}) · Never seed enforced`;
+      if (startBtn) startBtn.hidden = true;
+    } else {
+      if (line) line.textContent = `torlnk ${ver} · serve idle (auto-starts on first download) · Never seed enforced`;
+      if (startBtn) startBtn.hidden = false;
+    }
+    if (sub && st.downloadDir) {
+      sub.textContent = `Saves to ${st.downloadDir} · stops seeding & releases files automatically at 100%.`;
+    }
+  } catch {
+    /* ignore transient errors */
+  }
+}
+
+function renderTorlnkResults() {
+  const wrap = el('torlnk-results');
+  if (!wrap) return;
+  const rows = torlnkState.results;
+  if (!rows.length) {
+    wrap.innerHTML = '<div class="empty">No results found. Try a broader title or switch category to All.</div>';
+    syncTorlnkBulkBar();
+    return;
+  }
+
+  wrap.innerHTML = `
+    <table class="torlnk-table">
+      <thead>
+        <tr>
+          <th style="width:32px;"></th>
+          <th>Title</th>
+          <th>Source</th>
+          <th>Size</th>
+          <th>Seeders</th>
+          <th style="width:120px;"></th>
+        </tr>
+      </thead>
+      <tbody>
+        ${rows
+          .map((item, idx) => {
+            const key = torlnkRowKey(item, idx);
+            const checked = torlnkState.selectedKeys.has(key);
+            const queued = torlnkState.queuedKeys.has(key);
+            const seedClass =
+              item.seeders >= 10
+                ? 'torlnk-seeders-high'
+                : item.seeders === 0
+                  ? 'torlnk-seeders-zero'
+                  : '';
+            return `
+              <tr>
+                <td>
+                  <input type="checkbox" class="torlnk-select-cb" data-row-idx="${idx}" ${checked ? 'checked' : ''} ${queued ? 'disabled' : ''} aria-label="Select ${escapeHtml(item.name)}" />
+                </td>
+                <td class="torlnk-title-cell">
+                  <span class="torlnk-name">${escapeHtml(item.name)}</span>
+                  ${
+                    item.inLibrary
+                      ? `<span class="torlnk-owned-note" title="Matches ${escapeHtml(item.libraryMatch || 'library')}">In Library</span>`
+                      : ''
+                  }
+                </td>
+                <td class="torlnk-source">${escapeHtml(item.source)}</td>
+                <td class="torlnk-num">${escapeHtml(formatTorlnkBytes(item.sizeBytes))}</td>
+                <td class="torlnk-num ${seedClass}">${Number(item.seeders || 0).toLocaleString()}</td>
+                <td>
+                  <button
+                    type="button"
+                    class="btn-secondary torlnk-dl-btn${queued ? ' is-queued' : ''}"
+                    data-torlnk-dl="${idx}"
+                    ${queued ? 'disabled' : ''}
+                  >${queued ? 'Queued ✓' : 'Download'}</button>
+                </td>
+              </tr>`;
+          })
+          .join('')}
+      </tbody>
+    </table>`;
+
+  wrap.querySelectorAll('.torlnk-select-cb').forEach((cb) => {
+    cb.addEventListener('change', () => {
+      const idx = Number(cb.dataset.rowIdx);
+      const item = torlnkState.results[idx];
+      if (!item) return;
+      const key = torlnkRowKey(item, idx);
+      if (cb.checked) torlnkState.selectedKeys.add(key);
+      else torlnkState.selectedKeys.delete(key);
+      syncTorlnkBulkBar();
+    });
+  });
+
+  wrap.querySelectorAll('[data-torlnk-dl]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const idx = Number(btn.dataset.torlnkDl);
+      const item = torlnkState.results[idx];
+      if (!item) return;
+      await queueTorlnkItem(item, idx, btn);
+    });
+  });
+
+  syncTorlnkBulkBar();
+}
+
+async function queueTorlnkItem(item, idx, btn = null) {
+  const feedback = el('torlnk-feedback');
+  const key = torlnkRowKey(item, idx);
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Queueing…';
+  }
+  try {
+    const res = await fetch('/api/torlnk/add', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        magnet: item.magnet,
+        link: item.link,
+        name: item.name,
+      }),
+    });
+    const payload = await res.json();
+    if (!res.ok) throw new Error(payload.error || 'Could not queue download');
+    torlnkState.queuedKeys.add(key);
+    torlnkState.selectedKeys.delete(key);
+    if (btn) {
+      btn.textContent = 'Queued ✓';
+      btn.classList.add('is-queued');
+    }
+    if (feedback) {
+      feedback.textContent = `Queued "${item.name}" → ${payload.downloadDir} (never-seed enforced).`;
+    }
+    syncTorlnkBulkBar();
+    await refreshTorlnkStatus();
+    await refreshTorlnkQueue();
+  } catch (error) {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Download';
+    }
+    if (feedback) {
+      feedback.textContent = error instanceof Error ? error.message : String(error);
+    }
+  }
+}
+
+async function refreshTorlnkQueue() {
+  const list = el('torlnk-queue-list');
+  if (!list) return;
+  try {
+    const res = await fetch('/api/torlnk/downloads');
+    if (!res.ok) return;
+    const data = await res.json();
+    const items = Array.isArray(data.items) ? data.items : [];
+    if (!items.length) {
+      list.innerHTML = '<div class="empty">No active torlnk downloads.</div>';
+      if (torlnkState.queueTimer) {
+        clearInterval(torlnkState.queueTimer);
+        torlnkState.queueTimer = null;
+      }
+      return;
+    }
+
+    list.innerHTML = items
+      .map((dl) => {
+        const id = dl.id || dl.infoHash || '';
+        const rawProg = Number(dl.progress ?? 0);
+        const pct = Math.max(0, Math.min(100, Math.round(rawProg <= 1 ? rawProg * 100 : rawProg)));
+        const stateStr = String(dl.state || dl.status || 'downloading');
+        const isPaused = stateStr.toLowerCase().includes('pause');
+        const speed = formatTorlnkSpeed(dl.downloadSpeed);
+        const sizeLabel = formatTorlnkBytes(dl.total || dl.sizeBytes);
+        const meta = [stateStr, `${pct}%`, sizeLabel !== '—' ? sizeLabel : null, speed || null]
+          .filter(Boolean)
+          .join(' · ');
+        return `
+          <div class="row">
+            <div>
+              <strong>${escapeHtml(dl.name || id)}</strong>
+              <div class="meta">${escapeHtml(meta)}</div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="btn-secondary torlnk-dl-btn" data-torlnk-ctrl="${escapeHtml(id)}" data-torlnk-act="${isPaused ? 'resume' : 'pause'}">${isPaused ? 'Resume' : 'Pause'}</button>
+              <button type="button" class="btn-secondary torlnk-dl-btn" data-torlnk-ctrl="${escapeHtml(id)}" data-torlnk-act="remove">Remove</button>
+            </div>
+          </div>`;
+      })
+      .join('');
+
+    list.querySelectorAll('[data-torlnk-ctrl]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        try {
+          await fetch('/api/torlnk/control', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              id: btn.dataset.torlnkCtrl,
+              action: btn.dataset.torlnkAct,
+            }),
+          });
+          await refreshTorlnkQueue();
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+
+    if (!torlnkState.queueTimer) {
+      torlnkState.queueTimer = setInterval(() => {
+        void refreshTorlnkQueue();
+      }, 4000);
+    }
+  } catch {
+    /* ignore transient errors */
+  }
+}
+
+el('torlnk-search-form')?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const query = (el('torlnk-query')?.value || '').trim();
+  const category = el('torlnk-category')?.value || 'movies';
+  const btn = el('torlnk-search-btn');
+  const feedback = el('torlnk-feedback');
+  const notes = el('torlnk-sources-note');
+  if (!query) return;
+
+  if (btn) btn.disabled = true;
+  if (feedback) feedback.textContent = `Searching ${category === 'all' ? 'all categories' : category} for "${query}" (15s timeout)…`;
+  if (notes) notes.textContent = '';
+
+  try {
+    const res = await fetch('/api/torlnk/search', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query, category, timeoutSec: 15 }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Search failed');
+
+    torlnkState.results = data.results || [];
+    torlnkState.selectedKeys.clear();
+    renderTorlnkResults();
+
+    const secs = ((data.durationMs || 0) / 1000).toFixed(1);
+    if (feedback) {
+      feedback.textContent = `${data.count.toLocaleString()} result${data.count === 1 ? '' : 's'} for "${data.query}" in ${secs}s.`;
+    }
+    if (notes && Array.isArray(data.failedSources) && data.failedSources.length) {
+      notes.textContent = `Unavailable sources: ${data.failedSources.map((s) => `${s.name} (${s.error})`).join(' · ')}`;
+    }
+  } catch (error) {
+    if (feedback) feedback.textContent = error instanceof Error ? error.message : String(error);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
+el('torlnk-download-selected-btn')?.addEventListener('click', async () => {
+  const btn = el('torlnk-download-selected-btn');
+  if (btn) btn.disabled = true;
+  try {
+    for (let idx = 0; idx < torlnkState.results.length; idx += 1) {
+      const item = torlnkState.results[idx];
+      const key = torlnkRowKey(item, idx);
+      if (!torlnkState.selectedKeys.has(key) || torlnkState.queuedKeys.has(key)) continue;
+      await queueTorlnkItem(item, idx);
+    }
+    renderTorlnkResults();
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
+el('torlnk-clear-selected-btn')?.addEventListener('click', () => {
+  torlnkState.selectedKeys.clear();
+  renderTorlnkResults();
+});
+
+el('torlnk-start-btn')?.addEventListener('click', async () => {
+  const btn = el('torlnk-start-btn');
+  const feedback = el('torlnk-feedback');
+  if (btn) btn.disabled = true;
+  if (feedback) feedback.textContent = 'Starting local torlnk serve…';
+  try {
+    const res = await fetch('/api/torlnk/start', { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Could not start torlnk serve');
+    if (feedback) feedback.textContent = `torlnk serve online → ${data.downloadDir}`;
+    await refreshTorlnkStatus();
+    await refreshTorlnkQueue();
+  } catch (error) {
+    if (feedback) feedback.textContent = error instanceof Error ? error.message : String(error);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
+el('torlnk-refresh-queue-btn')?.addEventListener('click', () => {
+  void refreshTorlnkStatus();
+  void refreshTorlnkQueue();
+});
+
+document.querySelector('[data-panel="torlnk"]')?.addEventListener('click', () => {
+  void refreshTorlnkStatus();
+  void refreshTorlnkQueue();
+});

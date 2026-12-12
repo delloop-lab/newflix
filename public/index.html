@@ -4,8 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Newflix Admin</title>
-    <link rel="stylesheet" href="/styles.css?v=20261212k" />
-    <link rel="stylesheet" href="/glass-buttons.css?v=20261212k" />
+    <link rel="stylesheet" href="/styles.css?v=20261212l" />
+    <link rel="stylesheet" href="/glass-buttons.css?v=20261212l" />
   </head>
   <body>
     <div class="app">
@@ -20,6 +20,7 @@
           <button class="nav-item" data-panel="tv-library">TV Library</button>
           <button class="nav-item" data-panel="queue">Processing Queue</button>
           <button class="nav-item" data-panel="downloads">Download Monitoring</button>
+          <button class="nav-item" data-panel="torlnk">Find &amp; Download</button>
           <button class="nav-item" data-panel="firetv">Fire TV</button>
           <button class="nav-item" data-panel="settings">Settings</button>
           <button class="nav-item" data-panel="status">System Status</button>
@@ -113,6 +114,55 @@
               <li>Never seed torrents</li>
               <li>Destructive actions always need confirmation</li>
             </ul>
+          </div>
+        </section>
+
+        <section id="panel-torlnk" class="panel">
+          <div class="card">
+            <div class="torlnk-head-row">
+              <div>
+                <h2>Find &amp; Download</h2>
+                <p class="muted" id="torlnk-status-line">Headless search via torlnk · Never seed enforced</p>
+              </div>
+              <button id="torlnk-start-btn" type="button" class="btn-secondary" hidden>Start torlnk serve</button>
+            </div>
+            <form id="torlnk-search-form" class="torlnk-search-bar">
+              <input
+                id="torlnk-query"
+                type="text"
+                placeholder="Search movies or TV shows (e.g. The Godfather, Casino Royale)…"
+                autocomplete="off"
+              />
+              <select id="torlnk-category" class="select-input" aria-label="Category">
+                <option value="movies" selected>Movies</option>
+                <option value="tv">TV Shows</option>
+                <option value="all">All</option>
+              </select>
+              <button id="torlnk-search-btn" type="submit" class="glass-btn glass-btn--primary">Search</button>
+            </form>
+            <div id="torlnk-bulk-bar" class="torlnk-bulk-bar" hidden>
+              <span id="torlnk-selected-count" class="muted">0 selected</span>
+              <button id="torlnk-download-selected-btn" type="button" class="btn-secondary">Download Selected</button>
+              <button id="torlnk-clear-selected-btn" type="button" class="btn-secondary">Clear</button>
+            </div>
+            <div id="torlnk-feedback" class="muted torlnk-feedback"></div>
+            <div id="torlnk-results" class="torlnk-table-wrap">
+              <div class="empty">Enter a movie or show title above to search with <code>torlnk</code>.</div>
+            </div>
+            <div id="torlnk-sources-note" class="muted torlnk-sources-note"></div>
+          </div>
+
+          <div class="card">
+            <div class="torlnk-head-row">
+              <div>
+                <h2>torlnk Download Queue</h2>
+                <p class="muted" id="torlnk-queue-sub">Downloads save to your watched folder and stop seeding automatically at 100%.</p>
+              </div>
+              <button id="torlnk-refresh-queue-btn" type="button" class="btn-secondary">Refresh Queue</button>
+            </div>
+            <div id="torlnk-queue-list" class="list">
+              <div class="empty">No active torlnk downloads.</div>
+            </div>
           </div>
         </section>
 
@@ -419,6 +469,6 @@
         <div id="modal-body"></div>
       </div>
     </div>
-    <script src="/app.js?v=20261212k"></script>
+    <script src="/app.js?v=20261212l"></script>
   </body>
 </html>

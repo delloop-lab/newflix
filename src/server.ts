@@ -36,6 +36,16 @@ import {
 } from './services/mediaHealth.js';
 import { getSyncDatesStatus, startSyncAddedDates } from './services/freshness.js';
 import { getCollectionBackfillStatus, startCollectionBackfill } from './services/collections.js';
+import {
+  addToTorlnk,
+  controlTorlnkDownload,
+  ensureTorlnkServe,
+  getTorlnkDownloads,
+  getTorlnkStatus,
+  searchTorlnk,
+  stopManagedTorlnkServe,
+  type SafeTorlnkAction,
+} from './services/torlnk.js';
 import { ensureMediaFolders } from './services/ensureFolders.js';
 import { getOverview } from './services/systemStatus.js';
 import { DownloadMonitor } from './services/downloadMonitor.js';
@@ -181,6 +191,58 @@ async function main(): Promise<void> {
   app.get('/api/library/backfill-collections/status', async () => getCollectionBackfillStatus());
   app.post<{ Body: { forceAll?: boolean } }>('/api/library/backfill-collections', async (request) =>
     startCollectionBackfill(Boolean(request.body?.forceAll)),
+  );
+
+  // Local torlnk headless search & never-seed download endpoints
+  app.get('/api/torlnk/status', async () => getTorlnkStatus(paths));
+  app.post('/api/torlnk/start', async (_request, reply) => {
+    try {
+      return await ensureTorlnkServe(paths);
+    } catch (error) {
+      return reply.code(500).send({ error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+  app.post<{ Body: { query?: string; category?: string; timeoutSec?: number } }>(
+    '/api/torlnk/search',
+    async (request, reply) => {
+      try {
+        return await searchTorlnk({
+          query: request.body?.query ?? '',
+          category: request.body?.category,
+          timeoutSec: request.body?.timeoutSec,
+        });
+      } catch (error) {
+        return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
+      }
+    },
+  );
+  app.post<{ Body: { magnet?: string; link?: string; name?: string } }>(
+    '/api/torlnk/add',
+    async (request, reply) => {
+      try {
+        return await addToTorlnk(paths, {
+          magnet: request.body?.magnet,
+          link: request.body?.link,
+          name: request.body?.name,
+        });
+      } catch (error) {
+        return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
+      }
+    },
+  );
+  app.get('/api/torlnk/downloads', async () => getTorlnkDownloads());
+  app.post<{ Body: { id?: string; action?: string } }>(
+    '/api/torlnk/control',
+    async (request, reply) => {
+      try {
+        const id = String(request.body?.id || '').trim();
+        const action = String(request.body?.action || '').trim() as SafeTorlnkAction;
+        if (!id) return reply.code(400).send({ error: 'Missing download id' });
+        return await controlTorlnkDownload(id, action);
+      } catch (error) {
+        return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
+      }
+    },
   );
 
   // Admin Library management: Delete (with explicit deleteFiles opt-in) & Fix TMDB Match
@@ -929,6 +991,7 @@ async function main(): Promise<void> {
   const shutdown = async () => {
     monitor.stop();
     autoLibrary.stop();
+    stopManagedTorlnkServe();
     await app.close();
     process.exit(0);
   };
