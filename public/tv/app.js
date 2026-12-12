@@ -20,7 +20,6 @@ const trailerNext = document.getElementById('trailer-next');
 const trailerFrame = document.getElementById('trailer-frame');
 const splash = document.getElementById('splash');
 const splashHint = document.getElementById('splash-hint');
-const replayIntroBtn = document.getElementById('replay-intro-btn');
 const appRoot = document.getElementById('app');
 const soundToggle = document.getElementById('sound-toggle');
 const introAudioEl = document.getElementById('intro-audio');
@@ -78,9 +77,16 @@ function setIntroSoundEnabled(enabled) {
 
 function syncSoundToggle() {
   const enabled = isIntroSoundEnabled();
+  const label = enabled ? 'Mute sound' : 'Unmute sound';
   document.querySelectorAll('#sound-toggle, .hero-mute').forEach((button) => {
     button.setAttribute('aria-pressed', enabled ? 'true' : 'false');
-    button.title = enabled ? 'Mute sound' : 'Unmute sound';
+    if (button.hasAttribute('data-tooltip')) {
+      button.setAttribute('data-tooltip', label);
+      button.setAttribute('aria-label', label);
+      button.removeAttribute('title');
+    } else {
+      button.title = label;
+    }
   });
 }
 
@@ -430,9 +436,6 @@ async function replayNewflixIntro() {
 }
 
 window.replayNewflixIntro = replayNewflixIntro;
-replayIntroBtn?.addEventListener('click', () => {
-  void replayNewflixIntro();
-});
 
 async function runSplashIntro() {
   if (!splash) return;
@@ -911,8 +914,10 @@ function updateProfileNavButton() {
     profileBtnName.textContent = activeProfile.name;
   }
   profileBtn.classList.toggle('is-avatar-only', hasAvatar);
-  profileBtn.title = `Switch profile (${activeProfile.name})`;
-  profileBtn.setAttribute('aria-label', `Switch profile (${activeProfile.name})`);
+  const profileLabel = `Switch profile (${activeProfile.name})`;
+  profileBtn.setAttribute('data-tooltip', profileLabel);
+  profileBtn.setAttribute('aria-label', profileLabel);
+  profileBtn.removeAttribute('title');
   profileBtn.hidden = false;
 }
 

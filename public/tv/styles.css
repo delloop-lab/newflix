@@ -513,17 +513,6 @@ body.firetv .opener-sub {
   }
 }
 
-.preview-replay-btn {
-  padding: 4px 10px;
-  font-size: 0.7rem;
-}
-
-html.firetv .preview-replay-btn,
-body.firetv .preview-replay-btn {
-  padding: 3px 8px;
-  font-size: 0.64rem;
-}
-
 .topnav {
   position: sticky;
   top: 0;
@@ -597,6 +586,89 @@ body.firetv .preview-replay-btn {
 .icon-btn svg {
   width: 15px;
   height: 15px;
+}
+
+/* Topbar dark-glass tooltips (hover + keyboard/TV remote focus) */
+.topnav-right [data-tooltip] {
+  position: relative;
+}
+
+.topnav-right [data-tooltip]::before,
+.topnav-right [data-tooltip]::after {
+  position: absolute;
+  left: 50%;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: 60;
+  transition: opacity 0.14s ease, transform 0.14s ease, visibility 0.14s ease;
+}
+
+.topnav-right [data-tooltip]::before {
+  content: '';
+  top: calc(100% + 5px);
+  width: 7px;
+  height: 7px;
+  background: rgba(15, 20, 29, 0.96);
+  border-top: 1px solid rgba(255, 255, 255, 0.18);
+  border-left: 1px solid rgba(255, 255, 255, 0.18);
+  transform: translate(-50%, -4px) rotate(45deg);
+}
+
+.topnav-right [data-tooltip]::after {
+  content: attr(data-tooltip);
+  top: calc(100% + 8px);
+  padding: 5px 10px;
+  border-radius: 7px;
+  background: rgba(15, 20, 29, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55);
+  color: rgba(248, 250, 252, 0.96);
+  font-family: var(--font-ui);
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.015em;
+  white-space: nowrap;
+  text-shadow: none;
+  transform: translate(-50%, -4px);
+}
+
+.topnav-right [data-tooltip]:hover::before,
+.topnav-right [data-tooltip]:focus-visible::before,
+html.firetv .topnav-right [data-tooltip]:focus::before,
+body.firetv .topnav-right [data-tooltip]:focus::before {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0) rotate(45deg);
+}
+
+.topnav-right [data-tooltip]:hover::after,
+.topnav-right [data-tooltip]:focus-visible::after,
+html.firetv .topnav-right [data-tooltip]:focus::after,
+body.firetv .topnav-right [data-tooltip]:focus::after {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+}
+
+.topnav-right [data-tooltip].tooltip-align-right::after {
+  left: auto;
+  right: 0;
+  transform: translateY(-4px);
+}
+
+.topnav-right [data-tooltip].tooltip-align-right:hover::after,
+.topnav-right [data-tooltip].tooltip-align-right:focus-visible::after,
+html.firetv .topnav-right [data-tooltip].tooltip-align-right:focus::after,
+body.firetv .topnav-right [data-tooltip].tooltip-align-right:focus::after {
+  transform: translateY(0);
+}
+
+html.firetv .topnav-right [data-tooltip]::after,
+body.firetv .topnav-right [data-tooltip]::after {
+  font-size: 0.62rem;
+  padding: 4px 8px;
 }
 
 .sound-toggle[aria-pressed='false'] {

@@ -4,8 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Newflix TV</title>
-    <link rel="stylesheet" href="/tv/styles.css?v=20261212k" />
-    <link rel="stylesheet" href="/glass-buttons.css?v=20261212k" />
+    <link rel="stylesheet" href="/tv/styles.css?v=20261212l" />
+    <link rel="stylesheet" href="/glass-buttons.css?v=20261212l" />
   </head>
   <body>
     <div id="splash" class="splash" aria-hidden="false">
@@ -108,7 +108,7 @@
             tabindex="0"
             data-nav="search"
             aria-label="Search"
-            title="Search"
+            data-tooltip="Search"
           >
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-3.5-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
           </button>
@@ -118,7 +118,8 @@
             type="button"
             tabindex="0"
             aria-pressed="true"
-            title="Mute startup sound"
+            aria-label="Mute sound"
+            data-tooltip="Mute sound"
           >
             <svg class="icon-sound-on" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4zm11.5 3a3.5 3.5 0 0 0-1.5-2.9v5.8A3.5 3.5 0 0 0 15.5 12z"/></svg>
             <svg class="icon-sound-off" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4zm12.5 3l2.1-2.1 1.4 1.4L18 13.4l2 2-1.4 1.4-2.1-2.1-2.1 2.1-1.4-1.4 2.1-2 2.1-2.1-1.4-1.4z"/></svg>
@@ -128,7 +129,8 @@
             class="profile-nav-btn"
             type="button"
             tabindex="0"
-            title="Switch profile"
+            aria-label="Switch profile"
+            data-tooltip="Switch profile"
             hidden
           >
             <span id="profile-btn-chip" class="profile-nav-chip">M</span>
@@ -136,23 +138,13 @@
           </button>
           <button
             id="nav-menu-btn"
-            class="icon-btn"
+            class="icon-btn tooltip-align-right"
             type="button"
             tabindex="0"
             aria-label="App Menu"
-            title="Refresh / Restart / Stop"
+            data-tooltip="App Menu"
           >
             <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 6h18v2H3V6zm0 5h18v2H3v-2zm0 5h18v2H3v-2z"/></svg>
-          </button>
-          <button
-            id="replay-intro-btn"
-            class="glass-btn glass-btn--sm preview-replay-btn"
-            type="button"
-            tabindex="0"
-            title="Replay cinematic opener"
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z"/></svg>
-            <span>Intro</span>
           </button>
           <div class="preview-tag">TV preview</div>
         </div>
@@ -231,6 +223,6 @@
       </div>
     </div>
 
-    <script src="/tv/app.js?v=20261212k"></script>
+    <script src="/tv/app.js?v=20261212l"></script>
   </body>
 </html>
