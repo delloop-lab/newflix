@@ -46,7 +46,7 @@ let profilesList = [];
 let profileGateAllowCancel = false;
 let profileSelectionPending = true;
 let preferredSubtitleIndex = 0;
-const INTRO_SOUND_URL = '/sounds/newflix_sound.mp3';
+const INTRO_SOUND_URL = '/picsee.wav';
 const UNLOCK_EVENTS = ['pointerdown', 'keydown', 'touchstart', 'click', 'mousedown'];
 
 let currentNav = 'home';
@@ -128,7 +128,7 @@ function reverseAudioBuffer(ctx, buffer) {
   return reversed;
 }
 
-const FALLBACK_INTRO_SECONDS = 4.06;
+const FALLBACK_INTRO_SECONDS = 2.1;
 
 async function ensureReversedIntroBuffer() {
   if (reversedIntroBuffer) return reversedIntroBuffer;
@@ -136,7 +136,6 @@ async function ensureReversedIntroBuffer() {
   const AudioCtx = getAudioContextCtor();
   if (!AudioCtx) throw new Error('Web Audio unavailable');
 
-  // Decode with a dedicated context so we can reverse before any user gesture.
   if (!decodeAudioCtx) {
     decodeAudioCtx = new AudioCtx();
   }
@@ -144,8 +143,8 @@ async function ensureReversedIntroBuffer() {
   const response = await fetch(INTRO_SOUND_URL);
   if (!response.ok) throw new Error(`Could not load ${INTRO_SOUND_URL}`);
   const arrayBuffer = await response.arrayBuffer();
-  const decoded = await decodeAudioCtx.decodeAudioData(arrayBuffer.slice(0));
-  reversedIntroBuffer = reverseAudioBuffer(decodeAudioCtx, decoded);
+  // Play /picsee.wav normally (forward, not reversed).
+  reversedIntroBuffer = await decodeAudioCtx.decodeAudioData(arrayBuffer.slice(0));
   return reversedIntroBuffer;
 }
 
@@ -199,26 +198,24 @@ async function playIntroSoundViaHtmlAudio() {
   }
 }
 
-/** Always prefer newflix_sound.mp3 played backwards. */
+/** Play /picsee.wav forward (HTML audio first, Web Audio fallback). */
 async function playIntroSound({ fromGesture = false } = {}) {
   if (!isIntroSoundEnabled() || introSoundPlayedThisLoad) return false;
+
+  const htmlDuration = await playIntroSoundViaHtmlAudio();
+  if (htmlDuration) return htmlDuration;
 
   try {
     const buffer = await ensureReversedIntroBuffer();
 
-    // Creating / resuming AudioContext inside a user gesture is the reliable path.
     if (fromGesture) {
       await ensurePlaybackAudioContext({ forceNew: !introAudioCtx || introAudioCtx.state !== 'running' });
     } else {
       await ensurePlaybackAudioContext();
     }
 
-    const running = await resumeIntroAudioContext();
-    if (!running) {
-      // Last resort so *some* sound still plays when Web Audio stays locked.
-      if (fromGesture) return playIntroSoundViaHtmlAudio();
-      return false;
-    }
+    const running = await resumeIntroAudioContext({ attempts: fromGesture ? 8 : 2, delayMs: 30 });
+    if (!running) return false;
 
     stopIntroSound();
     const source = introAudioCtx.createBufferSource();
@@ -232,7 +229,6 @@ async function playIntroSound({ fromGesture = false } = {}) {
     introSoundPlayedThisLoad = true;
     return buffer.duration;
   } catch {
-    if (fromGesture) return playIntroSoundViaHtmlAudio();
     return false;
   }
 }
@@ -265,7 +261,7 @@ function clearIntroUnlockListeners() {
   introUnlockCleanup = null;
 }
 
-const OPENER_DURATION_SEC = 2.4;
+const OPENER_DURATION_SEC = 2.15;
 const OPENER_REDUCED_DURATION_SEC = 0.9;
 
 function prefersReducedMotion() {
@@ -387,8 +383,11 @@ async function runSplashSequence() {
   }
   introStartedThisLoad = true;
 
-  // Silent PicSee logo opener (grow then shrink) — no audio, no click gate.
+  // PicSee logo opener synced with /picsee.wav — never blocks on a click gate.
   const openerSec = getOpenerDurationSeconds();
+  if (isIntroSoundEnabled()) {
+    void playIntroSound({ fromGesture: false });
+  }
   startSplashAnimation(openerSec);
   await wait(Math.round(openerSec * 1000));
   finishSplash();
@@ -402,6 +401,10 @@ async function replayPicSeeIntro() {
   const previousFocus = document.activeElement;
   const openerSec = getOpenerDurationSeconds();
   try {
+    if (isIntroSoundEnabled()) {
+      introSoundPlayedThisLoad = false;
+      void playIntroSound({ fromGesture: true });
+    }
     startSplashAnimation(openerSec);
     await wait(Math.round(openerSec * 1000));
   } finally {
