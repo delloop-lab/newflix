@@ -201,6 +201,21 @@ CREATE TABLE IF NOT EXISTS series_watch_state (
   last_checked_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS torlnk_jobs (
+  id TEXT PRIMARY KEY,
+  info_hash TEXT,
+  name TEXT NOT NULL,
+  magnet TEXT,
+  link TEXT,
+  status TEXT NOT NULL DEFAULT 'queued',
+  progress INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  retries INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  completed_at TEXT
+);
+
 CREATE INDEX IF NOT EXISTS idx_movies_title ON movies(sort_title, title);
 CREATE INDEX IF NOT EXISTS idx_movies_year ON movies(year);
 CREATE INDEX IF NOT EXISTS idx_episodes_series ON episodes(series_id, season_number, episode_number);

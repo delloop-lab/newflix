@@ -457,6 +457,7 @@ async function mapLiveTorlnkDownloads(): Promise<ActiveDownloadItem[]> {
       const title = isSeries ? ep!.showTitle : mv?.title || rawName;
       const year = isSeries ? null : mv?.year ?? null;
       const pct = Math.max(0, Math.min(99, Math.round(Number(dl.progress ?? 0))));
+      const isMoving = Boolean(dl.moving) || statusLower === 'moving';
       const isPaused = statusLower.includes('pause') || statusLower === 'stopped';
       const speedText = formatSpeedShort(dl.speed);
       const peersText = Number(dl.peers) > 0 ? `${dl.peers} peers` : '';
@@ -466,9 +467,9 @@ async function mapLiveTorlnkDownloads(): Promise<ActiveDownloadItem[]> {
 
       const subtitle = [
         epCode,
-        isPaused ? `Paused · ${pct}%` : `${pct}%`,
-        speedText,
-        peersText,
+        isMoving ? 'Moving to library…' : isPaused ? `Paused · ${pct}%` : `${pct}%`,
+        isMoving ? '' : speedText,
+        isMoving ? '' : peersText,
       ]
         .filter(Boolean)
         .join(' · ');

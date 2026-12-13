@@ -1,13 +1,21 @@
 node_modules/
 dist/
+tools/
+START-NEWFLIX.bat
 data/*.sqlite
 data/*.sqlite-*
+data/*.pid
+data/library-artwork/
+data/subtitles/
+data/temp/
+data/torlnk-staging/
 *.log
 .env
 .env.local
 .DS_Store
 Thumbs.db
 config/paths.local.json
+config/version.json
 config/profiles.seed.json
 config/seed-avatars/
 

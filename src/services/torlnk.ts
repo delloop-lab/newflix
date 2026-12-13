@@ -1,5 +1,16 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -13,6 +24,13 @@ const execFileAsync = promisify(execFile);
 const TORLNK_HOST = '127.0.0.1';
 const TORLNK_PORT = Number(process.env.NEWFLIX_TORLNK_PORT || 9161);
 const TORLNK_BASE_URL = `http://${TORLNK_HOST}:${TORLNK_PORT}`;
+
+const DOWNLOADS_CACHE_TTL_MS = 1500;
+const SEARCH_CACHE_TTL_MS = 2.5 * 60 * 1000;
+const TOP_CACHE_TTL_MS = 3 * 60 * 1000;
+const STALL_THRESHOLD_MS = 90 * 1000;
+const SUPERVISOR_INTERVAL_MS = 5000;
+const HEALTH_FAIL_RESTART_THRESHOLD = 3;
 
 export type TorlnkCategory = 'movies' | 'tv' | 'all';
 
@@ -51,17 +69,91 @@ export type TorlnkSearchResponse = {
   results: TorlnkSearchItem[];
 };
 
+export type RawTorlnkDownload = {
+  id?: string;
+  infoHash?: string;
+  name?: string;
+  status?: string;
+  progress?: number;
+  peers?: number;
+  speed?: number;
+  uploaded?: number;
+  trackerError?: string;
+  seedTimeMs?: number;
+  seedUntil?: number | null;
+  stalled?: boolean;
+  stalledSec?: number;
+  moving?: boolean;
+};
+
+export type TorlnkDownloadsSnapshot = {
+  serving: boolean;
+  downloadDir: string | null;
+  stagingDir: string | null;
+  items: RawTorlnkDownload[];
+  seeds: RawTorlnkDownload[];
+};
+
+type TorlnkJobRow = {
+  id: string;
+  info_hash: string | null;
+  name: string;
+  magnet: string | null;
+  link: string | null;
+  status: string;
+  progress: number;
+  last_error: string | null;
+  retries: number;
+};
+
+let currentPaths: AppPaths | null = null;
 let managedChild: ChildProcess | null = null;
-let managedDir: string | null = null;
+let managedStagingDir: string | null = null;
+let targetIncomingDir: string | null = null;
 let lastDaemonError: string | null = null;
-let neverSeedTimer: NodeJS.Timeout | null = null;
-let startInFlight: Promise<{ started: boolean; downloadDir: string }> | null = null;
+let shuttingDown = false;
+
+let supervisorTimer: NodeJS.Timeout | null = null;
+let supervisorBusy = false;
+let restartBackoffTimer: NodeJS.Timeout | null = null;
+let restartAttempts = 0;
+let consecutiveHealthFails = 0;
+let healthySinceMs = 0;
+
+let startInFlight: Promise<{ started: boolean; downloadDir: string; stagingDir: string }> | null = null;
+let downloadsInFlight: Promise<TorlnkDownloadsSnapshot> | null = null;
+let downloadsCache: { at: number; data: TorlnkDownloadsSnapshot } | null = null;
+
 let activeTorlnkNames = new Set<string>();
+const movingJobIds = new Set<string>();
+const movingJobNames = new Map<string, string>();
+const progressWatch = new Map<string, { progress: number; at: number }>();
+
+const searchCache = new Map<string, { at: number; response: TorlnkSearchResponse }>();
+const searchInFlight = new Map<string, Promise<TorlnkSearchResponse>>();
+const topCache = new Map<'movies' | 'tv', { at: number; response: TorlnkSearchResponse }>();
+
+const TORLNK_DEFAULT_TRACKERS = [
+  'udp://tracker.opentrackr.org:1337/announce',
+  'udp://open.demonii.com:1337/announce',
+  'udp://tracker.openbittorrent.com:6969/announce',
+  'udp://tracker.torrent.eu.org:451/announce',
+  'udp://exodus.desync.com:6969/announce',
+  'udp://open.stealth.si:80/announce',
+  'udp://tracker.dler.org:6969/announce',
+  'http://tracker.opentrackr.org:1337/announce',
+  'http://tracker.openbittorrent.com:80/announce',
+  'http://tracker.dler.org:6969/announce',
+  'https://tracker.tamersunion.org:443/announce',
+];
+
+const YTS_DOMAINS = ['yts.mx', 'yts.am', 'yts.rs'];
 
 export function isFileActiveInTorlnk(filePath: string): boolean {
   if (!activeTorlnkNames.size) return false;
   const base = path.basename(filePath).toLowerCase();
   const normalized = path.normalize(filePath).toLowerCase();
+  if (base.endsWith('.picsee-part')) return true;
   for (const name of activeTorlnkNames) {
     if (!name) continue;
     if (base === name || normalized.includes(name)) return true;
@@ -85,12 +177,188 @@ function getTorlnkVersion(): string | null {
   }
 }
 
-function resolveDownloadDir(paths: AppPaths): string {
+function resolveIncomingDir(paths: AppPaths): string {
   const dir = paths.downloadWatchFolders?.[0] || paths.temp;
   if (dir && !existsSync(dir)) {
+    try {
+      mkdirSync(dir, { recursive: true });
+    } catch {
+      /* ignore if SMB drive is temporarily unreachable */
+    }
+  }
+  return dir;
+}
+
+/**
+ * Always stage active BitTorrent piece writes on local SSD (next to SQLite DB)
+ * rather than directly onto a Windows SMB/NAS drive (Z:\), preventing random-I/O stalls
+ * and locked partial files in downloadWatchFolders.
+ */
+function resolveStagingDir(paths: AppPaths): string {
+  const baseDir = paths.database
+    ? path.dirname(path.resolve(paths.database))
+    : path.join(getProjectRoot(), 'data');
+  const dir = path.join(baseDir, 'torlnk-staging');
+  if (!existsSync(dir)) {
     mkdirSync(dir, { recursive: true });
   }
   return dir;
+}
+
+function resolvePidFile(paths: AppPaths): string {
+  const baseDir = paths.database
+    ? path.dirname(path.resolve(paths.database))
+    : path.join(getProjectRoot(), 'data');
+  mkdirSync(baseDir, { recursive: true });
+  return path.join(baseDir, 'torlnk.pid');
+}
+
+function readRecordedPid(paths: AppPaths): number | null {
+  try {
+    const file = resolvePidFile(paths);
+    if (!existsSync(file)) return null;
+    const raw = readFileSync(file, 'utf8').trim();
+    const pid = Number(raw);
+    return Number.isInteger(pid) && pid > 0 ? pid : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeRecordedPid(paths: AppPaths, pid: number | null): void {
+  try {
+    const file = resolvePidFile(paths);
+    if (pid == null) {
+      if (existsSync(file)) unlinkSync(file);
+      return;
+    }
+    writeFileSync(file, `${pid}\n`, 'utf8');
+  } catch {
+    /* ignore pid file write errors */
+  }
+}
+
+function tryKillPid(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return false;
+  try {
+    process.kill(pid);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function extractInfoHashFromMagnet(magnet: string): string | null {
+  const match = magnet.match(/xt=urn:btih:([a-fA-F0-9]{40}|[a-zA-Z2-7]{32})/i);
+  return match ? match[1].toLowerCase() : null;
+}
+
+function enrichMagnetWithTrackers(magnet: string): string {
+  if (!magnet.startsWith('magnet:?')) return magnet;
+  const lower = magnet.toLowerCase();
+  const additions: string[] = [];
+  for (const tracker of TORLNK_DEFAULT_TRACKERS) {
+    const encoded = encodeURIComponent(tracker);
+    if (!lower.includes(encoded.toLowerCase()) && !lower.includes(tracker.toLowerCase())) {
+      additions.push(`&tr=${encoded}`);
+    }
+  }
+  return additions.length ? `${magnet}${additions.join('')}` : magnet;
+}
+
+function upsertTorlnkJob(input: {
+  id: string;
+  infoHash?: string | null;
+  name: string;
+  magnet?: string | null;
+  link?: string | null;
+  status: string;
+  progress?: number;
+  lastError?: string | null;
+}): void {
+  try {
+    const db = getDb();
+    db.prepare(
+      `INSERT INTO torlnk_jobs (id, info_hash, name, magnet, link, status, progress, last_error, updated_at)
+       VALUES (@id, @infoHash, @name, @magnet, @link, @status, @progress, @lastError, datetime('now'))
+       ON CONFLICT(id) DO UPDATE SET
+         info_hash = COALESCE(excluded.info_hash, torlnk_jobs.info_hash),
+         name = CASE WHEN excluded.name != '' THEN excluded.name ELSE torlnk_jobs.name END,
+         magnet = COALESCE(excluded.magnet, torlnk_jobs.magnet),
+         link = COALESCE(excluded.link, torlnk_jobs.link),
+         status = excluded.status,
+         progress = MAX(torlnk_jobs.progress, excluded.progress),
+         last_error = excluded.last_error,
+         completed_at = CASE WHEN excluded.status = 'completed' THEN datetime('now') ELSE torlnk_jobs.completed_at END,
+         updated_at = datetime('now')`,
+    ).run({
+      id: input.id,
+      infoHash: input.infoHash ?? null,
+      name: input.name || input.id,
+      magnet: input.magnet ?? null,
+      link: input.link ?? null,
+      status: input.status,
+      progress: Math.max(0, Math.min(100, Math.round(input.progress ?? 0))),
+      lastError: input.lastError ?? null,
+    });
+  } catch {
+    /* DB may not be ready during early boot */
+  }
+}
+
+function updateTorlnkJobStatus(id: string, status: string, progress?: number, lastError?: string | null): void {
+  try {
+    const db = getDb();
+    db.prepare(
+      `UPDATE torlnk_jobs
+       SET status = @status,
+           progress = COALESCE(@progress, progress),
+           last_error = @lastError,
+           completed_at = CASE WHEN @status = 'completed' THEN datetime('now') ELSE completed_at END,
+           updated_at = datetime('now')
+       WHERE id = @id OR LOWER(info_hash) = LOWER(@id)`,
+    ).run({
+      id,
+      status,
+      progress: typeof progress === 'number' ? Math.max(0, Math.min(100, Math.round(progress))) : null,
+      lastError: lastError ?? null,
+    });
+  } catch {
+    /* ignore */
+  }
+}
+
+function getTorlnkJobById(id: string): TorlnkJobRow | null {
+  try {
+    const db = getDb();
+    const row = db
+      .prepare(
+        `SELECT id, info_hash, name, magnet, link, status, progress, last_error, retries
+         FROM torlnk_jobs
+         WHERE id = ? OR LOWER(info_hash) = LOWER(?)
+         LIMIT 1`,
+      )
+      .get(id, id) as TorlnkJobRow | undefined;
+    return row ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function listIncompleteTorlnkJobs(): TorlnkJobRow[] {
+  try {
+    const db = getDb();
+    return db
+      .prepare(
+        `SELECT id, info_hash, name, magnet, link, status, progress, last_error, retries
+         FROM torlnk_jobs
+         WHERE status IN ('queued', 'downloading', 'stalled')
+         ORDER BY created_at ASC`,
+      )
+      .all() as TorlnkJobRow[];
+  } catch {
+    return [];
+  }
 }
 
 function normalizeTitleKey(raw: string): string {
@@ -158,7 +426,6 @@ function checkLibraryMatch(
   category: TorlnkCategory,
   index: ReturnType<typeof buildLibraryIndex>,
 ): { inLibrary: boolean; libraryStatus: TorlnkLibraryStatus; libraryMatch: string | null } {
-  // Always check episode-level match first when release contains SxxExx (for TV and All categories)
   const parsedEp = parseEpisodeFilename(`${releaseName}.mkv`);
   if (parsedEp?.showTitle) {
     const normShow = normalizeTitleKey(parsedEp.showTitle);
@@ -198,7 +465,7 @@ function checkLibraryMatch(
   return { inLibrary: false, libraryStatus: null, libraryMatch: null };
 }
 
-export async function isTorlnkServeHealthy(timeoutMs = 2500): Promise<boolean> {
+export async function isTorlnkServeHealthy(timeoutMs = 3000): Promise<boolean> {
   try {
     const res = await fetch(`${TORLNK_BASE_URL}/health`, {
       signal: AbortSignal.timeout(timeoutMs),
@@ -227,19 +494,23 @@ function isTcpPortOpen(host: string, port: number, timeoutMs = 800): Promise<boo
 }
 
 export async function getTorlnkStatus(paths: AppPaths) {
+  currentPaths = paths;
   const cliPath = resolveTorlnkCliPath();
   const installed = Boolean(cliPath);
   const serving = installed ? await isTorlnkServeHealthy() : false;
   if (serving) {
     lastDaemonError = null;
   }
+  const stagingDir = resolveStagingDir(paths);
+  const incomingDir = resolveIncomingDir(paths);
   return {
     installed,
     version: installed ? getTorlnkVersion() : null,
     serving,
     managedByNewflix: Boolean(managedChild && !managedChild.killed),
     apiUrl: TORLNK_BASE_URL,
-    downloadDir: resolveDownloadDir(paths),
+    downloadDir: incomingDir,
+    stagingDir,
     neverSeedEnforced: true,
     lastError: lastDaemonError,
   };
@@ -249,7 +520,62 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export async function ensureTorlnkServe(paths: AppPaths): Promise<{ started: boolean; downloadDir: string }> {
+function scheduleDaemonRestart(): void {
+  if (shuttingDown || !currentPaths || restartBackoffTimer) return;
+  const delayMs = Math.min(30_000, 2000 * Math.pow(2, Math.min(restartAttempts, 4)));
+  restartAttempts += 1;
+  restartBackoffTimer = setTimeout(() => {
+    restartBackoffTimer = null;
+    if (shuttingDown || !currentPaths) return;
+    void ensureTorlnkServe(currentPaths).catch((err) => {
+      lastDaemonError = err instanceof Error ? err.message : String(err);
+      scheduleDaemonRestart();
+    });
+  }, delayMs);
+}
+
+async function rehydrateIncompleteTorlnkJobs(): Promise<void> {
+  const incomplete = listIncompleteTorlnkJobs();
+  if (!incomplete.length) return;
+  let existingHashes = new Set<string>();
+  try {
+    const snap = await getTorlnkDownloads({ force: true });
+    if (!snap.serving) return;
+    existingHashes = new Set(
+      snap.items
+        .map((i) => String(i.infoHash || i.id || '').toLowerCase())
+        .filter(Boolean),
+    );
+  } catch {
+    return;
+  }
+
+  for (const job of incomplete) {
+    const key = String(job.info_hash || job.id || '').toLowerCase();
+    if (key && existingHashes.has(key)) continue;
+    const magnet = job.magnet ? enrichMagnetWithTrackers(job.magnet) : '';
+    const link = job.link || '';
+    if (!magnet && !link) continue;
+    try {
+      const res = await fetch(`${TORLNK_BASE_URL}/add`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(magnet ? { magnet, seedTime: '1s' } : { link, seedTime: '1s' }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (res.ok) {
+        logActivity('info', 'torlnk', `Auto-resumed saved download after restart (never-seed): ${job.name}`);
+      }
+    } catch {
+      /* will retry on next supervisor cycle if needed */
+    }
+  }
+}
+
+export async function ensureTorlnkServe(
+  paths: AppPaths,
+): Promise<{ started: boolean; downloadDir: string; stagingDir: string }> {
+  currentPaths = paths;
   if (startInFlight) return startInFlight;
   startInFlight = ensureTorlnkServeInternal(paths).finally(() => {
     startInFlight = null;
@@ -257,39 +583,70 @@ export async function ensureTorlnkServe(paths: AppPaths): Promise<{ started: boo
   return startInFlight;
 }
 
-async function ensureTorlnkServeInternal(paths: AppPaths): Promise<{ started: boolean; downloadDir: string }> {
+async function ensureTorlnkServeInternal(
+  paths: AppPaths,
+): Promise<{ started: boolean; downloadDir: string; stagingDir: string }> {
   const cliPath = resolveTorlnkCliPath();
   if (!cliPath) {
     throw new Error('torlnk is not installed. Run "npm install torlnk" first.');
   }
 
-  const downloadDir = resolveDownloadDir(paths);
-  if (await isTorlnkServeHealthy(2500)) {
-    managedDir = managedDir || downloadDir;
-    lastDaemonError = null;
-    startNeverSeedWatchdog();
-    return { started: false, downloadDir };
+  const incomingDir = resolveIncomingDir(paths);
+  const stagingDir = resolveStagingDir(paths);
+  targetIncomingDir = incomingDir;
+
+  // If our managed child is running with a different stagingDir, restart cleanly.
+  if (managedChild && !managedChild.killed && managedStagingDir && managedStagingDir !== stagingDir) {
+    try {
+      managedChild.kill();
+    } catch {
+      /* ignore */
+    }
+    managedChild = null;
+    managedStagingDir = null;
+    await sleep(500);
   }
 
-  // If another torlnk serve process is already bound to 127.0.0.1:9161 (e.g. still booting or busy),
-  // wait briefly for it to answer /health rather than spawning a colliding process (EADDRINUSE).
+  if (await isTorlnkServeHealthy(3000)) {
+    managedStagingDir = managedStagingDir || stagingDir;
+    lastDaemonError = null;
+    consecutiveHealthFails = 0;
+    if (!healthySinceMs) healthySinceMs = Date.now();
+    startSupervisor();
+    return { started: false, downloadDir: incomingDir, stagingDir };
+  }
+
+  // If port 9161 is already bound, wait briefly in case it's starting up;
+  // if wedged and matches our recorded PID, safely terminate only our stale child.
   if (await isTcpPortOpen(TORLNK_HOST, TORLNK_PORT)) {
-    for (let i = 0; i < 12; i += 1) {
-      await sleep(400);
+    for (let i = 0; i < 10; i += 1) {
+      await sleep(350);
       if (await isTorlnkServeHealthy(2000)) {
-        managedDir = managedDir || downloadDir;
+        managedStagingDir = managedStagingDir || stagingDir;
         lastDaemonError = null;
-        startNeverSeedWatchdog();
-        return { started: false, downloadDir };
+        consecutiveHealthFails = 0;
+        if (!healthySinceMs) healthySinceMs = Date.now();
+        startSupervisor();
+        return { started: false, downloadDir: incomingDir, stagingDir };
       }
     }
-    throw new Error(
-      `Port ${TORLNK_HOST}:${TORLNK_PORT} is already in use by another process that did not respond on /health. Stop the old torlnk process or set NEWFLIX_TORLNK_PORT.`,
-    );
+
+    const oldPid = readRecordedPid(paths);
+    if (oldPid && tryKillPid(oldPid)) {
+      logActivity('warn', 'torlnk', `Recovered unresponsive torlnk serve process (PID ${oldPid}) on port ${TORLNK_PORT}`);
+      writeRecordedPid(paths, null);
+      await sleep(700);
+    }
+
+    if (await isTcpPortOpen(TORLNK_HOST, TORLNK_PORT)) {
+      throw new Error(
+        `Port ${TORLNK_HOST}:${TORLNK_PORT} is already in use by another unresponsive process. Close it or set NEWFLIX_TORLNK_PORT.`,
+      );
+    }
   }
 
   lastDaemonError = null;
-  // NEVER pass --delete-files; always enforce --seed-time 1s + --no-playlist!
+  // Always download into fast local SSD stagingDir with --seed-time 1s + --no-playlist.
   const args = [
     cliPath,
     'serve',
@@ -298,7 +655,7 @@ async function ensureTorlnkServeInternal(paths: AppPaths): Promise<{ started: bo
     '--port',
     String(TORLNK_PORT),
     '--to',
-    downloadDir,
+    stagingDir,
     '--seed-time',
     '1s',
     '--no-playlist',
@@ -315,7 +672,8 @@ async function ensureTorlnkServeInternal(paths: AppPaths): Promise<{ started: bo
   });
 
   managedChild = child;
-  managedDir = downloadDir;
+  managedStagingDir = stagingDir;
+  if (child.pid) writeRecordedPid(paths, child.pid);
   let sawAddrInUse = false;
 
   child.stderr?.on('data', (buf: Buffer) => {
@@ -330,8 +688,14 @@ async function ensureTorlnkServeInternal(paths: AppPaths): Promise<{ started: bo
   child.on('exit', (code) => {
     if (managedChild === child) {
       managedChild = null;
-      if (code && code !== 0 && !sawAddrInUse) {
-        lastDaemonError = lastDaemonError || `torlnk serve exited with code ${code}`;
+      healthySinceMs = 0;
+      writeRecordedPid(paths, null);
+      if (!shuttingDown && !sawAddrInUse) {
+        if (code && code !== 0) {
+          lastDaemonError = lastDaemonError || `torlnk serve exited with code ${code}`;
+          logActivity('warn', 'torlnk', `torlnk serve exited unexpectedly (code ${code}) — scheduling auto-restart`);
+        }
+        scheduleDaemonRestart();
       }
     }
   });
@@ -340,27 +704,58 @@ async function ensureTorlnkServeInternal(paths: AppPaths): Promise<{ started: bo
     await sleep(250);
     if (await isTorlnkServeHealthy(1500)) {
       lastDaemonError = null;
-      logActivity('info', 'torlnk', `Started local torlnk serve on ${TORLNK_BASE_URL} -> ${downloadDir} (never-seed enforced)`);
-      startNeverSeedWatchdog();
-      return { started: true, downloadDir };
+      consecutiveHealthFails = 0;
+      restartAttempts = 0;
+      healthySinceMs = Date.now();
+      logActivity(
+        'info',
+        'torlnk',
+        `Started local torlnk serve on ${TORLNK_BASE_URL} (SSD staging: ${stagingDir} -> ${incomingDir}, never-seed enforced)`,
+      );
+      startSupervisor();
+      void rehydrateIncompleteTorlnkJobs();
+      return { started: true, downloadDir: incomingDir, stagingDir };
     }
     if (!managedChild) break;
   }
 
-  // If another instance won the race to bind port 9161, adopt it cleanly when healthy.
   if (sawAddrInUse && (await isTorlnkServeHealthy(2500))) {
     lastDaemonError = null;
-    startNeverSeedWatchdog();
-    return { started: false, downloadDir };
+    consecutiveHealthFails = 0;
+    restartAttempts = 0;
+    healthySinceMs = Date.now();
+    startSupervisor();
+    return { started: false, downloadDir: incomingDir, stagingDir };
   }
 
   throw new Error(lastDaemonError || 'torlnk serve did not respond on /health within 7.5s');
 }
 
+/**
+ * Call whenever Admin -> Settings updates folder paths so completed torlnk transfers
+ * route to the new incoming folder immediately and staging follows DB location.
+ */
+export function syncTorlnkPaths(paths: AppPaths): void {
+  currentPaths = paths;
+  const newIncoming = resolveIncomingDir(paths);
+  const newStaging = resolveStagingDir(paths);
+  targetIncomingDir = newIncoming;
+
+  if (managedChild && !managedChild.killed && managedStagingDir && managedStagingDir !== newStaging) {
+    logActivity('info', 'torlnk', `Staging path changed (${managedStagingDir} -> ${newStaging}); restarting torlnk serve`);
+    void ensureTorlnkServe(paths).catch(() => {});
+  }
+}
+
 export function stopManagedTorlnkServe(): void {
-  if (neverSeedTimer) {
-    clearInterval(neverSeedTimer);
-    neverSeedTimer = null;
+  shuttingDown = true;
+  if (supervisorTimer) {
+    clearInterval(supervisorTimer);
+    supervisorTimer = null;
+  }
+  if (restartBackoffTimer) {
+    clearTimeout(restartBackoffTimer);
+    restartBackoffTimer = null;
   }
   if (managedChild && !managedChild.killed) {
     try {
@@ -369,37 +764,320 @@ export function stopManagedTorlnkServe(): void {
       /* ignore shutdown errors */
     }
   }
+  if (currentPaths) writeRecordedPid(currentPaths, null);
   managedChild = null;
-  managedDir = null;
+  managedStagingDir = null;
 }
 
-export async function searchTorlnk(options: {
-  query: string;
-  category?: string;
-  timeoutSec?: number;
-}): Promise<TorlnkSearchResponse> {
+/**
+ * Safe cross-drive file move: tries atomic renameSync first (same drive),
+ * then falls back to copying to `<dest>.picsee-part` + atomic rename + unlink
+ * so DownloadMonitor never touches a half-copied file on SMB/NAS drives.
+ */
+function uniqueDestPath(destDir: string, baseName: string): string {
+  const candidate = path.join(destDir, baseName);
+  if (!existsSync(candidate)) return candidate;
+  const ext = path.extname(baseName);
+  const stem = ext ? baseName.slice(0, -ext.length) : baseName;
+  for (let i = 1; i <= 50; i += 1) {
+    const alt = path.join(destDir, `${stem} (${i})${ext}`);
+    if (!existsSync(alt)) return alt;
+  }
+  return path.join(destDir, `${stem}-${Date.now()}${ext}`);
+}
+
+function moveFileSafely(srcFile: string, destDir: string, fileName?: string): string {
+  mkdirSync(destDir, { recursive: true });
+  const target = uniqueDestPath(destDir, fileName || path.basename(srcFile));
+  try {
+    renameSync(srcFile, target);
+    return target;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code !== 'EXDEV' && code !== 'EPERM' && code !== 'EACCES') {
+      throw err;
+    }
+  }
+  const partTarget = `${target}.picsee-part`;
+  try {
+    copyFileSync(srcFile, partTarget);
+    renameSync(partTarget, target);
+    unlinkSync(srcFile);
+    return target;
+  } catch (err) {
+    try {
+      if (existsSync(partTarget)) unlinkSync(partTarget);
+    } catch {
+      /* ignore cleanup error */
+    }
+    throw err;
+  }
+}
+
+function moveEntryToIncoming(srcPath: string, incomingDir: string): number {
+  if (!existsSync(srcPath)) return 0;
+  const st = statSync(srcPath);
+  if (st.isFile()) {
+    moveFileSafely(srcPath, incomingDir);
+    return 1;
+  }
+  if (!st.isDirectory()) return 0;
+
+  const destFolder = uniqueDestPath(incomingDir, path.basename(srcPath));
+  try {
+    renameSync(srcPath, destFolder);
+    return 1;
+  } catch {
+    /* cross-drive directory move below */
+  }
+
+  let moved = 0;
+  const walkAndMove = (currentSrc: string, currentDest: string) => {
+    mkdirSync(currentDest, { recursive: true });
+    for (const entry of readdirSync(currentSrc, { withFileTypes: true })) {
+      const childSrc = path.join(currentSrc, entry.name);
+      const childDest = path.join(currentDest, entry.name);
+      if (entry.isDirectory()) {
+        walkAndMove(childSrc, childDest);
+      } else if (entry.isFile()) {
+        moveFileSafely(childSrc, currentDest, entry.name);
+        moved += 1;
+      }
+    }
+  };
+  walkAndMove(srcPath, destFolder);
+  try {
+    rmSync(srcPath, { recursive: true, force: true });
+  } catch {
+    /* ignore */
+  }
+  return moved;
+}
+
+function findMatchingStagingEntry(stagingDir: string, itemName: string): string | null {
+  if (!stagingDir || !existsSync(stagingDir) || !itemName) return null;
+  const direct = path.join(stagingDir, itemName);
+  if (existsSync(direct)) return direct;
+
+  const normTarget = normalizeTitleKey(itemName);
+  try {
+    for (const entry of readdirSync(stagingDir)) {
+      if (entry.endsWith('.picsee-part')) continue;
+      if (entry.toLowerCase() === itemName.toLowerCase()) {
+        return path.join(stagingDir, entry);
+      }
+      if (normTarget && normalizeTitleKey(entry) === normTarget) {
+        return path.join(stagingDir, entry);
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+async function transferCompletedItemFromStaging(id: string, name: string): Promise<void> {
+  if (!managedStagingDir || !targetIncomingDir) return;
+  if (path.resolve(managedStagingDir).toLowerCase() === path.resolve(targetIncomingDir).toLowerCase()) {
+    updateTorlnkJobStatus(id, 'completed', 100, null);
+    return;
+  }
+  if (movingJobIds.has(id)) return;
+  movingJobIds.add(id);
+  movingJobNames.set(id, name || id);
+  updateTorlnkJobStatus(id, 'moving', 100, null);
+
+  try {
+    // Brief settle delay so Windows releases the last handle after torlnk removes the torrent.
+    await sleep(600);
+    const srcPath = findMatchingStagingEntry(managedStagingDir, name);
+    if (!srcPath) {
+      updateTorlnkJobStatus(id, 'completed', 100, null);
+      return;
+    }
+    const movedCount = moveEntryToIncoming(srcPath, targetIncomingDir);
+    updateTorlnkJobStatus(id, 'completed', 100, null);
+    if (movedCount > 0) {
+      logActivity('info', 'torlnk', `Moved completed download from SSD staging to ${targetIncomingDir}: ${name}`);
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    logActivity('warn', 'torlnk', `Could not move completed download "${name}" to ${targetIncomingDir}: ${msg}`);
+    updateTorlnkJobStatus(id, 'completed', 100, `Move warning: ${msg}`);
+  } finally {
+    movingJobIds.delete(id);
+    movingJobNames.delete(id);
+  }
+}
+
+/**
+ * Sweep any leftover completed files in local SSD staging once torlnk has zero active downloads.
+ */
+function sweepIdleStagingOrphans(): void {
+  if (!managedStagingDir || !targetIncomingDir) return;
+  if (movingJobIds.size > 0 || activeTorlnkNames.size > 0) return;
+  if (!existsSync(managedStagingDir)) return;
+  if (path.resolve(managedStagingDir).toLowerCase() === path.resolve(targetIncomingDir).toLowerCase()) return;
+
+  const now = Date.now();
+  try {
+    for (const entry of readdirSync(managedStagingDir)) {
+      if (entry.endsWith('.picsee-part') || entry.startsWith('.')) continue;
+      const fullPath = path.join(managedStagingDir, entry);
+      const st = statSync(fullPath);
+      if (now - st.mtimeMs < 5000) continue;
+      try {
+        const count = moveEntryToIncoming(fullPath, targetIncomingDir);
+        if (count > 0) {
+          logActivity('info', 'torlnk', `Swept finished staging item to ${targetIncomingDir}: ${entry}`);
+        }
+      } catch {
+        /* retry on next pass */
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+type RawBrowseEntry = {
+  infoHash: string;
+  name: string;
+  sizeBytes: number;
+  seeders: number;
+  leechers: number;
+  numFiles: number;
+  source: string;
+  magnet: string;
+  added?: number;
+};
+
+function buildMagnet(infoHash: string, name: string): string {
+  const hash = infoHash.trim().toLowerCase();
+  const tr = TORLNK_DEFAULT_TRACKERS.map((t) => `&tr=${encodeURIComponent(t)}`).join('');
+  return `magnet:?xt=urn:btih:${hash}&dn=${encodeURIComponent(name)}${tr}`;
+}
+
+async function searchTpbApi(query: string, category: 'movies' | 'tv'): Promise<RawBrowseEntry[]> {
+  const catCode = category === 'movies' ? '207' : '208';
+  const sourceId = category === 'movies' ? 'tpb-movies' : 'tpb-tv';
+  const url = `https://apibay.org/q.php?q=${encodeURIComponent(query)}&cat=${catCode}`;
+  const res = await fetch(url, {
+    headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' },
+    signal: AbortSignal.timeout(9000),
+  });
+  if (!res.ok) throw new Error(`TPB returned ${res.status}`);
+  const rows = (await res.json()) as Array<{
+    id?: string;
+    info_hash?: string;
+    name?: string;
+    size?: string | number;
+    seeders?: string | number;
+    leechers?: string | number;
+    num_files?: string | number;
+    added?: string | number;
+  }>;
+  if (!Array.isArray(rows)) return [];
+  const items: RawBrowseEntry[] = [];
+  for (const row of rows) {
+    const hash = String(row.info_hash || '').trim().toLowerCase();
+    if (!hash || hash === '0000000000000000000000000000000000000000' || row.id === '0') continue;
+    const name = String(row.name || 'Unknown').trim();
+    items.push({
+      infoHash: hash,
+      name,
+      sizeBytes: Number(row.size) || 0,
+      seeders: Number(row.seeders) || 0,
+      leechers: Number(row.leechers) || 0,
+      numFiles: Math.max(1, Number(row.num_files) || 1),
+      source: sourceId,
+      magnet: buildMagnet(hash, name),
+      added: Number(row.added) || undefined,
+    });
+  }
+  return items;
+}
+
+async function searchYtsApi(query: string): Promise<RawBrowseEntry[]> {
+  let lastErr: unknown = new Error('YTS unreachable');
+  for (const domain of YTS_DOMAINS) {
+    try {
+      const res = await fetch(
+        `https://${domain}/api/v2/list_movies.json?query_term=${encodeURIComponent(query)}&limit=50&sort_by=seeds`,
+        {
+          headers: { 'User-Agent': 'torlink/1.12' },
+          signal: AbortSignal.timeout(7000),
+        },
+      );
+      if (!res.ok) {
+        lastErr = new Error(`YTS returned ${res.status}`);
+        continue;
+      }
+      const data = (await res.json()) as {
+        data?: {
+          movies?: Array<{
+            title_long?: string;
+            title?: string;
+            torrents?: Array<{
+              hash?: string;
+              quality?: string;
+              type?: string;
+              size_bytes?: number;
+              seeds?: number;
+              peers?: number;
+              date_uploaded_unix?: number;
+            }>;
+          }>;
+        };
+      };
+      const items: RawBrowseEntry[] = [];
+      for (const movie of data.data?.movies ?? []) {
+        const baseTitle = movie.title_long || movie.title || 'Unknown';
+        for (const t of movie.torrents ?? []) {
+          const hash = String(t.hash || '').trim().toLowerCase();
+          if (!hash) continue;
+          const label = [baseTitle, t.quality, t.type].filter(Boolean).join(' ');
+          items.push({
+            infoHash: hash,
+            name: label,
+            sizeBytes: Number(t.size_bytes) || 0,
+            seeders: Number(t.seeds) || 0,
+            leechers: Number(t.peers) || 0,
+            numFiles: 1,
+            source: 'yts',
+            magnet: buildMagnet(hash, label),
+            added: Number(t.date_uploaded_unix) || undefined,
+          });
+        }
+      }
+      return items;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('YTS unreachable');
+}
+
+async function searchTorlnkViaCliFallback(
+  query: string,
+  category: TorlnkCategory,
+  timeoutSec: number,
+): Promise<{
+  sources: Record<string, TorlnkSourceReport>;
+  failedSources: Array<{ name: string; error: string }>;
+  entries: RawBrowseEntry[];
+}> {
   const cliPath = resolveTorlnkCliPath();
   if (!cliPath) {
     throw new Error('torlnk is not installed in node_modules. Run "npm install torlnk" first.');
   }
-
-  const query = String(options.query || '').trim();
-  if (!query) {
-    throw new Error('Please enter a search query.');
-  }
-
-  const category: TorlnkCategory =
-    options.category === 'movies' || options.category === 'tv' ? options.category : 'all';
-  const timeoutSec = Math.max(5, Math.min(35, Math.round(Number(options.timeoutSec) || 15)));
 
   const args = [cliPath, 'search', query, '--timeout', `${timeoutSec}s`];
   if (category === 'movies' || category === 'tv') {
     args.push('--category', category);
   }
 
-  const startedAt = Date.now();
   let stdoutText = '';
-
   try {
     const res = await execFileAsync(process.execPath, args, {
       cwd: getProjectRoot(),
@@ -411,7 +1089,6 @@ export async function searchTorlnk(options: {
     stdoutText = res.stdout || '';
   } catch (error) {
     const err = error as Error & { stdout?: string; stderr?: string; killed?: boolean };
-    // torlnk exits 1 when every source failed/timed out, yet still prints structured JSON on stdout
     if (err.stdout && err.stdout.trim().startsWith('{')) {
       stdoutText = err.stdout;
     } else if (err.killed) {
@@ -427,9 +1104,6 @@ export async function searchTorlnk(options: {
   }
 
   const parsed = JSON.parse(stdoutText.slice(jsonStart)) as {
-    query?: string;
-    category?: string;
-    count?: number;
     sources?: Record<string, TorlnkSourceReport>;
     results?: Array<{
       infoHash?: string;
@@ -450,76 +1124,165 @@ export async function searchTorlnk(options: {
     .filter(([, s]) => !s.ok)
     .map(([name, s]) => ({ name, error: s.error || s.code || 'Unavailable' }));
 
-  const libIndex = buildLibraryIndex();
-  const results: TorlnkSearchItem[] = (parsed.results ?? [])
-    .filter((item) => Boolean(item.name && (item.magnet || item.link || item.infoHash)))
-    .map((item) => {
-      const name = String(item.name || '');
-      const match = checkLibraryMatch(name, category, libIndex);
+  const entries: RawBrowseEntry[] = [];
+  for (const item of parsed.results ?? []) {
+    const name = String(item.name || '').trim();
+    const hash = String(item.infoHash || '').trim().toLowerCase();
+    const magnet = item.magnet || (hash ? buildMagnet(hash, name) : '');
+    if (!name || (!magnet && !item.link)) continue;
+    entries.push({
+      infoHash: hash,
+      name,
+      sizeBytes: Number(item.sizeBytes) || 0,
+      seeders: Number(item.seeders) || 0,
+      leechers: Number(item.leechers) || 0,
+      numFiles: Number(item.numFiles) || 1,
+      source: String(item.source || 'torlnk'),
+      magnet,
+      added: typeof item.added === 'number' ? item.added : undefined,
+    });
+  }
+  return { sources, failedSources, entries };
+}
+
+export async function searchTorlnk(options: {
+  query: string;
+  category?: string;
+  timeoutSec?: number;
+}): Promise<TorlnkSearchResponse> {
+  const query = String(options.query || '').trim();
+  if (!query) {
+    throw new Error('Please enter a search query.');
+  }
+
+  const category: TorlnkCategory =
+    options.category === 'movies' || options.category === 'tv' ? options.category : 'all';
+  const timeoutSec = Math.max(5, Math.min(35, Math.round(Number(options.timeoutSec) || 15)));
+  const cacheKey = `${category}::${query.toLowerCase()}`;
+
+  const cached = searchCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < SEARCH_CACHE_TTL_MS) {
+    const libIndex = buildLibraryIndex();
+    const refreshedResults = cached.response.results.map((item) => {
+      const match = checkLibraryMatch(item.name, category, libIndex);
       return {
-        infoHash: String(item.infoHash || ''),
-        name,
-        sizeBytes: Number(item.sizeBytes) || 0,
-        seeders: Number(item.seeders) || 0,
-        leechers: Number(item.leechers) || 0,
-        numFiles: Number(item.numFiles) || 1,
-        source: String(item.source || 'unknown'),
-        magnet: item.magnet || undefined,
-        link: item.link || undefined,
-        added: typeof item.added === 'number' ? item.added : undefined,
+        ...item,
         inLibrary: match.inLibrary,
         libraryStatus: match.libraryStatus,
         libraryMatch: match.libraryMatch,
       };
-    })
-    .sort((a, b) => b.seeders - a.seeders || b.sizeBytes - a.sizeBytes);
+    });
+    return { ...cached.response, durationMs: 0, results: refreshedResults };
+  }
 
-  return {
-    query,
-    category,
-    count: results.length,
-    durationMs: Date.now() - startedAt,
-    sources,
-    failedSources,
-    results,
-  };
+  const pending = searchInFlight.get(cacheKey);
+  if (pending) return pending;
+
+  const task = (async (): Promise<TorlnkSearchResponse> => {
+    const startedAt = Date.now();
+    const tasks: Array<{ name: string; run: () => Promise<RawBrowseEntry[]> }> =
+      category === 'movies'
+        ? [
+            { name: 'tpb-movies', run: () => searchTpbApi(query, 'movies') },
+            { name: 'yts', run: () => searchYtsApi(query) },
+          ]
+        : category === 'tv'
+          ? [{ name: 'tpb-tv', run: () => searchTpbApi(query, 'tv') }]
+          : [
+              { name: 'tpb-movies', run: () => searchTpbApi(query, 'movies') },
+              { name: 'tpb-tv', run: () => searchTpbApi(query, 'tv') },
+              { name: 'yts', run: () => searchYtsApi(query) },
+            ];
+
+    const settled = await Promise.allSettled(tasks.map((t) => t.run()));
+    const sources: Record<string, TorlnkSourceReport> = {};
+    const failedSources: Array<{ name: string; error: string }> = [];
+    const byHash = new Map<string, RawBrowseEntry>();
+
+    settled.forEach((outcome, idx) => {
+      const name = tasks[idx].name;
+      if (outcome.status === 'fulfilled') {
+        sources[name] = { ok: true, count: outcome.value.length, error: null, code: null };
+        for (const entry of outcome.value) {
+          const key = entry.infoHash || entry.name.toLowerCase();
+          const prev = byHash.get(key);
+          if (!prev || entry.seeders > prev.seeders) {
+            byHash.set(key, entry);
+          }
+        }
+      } else {
+        const msg = outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason);
+        sources[name] = { ok: false, count: 0, error: msg, code: 'error' };
+        failedSources.push({ name, error: msg });
+      }
+    });
+
+    // Only spawn the external torlnk CLI if all direct fast APIs returned nothing or errored.
+    if (byHash.size === 0) {
+      try {
+        const fallback = await searchTorlnkViaCliFallback(query, category, timeoutSec);
+        Object.assign(sources, fallback.sources);
+        for (const entry of fallback.entries) {
+          const key = entry.infoHash || entry.name.toLowerCase();
+          const prev = byHash.get(key);
+          if (!prev || entry.seeders > prev.seeders) {
+            byHash.set(key, entry);
+          }
+        }
+      } catch {
+        /* keep direct API error report */
+      }
+    }
+
+    const libIndex = buildLibraryIndex();
+    const results: TorlnkSearchItem[] = [...byHash.values()]
+      .map((item) => {
+        const match = checkLibraryMatch(item.name, category, libIndex);
+        return {
+          infoHash: item.infoHash,
+          name: item.name,
+          sizeBytes: item.sizeBytes,
+          seeders: item.seeders,
+          leechers: item.leechers,
+          numFiles: item.numFiles,
+          source: item.source,
+          magnet: item.magnet,
+          added: item.added,
+          inLibrary: match.inLibrary,
+          libraryStatus: match.libraryStatus,
+          libraryMatch: match.libraryMatch,
+        };
+      })
+      .sort((a, b) => b.seeders - a.seeders || b.sizeBytes - a.sizeBytes);
+
+    const response: TorlnkSearchResponse = {
+      query,
+      category,
+      count: results.length,
+      durationMs: Date.now() - startedAt,
+      sources,
+      failedSources,
+      results,
+    };
+
+    if (results.length > 0) {
+      searchCache.set(cacheKey, { at: Date.now(), response });
+      if (searchCache.size > 40) {
+        const oldestKey = searchCache.keys().next().value;
+        if (oldestKey) searchCache.delete(oldestKey);
+      }
+    }
+
+    return response;
+  })();
+
+  searchInFlight.set(cacheKey, task);
+  try {
+    return await task;
+  } finally {
+    searchInFlight.delete(cacheKey);
+  }
 }
-
-const TORLNK_DEFAULT_TRACKERS = [
-  'udp://tracker.opentrackr.org:1337/announce',
-  'udp://open.demonii.com:1337/announce',
-  'udp://tracker.openbittorrent.com:6969/announce',
-  'udp://tracker.torrent.eu.org:451/announce',
-  'udp://exodus.desync.com:6969/announce',
-  'udp://open.stealth.si:80/announce',
-  'udp://tracker.dler.org:6969/announce',
-  'http://tracker.opentrackr.org:1337/announce',
-  'http://tracker.openbittorrent.com:80/announce',
-  'http://tracker.dler.org:6969/announce',
-  'https://tracker.tamersunion.org:443/announce',
-];
-
-const YTS_DOMAINS = ['yts.mx', 'yts.am', 'yts.rs'];
-const TOP_CACHE_TTL_MS = 3 * 60 * 1000;
-const topCache = new Map<'movies' | 'tv', { at: number; response: TorlnkSearchResponse }>();
-
-function buildMagnet(infoHash: string, name: string): string {
-  const hash = infoHash.trim().toLowerCase();
-  const tr = TORLNK_DEFAULT_TRACKERS.map((t) => `&tr=${encodeURIComponent(t)}`).join('');
-  return `magnet:?xt=urn:btih:${hash}&dn=${encodeURIComponent(name)}${tr}`;
-}
-
-type RawBrowseEntry = {
-  infoHash: string;
-  name: string;
-  sizeBytes: number;
-  seeders: number;
-  leechers: number;
-  numFiles: number;
-  source: string;
-  magnet: string;
-  added?: number;
-};
 
 async function fetchTpbTop100(category: 'movies' | 'tv'): Promise<RawBrowseEntry[]> {
   const url =
@@ -528,7 +1291,7 @@ async function fetchTpbTop100(category: 'movies' | 'tv'): Promise<RawBrowseEntry
       : 'https://apibay.org/precompiled/data_top100_208.json';
   const sourceId = category === 'movies' ? 'tpb-movies' : 'tpb-tv';
   const res = await fetch(url, {
-    headers: { 'User-Agent': 'torlink/1.12' },
+    headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' },
     signal: AbortSignal.timeout(10000),
   });
   if (!res.ok) throw new Error(`TPB returned ${res.status}`);
@@ -669,7 +1432,6 @@ export async function browseTorlnkTop(
   const cached = topCache.get(category);
   const libIndex = buildLibraryIndex();
   if (!refresh && cached && Date.now() - cached.at < TOP_CACHE_TTL_MS) {
-    // Re-evaluate In Library badges fresh against SQLite in case something was just imported
     const refreshedResults = cached.response.results.map((item) => {
       const match = checkLibraryMatch(item.name, category, libIndex);
       return {
@@ -745,44 +1507,84 @@ export async function browseTorlnkTop(
   return response;
 }
 
-type RawTorlnkDownload = {
-  id?: string;
-  infoHash?: string;
-  name?: string;
-  status?: string;
-  progress?: number;
-  peers?: number;
-  speed?: number;
-  uploaded?: number;
-  trackerError?: string;
-  seedTimeMs?: number;
-  seedUntil?: number | null;
-};
+function annotateDownloadItems(items: RawTorlnkDownload[]): RawTorlnkDownload[] {
+  const now = Date.now();
+  const seenKeys = new Set<string>();
 
-export async function getTorlnkDownloads(): Promise<{
-  serving: boolean;
-  downloadDir: string | null;
-  items: RawTorlnkDownload[];
-  seeds: RawTorlnkDownload[];
-}> {
-  if (!(await isTorlnkServeHealthy())) {
+  const annotated = items.map((item) => {
+    const key = String(item.id || item.infoHash || item.name || '');
+    seenKeys.add(key);
+    const statusLower = String(item.status || 'downloading').toLowerCase();
+    const progress = Number(item.progress ?? 0);
+    const peers = Number(item.peers ?? 0);
+    const speed = Number(item.speed ?? 0);
+
+    const prev = progressWatch.get(key);
+    if (!prev || prev.progress !== progress || speed > 0 || statusLower !== 'downloading') {
+      progressWatch.set(key, { progress, at: now });
+    }
+    const unchangedMs = now - (progressWatch.get(key)?.at ?? now);
+    const stalled =
+      statusLower === 'downloading' &&
+      peers === 0 &&
+      speed === 0 &&
+      unchangedMs >= STALL_THRESHOLD_MS;
+
+    return {
+      ...item,
+      stalled,
+      stalledSec: stalled ? Math.round(unchangedMs / 1000) : 0,
+      moving: movingJobIds.has(key),
+    };
+  });
+
+  // Also surface items currently copying from local SSD staging to Z:\ incoming
+  for (const [id, name] of movingJobNames.entries()) {
+    if (!seenKeys.has(id)) {
+      annotated.push({
+        id,
+        infoHash: id,
+        name,
+        status: 'moving',
+        progress: 100,
+        peers: 0,
+        speed: 0,
+        moving: true,
+        stalled: false,
+        stalledSec: 0,
+      });
+    }
+  }
+
+  for (const key of progressWatch.keys()) {
+    if (!seenKeys.has(key)) progressWatch.delete(key);
+  }
+
+  return annotated;
+}
+
+async function fetchTorlnkDownloadsFresh(): Promise<TorlnkDownloadsSnapshot> {
+  const downloadDir = targetIncomingDir || managedStagingDir;
+  if (!(await isTorlnkServeHealthy(3000))) {
     activeTorlnkNames = new Set<string>();
-    return { serving: false, downloadDir: managedDir, items: [], seeds: [] };
+    return { serving: false, downloadDir, stagingDir: managedStagingDir, items: [], seeds: [] };
   }
   const res = await fetch(`${TORLNK_BASE_URL}/downloads`, {
-    signal: AbortSignal.timeout(3000),
+    signal: AbortSignal.timeout(4000),
   });
   if (!res.ok) {
-    return { serving: true, downloadDir: managedDir, items: [], seeds: [] };
+    return { serving: true, downloadDir, stagingDir: managedStagingDir, items: [], seeds: [] };
   }
   const body = (await res.json()) as {
     downloads?: RawTorlnkDownload[];
     seeds?: RawTorlnkDownload[];
   };
-  const items = Array.isArray(body.downloads) ? body.downloads : [];
+  const rawItems = Array.isArray(body.downloads) ? body.downloads : [];
   const seeds = Array.isArray(body.seeds) ? body.seeds : [];
+  const items = annotateDownloadItems(rawItems);
+
   activeTorlnkNames = new Set(
-    items
+    rawItems
       .filter((item) => {
         const s = String(item.status || '').toLowerCase();
         return s !== 'done' && s !== 'complete' && s !== 'finished';
@@ -790,26 +1592,66 @@ export async function getTorlnkDownloads(): Promise<{
       .map((item) => String(item.name || '').trim().toLowerCase())
       .filter(Boolean),
   );
+
   return {
     serving: true,
-    downloadDir: managedDir,
+    downloadDir,
+    stagingDir: managedStagingDir,
     items,
     seeds,
   };
 }
 
-export type SafeTorlnkAction = 'pause' | 'resume' | 'stop-seed' | 'remove';
+export async function getTorlnkDownloads(options?: { force?: boolean }): Promise<TorlnkDownloadsSnapshot> {
+  if (!options?.force && downloadsCache && Date.now() - downloadsCache.at < DOWNLOADS_CACHE_TTL_MS) {
+    return downloadsCache.data;
+  }
+  if (downloadsInFlight) return downloadsInFlight;
+  downloadsInFlight = fetchTorlnkDownloadsFresh()
+    .then((data) => {
+      downloadsCache = { at: Date.now(), data };
+      return data;
+    })
+    .finally(() => {
+      downloadsInFlight = null;
+    });
+  return downloadsInFlight;
+}
 
-export async function controlTorlnkDownload(id: string, action: SafeTorlnkAction) {
-  const allowed: SafeTorlnkAction[] = ['pause', 'resume', 'stop-seed', 'remove'];
+export type SafeTorlnkAction = 'pause' | 'resume' | 'stop-seed' | 'remove' | 'retry';
+
+export async function controlTorlnkDownload(id: string, action: SafeTorlnkAction, paths?: AppPaths) {
+  const allowed: SafeTorlnkAction[] = ['pause', 'resume', 'stop-seed', 'remove', 'retry'];
   if (!allowed.includes(action)) {
     throw new Error(`Disallowed torlnk action: ${action}`);
   }
+
+  downloadsCache = null;
+
+  if (action === 'retry') {
+    const job = getTorlnkJobById(id);
+    try {
+      await controlTorlnkDownload(id, 'remove');
+    } catch {
+      /* may already be gone from torlnk */
+    }
+    const targetPaths = paths || currentPaths;
+    if (!targetPaths || !job || (!job.magnet && !job.link)) {
+      throw new Error('Cannot retry this download — original magnet link is not recorded.');
+    }
+    progressWatch.delete(id);
+    return addToTorlnk(targetPaths, {
+      magnet: job.magnet || undefined,
+      link: job.link || undefined,
+      name: job.name,
+    });
+  }
+
   const res = await fetch(`${TORLNK_BASE_URL}/control`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id, action }),
-    signal: AbortSignal.timeout(4000),
+    signal: AbortSignal.timeout(5000),
   });
   const text = await res.text();
   let payload: unknown = {};
@@ -821,47 +1663,92 @@ export async function controlTorlnkDownload(id: string, action: SafeTorlnkAction
   if (!res.ok) {
     throw new Error(`torlnk control failed (${res.status}): ${text.slice(0, 160)}`);
   }
+
+  if (action === 'remove') {
+    updateTorlnkJobStatus(id, 'removed');
+    progressWatch.delete(id);
+  } else if (action === 'pause') {
+    updateTorlnkJobStatus(id, 'paused');
+  } else if (action === 'resume') {
+    updateTorlnkJobStatus(id, 'downloading');
+    progressWatch.delete(id);
+  }
+
   return payload;
 }
 
 /**
- * Hard never-seed enforcer: checks torlnk's `seeds` list and finished `downloads`
- * (note: torlnk reports progress as integer 0..100, NOT 0..1!).
- * Immediately stops seeding and removes completed entries WITHOUT deleting files
- * so Windows releases file locks for Newflix's DownloadMonitor to import into the NAS.
+ * Supervised periodic pass:
+ * 1. Never kills itself on transient timeouts.
+ * 2. Hard-enforces never-seed on `seeds` and completed `downloads`, then moves finished
+ *    items from local SSD staging to `downloadWatchFolders[0]`.
+ * 3. Recovers a wedged daemon after 3 consecutive health failures.
  */
-async function enforceNeverSeedPass(): Promise<void> {
+async function runSupervisorPass(): Promise<void> {
+  if (shuttingDown || supervisorBusy) return;
+  supervisorBusy = true;
   try {
-    const { serving, items, seeds } = await getTorlnkDownloads();
-    if (!serving || (!items.length && !seeds.length)) {
-      if (neverSeedTimer) {
-        clearInterval(neverSeedTimer);
-        neverSeedTimer = null;
+    const { serving, items, seeds } = await getTorlnkDownloads({ force: true });
+    if (!serving) {
+      consecutiveHealthFails += 1;
+      const hasPendingJobs = listIncompleteTorlnkJobs().length > 0;
+      if (
+        consecutiveHealthFails >= HEALTH_FAIL_RESTART_THRESHOLD &&
+        currentPaths &&
+        (managedChild || hasPendingJobs)
+      ) {
+        consecutiveHealthFails = 0;
+        logActivity('warn', 'torlnk', 'torlnk serve failed 3 consecutive health checks — restarting daemon');
+        if (managedChild && !managedChild.killed) {
+          try {
+            managedChild.kill();
+          } catch {
+            /* ignore */
+          }
+          managedChild = null;
+        }
+        await ensureTorlnkServe(currentPaths).catch((err) => {
+          lastDaemonError = err instanceof Error ? err.message : String(err);
+        });
       }
       return;
+    }
+
+    consecutiveHealthFails = 0;
+    if (healthySinceMs && Date.now() - healthySinceMs > 30_000) {
+      restartAttempts = 0;
     }
 
     // 1. Immediately stop & remove anything that entered the `seeds` list
     for (const seed of seeds) {
       const id = seed.id || seed.infoHash;
       if (!id) continue;
+      const itemName = seed.name || id;
       try {
         await controlTorlnkDownload(id, 'stop-seed');
       } catch {
         /* ignore if already stopped */
       }
       try {
-        await controlTorlnkDownload(id, 'remove');
-        logActivity('info', 'torlnk', `Download finished — stopped seeding and released file(s): ${seed.name || id}`);
+        await fetch(`${TORLNK_BASE_URL}/control`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id, action: 'remove' }),
+          signal: AbortSignal.timeout(4000),
+        });
+        logActivity('info', 'torlnk', `Download finished — stopped seeding and released file(s): ${itemName}`);
       } catch {
         /* ignore if already removed */
       }
+      void transferCompletedItemFromStaging(id, itemName);
     }
 
-    // 2. Also handle items in `downloads` that truly reached 100% / done
+    // 2. Handle items in `downloads` that reached 100% / done / seeding, and sync job progress
     for (const item of items) {
+      if (item.moving) continue;
       const id = item.id || item.infoHash;
       if (!id) continue;
+      const itemName = item.name || id;
       const statusStr = String(item.status || '').toLowerCase();
       const progressPct = Number(item.progress ?? 0);
       const isComplete =
@@ -875,50 +1762,65 @@ async function enforceNeverSeedPass(): Promise<void> {
         try {
           await controlTorlnkDownload(id, 'stop-seed');
         } catch {
-          /* ignore if already stopped */
+          /* ignore */
         }
         try {
-          await controlTorlnkDownload(id, 'remove');
-          logActivity('info', 'torlnk', `Download finished — stopped seeding and released file(s): ${item.name || id}`);
+          await fetch(`${TORLNK_BASE_URL}/control`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id, action: 'remove' }),
+            signal: AbortSignal.timeout(4000),
+          });
+          logActivity('info', 'torlnk', `Download finished — stopped seeding and released file(s): ${itemName}`);
         } catch {
-          /* ignore if already removed */
+          /* ignore */
         }
+        void transferCompletedItemFromStaging(id, itemName);
+      } else {
+        updateTorlnkJobStatus(id, item.stalled ? 'stalled' : statusStr || 'downloading', progressPct, null);
       }
     }
+
+    // 3. Sweep any completed files left in local SSD staging once idle
+    if (!items.length && !seeds.length) {
+      sweepIdleStagingOrphans();
+    }
   } catch {
-    /* ignore transient polling errors */
+    /* never crash supervisor on transient polling errors */
+  } finally {
+    supervisorBusy = false;
   }
 }
 
-function startNeverSeedWatchdog(): void {
-  if (neverSeedTimer) return;
-  neverSeedTimer = setInterval(() => {
-    void enforceNeverSeedPass();
-  }, 4000);
+function startSupervisor(): void {
+  if (supervisorTimer || shuttingDown) return;
+  supervisorTimer = setInterval(() => {
+    void runSupervisorPass();
+  }, SUPERVISOR_INTERVAL_MS);
 }
 
 export async function addToTorlnk(
   paths: AppPaths,
   input: { magnet?: string; link?: string; name?: string },
 ) {
-  const magnet = String(input.magnet || '').trim();
+  currentPaths = paths;
+  const rawMagnet = String(input.magnet || '').trim();
   const link = String(input.link || '').trim();
-  if (!magnet && !link) {
+  if (!rawMagnet && !link) {
     throw new Error('Missing magnet or torrent link.');
   }
 
-  await ensureTorlnkServe(paths);
+  const magnet = rawMagnet ? enrichMagnetWithTrackers(rawMagnet) : '';
+  const { downloadDir, stagingDir } = await ensureTorlnkServe(paths);
 
   // Always enforce seedTime: "1s" per torrent (never 0, since 0 means seed forever in torlnk!)
-  const body = magnet
-    ? { magnet, seedTime: '1s' }
-    : { link, seedTime: '1s' };
+  const body = magnet ? { magnet, seedTime: '1s' } : { link, seedTime: '1s' };
 
   const res = await fetch(`${TORLNK_BASE_URL}/add`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(8000),
+    signal: AbortSignal.timeout(10000),
   });
 
   const text = await res.text();
@@ -933,8 +1835,15 @@ export async function addToTorlnk(
     throw new Error(String(payload.error || text || `torlnk /add failed (${res.status})`));
   }
 
+  downloadsCache = null;
+
+  const addedId =
+    (typeof payload.infoHash === 'string' && payload.infoHash) ||
+    (typeof payload.id === 'string' && payload.id) ||
+    (magnet ? extractInfoHashFromMagnet(magnet) : null) ||
+    `job-${Date.now()}`;
+
   // If the torrent was already in torlnk's queue in a paused/stopped state, resume it automatically.
-  const addedId = typeof payload.infoHash === 'string' ? payload.infoHash : '';
   if (addedId && payload.outcome === 'duplicate') {
     try {
       await controlTorlnkDownload(addedId, 'resume');
@@ -943,7 +1852,18 @@ export async function addToTorlnk(
     }
   }
 
-  startNeverSeedWatchdog();
-  logActivity('info', 'torlnk', `Started download via torlnk (never-seed): ${input.name || magnet.slice(0, 60) || link}`);
-  return { ok: true, downloadDir: resolveDownloadDir(paths), result: payload };
+  upsertTorlnkJob({
+    id: addedId,
+    infoHash: typeof payload.infoHash === 'string' ? payload.infoHash : extractInfoHashFromMagnet(magnet),
+    name: input.name || (typeof payload.name === 'string' ? payload.name : addedId),
+    magnet: magnet || null,
+    link: link || null,
+    status: 'downloading',
+    progress: 0,
+    lastError: null,
+  });
+
+  startSupervisor();
+  logActivity('info', 'torlnk', `Started download via torlnk (SSD staging, never-seed): ${input.name || magnet.slice(0, 60) || link}`);
+  return { ok: true, downloadDir, stagingDir, result: payload };
 }

@@ -45,6 +45,7 @@ import {
   getTorlnkStatus,
   searchTorlnk,
   stopManagedTorlnkServe,
+  syncTorlnkPaths,
   type SafeTorlnkAction,
 } from './services/torlnk.js';
 import {
@@ -303,7 +304,7 @@ async function main(): Promise<void> {
         const id = String(request.body?.id || '').trim();
         const action = String(request.body?.action || '').trim() as SafeTorlnkAction;
         if (!id) return reply.code(400).send({ error: 'Missing download id' });
-        return await controlTorlnkDownload(id, action);
+        return await controlTorlnkDownload(id, action, paths);
       } catch (error) {
         return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
       }
@@ -517,6 +518,7 @@ async function main(): Promise<void> {
       setSetting('movies_path', paths.movies);
       setSetting('tv_path', paths.tv);
       restartWatchers();
+      syncTorlnkPaths(paths);
 
       logActivity('info', 'settings', 'Updated folder paths from Admin and restarted download monitor', {
         environment: paths.environment,

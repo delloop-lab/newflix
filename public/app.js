@@ -2378,7 +2378,9 @@ async function refreshTorlnkStatus() {
       if (startBtn) startBtn.hidden = false;
     }
     if (sub && st.downloadDir) {
-      sub.textContent = `Saves to ${st.downloadDir} · stops seeding & releases files automatically at 100%.`;
+      sub.textContent = st.stagingDir && st.stagingDir !== st.downloadDir
+        ? `Stages locally on SSD → moves to ${st.downloadDir} at 100% · never-seed enforced.`
+        : `Saves to ${st.downloadDir} · stops seeding & releases files automatically at 100%.`;
     }
   } catch {
     /* ignore transient errors */
@@ -2589,23 +2591,43 @@ async function refreshTorlnkQueue() {
         const rawState = String(dl.status || 'downloading').toLowerCase();
         const isPaused = rawState.includes('pause');
         const isQueued = rawState === 'queued';
+        const isMoving = Boolean(dl.moving) || rawState === 'moving';
+        const isStalled = Boolean(dl.stalled) && !isPaused && !isMoving;
         const peerCount = Number(dl.peers) || 0;
         const speed = formatTorlnkSpeed(dl.speed);
-        const isConnecting = rawState === 'downloading' && pct === 0 && peerCount === 0 && !speed;
-        const stateLabel = isPaused
-          ? 'Paused'
-          : isQueued
-            ? 'Queued (waiting for active slot)'
-            : isConnecting
-              ? 'Connecting to peers / fetching metadata…'
-              : 'Downloading';
+        const isConnecting = !isMoving && !isStalled && rawState === 'downloading' && pct === 0 && peerCount === 0 && !speed;
+        const stateLabel = isMoving
+          ? 'Finished — moving from SSD staging to library folder…'
+          : isPaused
+            ? 'Paused'
+            : isQueued
+              ? 'Queued (waiting for active slot)'
+              : isStalled
+                ? `Stalled (0 peers for ${Math.max(1, Math.round((dl.stalledSec || 90) / 60))}m)`
+                : isConnecting
+                  ? 'Connecting to peers / fetching metadata…'
+                  : 'Downloading';
         const peers = peerCount > 0 ? `${peerCount} peers` : null;
-        const meta = [stateLabel, isConnecting ? null : `${pct}%`, speed || null, peers, dl.trackerError || null]
+        const meta = [
+          stateLabel,
+          isConnecting || isMoving ? null : `${pct}%`,
+          isMoving ? null : speed || null,
+          isMoving ? null : peers,
+          dl.trackerError || null,
+        ]
           .filter(Boolean)
           .join(' · ');
-        const barHtml = isConnecting
+        const barColor = isMoving ? '#22c55e' : isStalled ? '#f59e0b' : '#e50914';
+        const barHtml = isConnecting || isMoving
           ? '<div class="torlnk-bar-connecting"></div>'
-          : `<div style="height:100%;width:${pct}%;background:#e50914;transition:width 0.3s ease;"></div>`;
+          : `<div style="height:100%;width:${pct}%;background:${barColor};transition:width 0.3s ease;"></div>`;
+        const actionsHtml = isMoving
+          ? '<span class="pill" style="opacity:0.85;">Finalizing…</span>'
+          : `
+              ${isStalled ? `<button type="button" class="btn-secondary torlnk-dl-btn" data-torlnk-ctrl="${escapeHtml(id)}" data-torlnk-act="retry">Retry</button>` : ''}
+              <button type="button" class="btn-secondary torlnk-dl-btn" data-torlnk-ctrl="${escapeHtml(id)}" data-torlnk-act="${isPaused ? 'resume' : 'pause'}">${isPaused ? 'Resume' : 'Pause'}</button>
+              <button type="button" class="btn-secondary torlnk-dl-btn" data-torlnk-ctrl="${escapeHtml(id)}" data-torlnk-act="remove">Stop &amp; Remove</button>
+            `;
         return `
           <div class="row" style="align-items:center;">
             <div style="flex:1;min-width:0;">
@@ -2616,8 +2638,7 @@ async function refreshTorlnkQueue() {
               </div>
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
-              <button type="button" class="btn-secondary torlnk-dl-btn" data-torlnk-ctrl="${escapeHtml(id)}" data-torlnk-act="${isPaused ? 'resume' : 'pause'}">${isPaused ? 'Resume' : 'Pause'}</button>
-              <button type="button" class="btn-secondary torlnk-dl-btn" data-torlnk-ctrl="${escapeHtml(id)}" data-torlnk-act="remove">Stop &amp; Remove</button>
+              ${actionsHtml}
             </div>
           </div>`;
       })
