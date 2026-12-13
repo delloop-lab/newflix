@@ -134,7 +134,20 @@ const HOST = process.env.NEWFLIX_HOST ?? '0.0.0.0';
 async function main(): Promise<void> {
   const paths = loadPaths();
   initDatabase(paths);
-  ensureMediaFolders(paths);
+  // Only ensure local SSD folders at boot. Probing Z:\ / W:\ with existsSync can
+  // freeze the whole process when the Synology share is slow or offline.
+  try {
+    ensureMediaFolders({
+      ...paths,
+      mediaRoot: paths.temp,
+      movies: paths.artworkCache,
+      extraMovieFolders: [],
+      tv: paths.subtitlesCache,
+      downloadWatchFolders: [paths.temp],
+    });
+  } catch {
+    /* ignore */
+  }
 
   const app = Fastify({ logger: true, bodyLimit: 8 * 1024 * 1024 });
   await app.register(cors, { origin: true });
@@ -1129,12 +1142,13 @@ async function main(): Promise<void> {
 
   // Listen first so health/admin/TV never wait on NAS download scans at boot.
   await app.listen({ port: PORT, host: HOST });
-  // Stagger background NAS work — starting chokidar/polling on Z:\ too early freezes Node.
-  setTimeout(() => autoLibrary.start(), 8_000);
-  setTimeout(() => monitor.start(), 20_000);
-  setTimeout(() => startActiveDownloadsCache(paths), 25_000);
-  // Non-blocking auto-resume for local torlnk serve (never-seed enforced)
-  void ensureTorlnkServe(paths).catch(() => {});
+  // Stagger background NAS/SMB work — sync existsSync or chokidar on Z:\ can freeze Node.
+  setTimeout(() => autoLibrary.start(), 30_000);
+  setTimeout(() => monitor.start(), 45_000);
+  setTimeout(() => startActiveDownloadsCache(paths), 50_000);
+  setTimeout(() => {
+    void ensureTorlnkServe(paths).catch(() => {});
+  }, 20_000);
   // Advisory-only periodic new-episode checker (never auto-downloads)
   startEpisodeAdvisorScheduler();
   logActivity('info', 'system', 'PicSee Media Manager started', {

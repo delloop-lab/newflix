@@ -178,15 +178,9 @@ function getTorlnkVersion(): string | null {
 }
 
 function resolveIncomingDir(paths: AppPaths): string {
-  const dir = paths.downloadWatchFolders?.[0] || paths.temp;
-  if (dir && !existsSync(dir)) {
-    try {
-      mkdirSync(dir, { recursive: true });
-    } catch {
-      /* ignore if SMB drive is temporarily unreachable */
-    }
-  }
-  return dir;
+  // Never existsSync()/mkdirSync() mapped NAS paths here — a wedged SMB share
+  // freezes the whole Node process and makes admin/Fire TV look "crashed".
+  return paths.downloadWatchFolders?.[0] || paths.temp;
 }
 
 /**
