@@ -720,7 +720,7 @@ function renderFireTv(firetv) {
       </div>
       <div class="row">
         <div>
-          <strong>Pre-built Newflix TV APK</strong>
+          <strong>Pre-built PicSee TV APK</strong>
           <div class="meta">${escapeHtml(apk.available ? `${apk.path} (${formatBytes(apk.sizeBytes)})` : 'APK not built yet — run Gradle or copy dist/newflix-tv.apk')}</div>
         </div>
         ${badge(apk.available ? 'Ready' : 'Missing', apk.available ? 'ok' : 'danger')}
@@ -740,7 +740,7 @@ function renderFireTv(firetv) {
   const devices = firetv.devices || [];
   if (!devices.length) {
     devicesMount.innerHTML =
-      '<div class="empty">No Fire Sticks saved yet. Add your Fire Stick IP above to push Newflix in one click.</div>';
+      '<div class="empty">No Fire Sticks saved yet. Add your Fire Stick IP above to push PicSee in one click.</div>';
     return;
   }
 
@@ -801,7 +801,7 @@ async function handleFireTvDeviceAction(action, id, button) {
         : action === 'test'
           ? 'Testing ADB connection…'
           : action === 'launch'
-            ? 'Launching Newflix on Fire Stick…'
+            ? 'Launching PicSee on Fire Stick…'
             : 'Removing…';
   }
 
@@ -1083,7 +1083,7 @@ function openDeleteModal(kind, id, title, { defaultDeleteFiles = false } = {}) {
   openAdminModal(
     `Delete ${label}`,
     `
-      <p>Remove <strong>${escapeHtml(title)}</strong> from the Newflix catalogue?</p>
+      <p>Remove <strong>${escapeHtml(title)}</strong> from the PicSee catalogue?</p>
       <label class="checkbox-row">
         <input id="modal-delete-files" type="checkbox"${defaultDeleteFiles ? ' checked' : ''} />
         <span>Also permanently delete the video file(s) from disk</span>
@@ -1652,7 +1652,7 @@ async function applyGitHubUpdateNow() {
   const status = el('update-status');
   const checkBtn = el('check-update-btn');
   const applyBtn = el('apply-update-btn');
-  if (!window.confirm('Download the latest Newflix update from GitHub and restart the server now?')) {
+  if (!window.confirm('Download the latest PicSee update from GitHub and restart the server now?')) {
     return;
   }
   if (checkBtn) checkBtn.disabled = true;
@@ -1665,7 +1665,7 @@ async function applyGitHubUpdateNow() {
     if (!res.ok) throw new Error(data.error || 'Update failed');
 
     if (status) {
-      status.textContent = `Updated to ${data.shortSha} (${data.method})! Restarting Newflix…`;
+      status.textContent = `Updated to ${data.shortSha} (${data.method})! Restarting PicSee…`;
     }
 
     // Wait briefly for shutdown then poll /api/health until the restarted server comes back.
@@ -1675,7 +1675,7 @@ async function applyGitHubUpdateNow() {
       try {
         const health = await fetch('/api/health', { cache: 'no-store' });
         if (health.ok) {
-          if (status) status.textContent = `Newflix restarted on ${data.shortSha}! Reloading…`;
+          if (status) status.textContent = `PicSee restarted on ${data.shortSha}! Reloading…`;
           window.location.reload();
           return;
         }
@@ -1685,7 +1685,7 @@ async function applyGitHubUpdateNow() {
       await new Promise((r) => setTimeout(r, 1200));
     }
     if (status) {
-      status.textContent = 'Update applied, but automatic reload timed out. Please refresh or click Start Newflix.';
+      status.textContent = 'Update applied, but automatic reload timed out. Please refresh or restart PicSee.';
     }
   } catch (error) {
     if (status) status.textContent = error instanceof Error ? error.message : String(error);

@@ -106,7 +106,6 @@ button {
 }
 
 .opener-stage {
-  --n-center-x: 136px;
   position: relative;
   width: 100vw;
   height: 100vh;
@@ -116,400 +115,65 @@ button {
   overflow: hidden;
 }
 
-.opener-glow {
-  position: absolute;
-  width: 340px;
-  height: 340px;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(229, 9, 20, 0.42) 0%, rgba(229, 9, 20, 0.14) 42%, transparent 72%);
-  filter: blur(26px);
-  opacity: 0;
-  transform: scale(0.7);
-  will-change: transform, opacity;
-  pointer-events: none;
-}
-
-.opener-camera {
-  position: relative;
-  z-index: 2;
-  display: grid;
-  place-items: center;
-  transform-origin: 12% 46%;
-  will-change: transform, opacity;
-}
-
-.opener-lockup {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 8px 10px;
-  user-select: none;
-}
-
-.opener-n-wrap {
-  width: 84px;
-  height: 96px;
-  flex: 0 0 84px;
-  transform: translateX(var(--n-center-x));
-  will-change: transform, filter;
-}
-
-.opener-n-svg {
+.opener-logo {
   display: block;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-
-.opener-n-svg .n-seg {
+  width: min(56vw, 440px);
+  height: auto;
   opacity: 0;
+  transform: scale(0.72);
   will-change: transform, opacity;
-}
-
-.opener-n-svg .n-seg-left {
-  transform-box: fill-box;
-  transform-origin: 50% 100%;
-  transform: scaleY(0);
-}
-
-.opener-n-svg .n-seg-right {
-  transform-box: fill-box;
-  transform-origin: 50% 100%;
-  transform: scaleY(0);
-}
-
-.opener-n-svg .n-seg-diag {
-  transform-box: fill-box;
-  transform-origin: 12% 0%;
-  transform: scaleY(0);
-}
-
-.opener-text {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  padding-top: 2px;
-  min-width: 268px;
-  will-change: transform, opacity;
-}
-
-.opener-word-wrap {
-  position: relative;
-  overflow: hidden;
-  line-height: 0.94;
-}
-
-.opener-word {
-  position: relative;
-  display: inline-block;
-  font-family: "Segoe UI", "Trebuchet MS", system-ui, -apple-system, sans-serif;
-  font-size: 74px;
-  font-weight: 900;
-  letter-spacing: -0.03em;
-  color: #ffffff;
-  opacity: 0;
-  transform: translateX(-28px);
-  will-change: transform, opacity;
-}
-
-.opener-word::after {
-  content: attr(data-text);
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    110deg,
-    transparent 0%,
-    transparent 36%,
-    rgba(255, 255, 255, 0.96) 50%,
-    transparent 64%,
-    transparent 100%
-  );
-  background-size: 240% 100%;
-  background-position: 140% 0;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  opacity: 0;
+  user-select: none;
   pointer-events: none;
-  will-change: background-position, opacity;
 }
 
-.opener-sub {
-  margin-top: 6px;
-  margin-left: 6px;
-  font-family: "Consolas", "Courier New", ui-monospace, monospace;
-  font-size: 21px;
-  font-weight: 500;
-  letter-spacing: 0.05em;
-  color: rgba(248, 250, 252, 0.92);
-  opacity: 0;
-  transform: translateY(8px);
-  will-change: transform, opacity;
+.splash.is-playing .opener-logo {
+  animation: opener-picsee-anim var(--splash-duration, 2.4s) cubic-bezier(0.4, 0, 0.2, 1) forwards;
 }
 
-/* Vertical spectrum light streaks radiating from the "N" bars during final zoom */
-.opener-streaks {
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  pointer-events: none;
-  overflow: hidden;
-  opacity: 0;
-  will-change: opacity;
-}
-
-.opener-streaks .streak {
-  position: absolute;
-  top: -12vh;
-  bottom: -12vh;
-  left: 50%;
-  width: var(--sw, 2.2vw);
-  margin-left: calc(var(--sw, 2.2vw) / -2);
-  background: linear-gradient(
-    180deg,
-    transparent 0%,
-    var(--sc, #e50914) 16%,
-    var(--sc, #e50914) 44%,
-    rgba(255, 255, 255, 0.72) 50%,
-    var(--sc, #e50914) 56%,
-    var(--sc, #e50914) 84%,
-    transparent 100%
-  );
-  filter: blur(var(--sb, 5px));
-  mix-blend-mode: screen;
-  opacity: 0;
-  transform: translateX(var(--sx0, 0vw)) scaleX(0.35) scaleY(0.6);
-  will-change: transform, opacity;
-}
-
-.opener-streaks .s1  { --sc: #e50914; --sw: 3.2vw; --sb: 6px;  --sx0: -4.2vw; --sx1: -47vw; --d: 0.00s; }
-.opener-streaks .s2  { --sc: #ff5e1a; --sw: 2.2vw; --sb: 5px;  --sx0: -3.2vw; --sx1: -37vw; --d: 0.04s; }
-.opener-streaks .s3  { --sc: #ff1e8a; --sw: 2.6vw; --sb: 6px;  --sx0: -2.4vw; --sx1: -28vw; --d: 0.06s; }
-.opener-streaks .s4  { --sc: #1f9bff; --sw: 2.2vw; --sb: 5px;  --sx0: -1.6vw; --sx1: -20vw; --d: 0.09s; }
-.opener-streaks .s5  { --sc: #8b3dff; --sw: 2.6vw; --sb: 6px;  --sx0: -1.0vw; --sx1: -13vw; --d: 0.05s; }
-.opener-streaks .s6  { --sc: #e50914; --sw: 3.6vw; --sb: 5px;  --sx0: -3.6vw; --sx1: -6vw;  --d: 0.02s; }
-.opener-streaks .s7  { --sc: #ff5e1a; --sw: 1.8vw; --sb: 4px;  --sx0: -0.6vw; --sx1: -2vw;  --d: 0.08s; }
-.opener-streaks .s8  { --sc: #e50914; --sw: 3.6vw; --sb: 5px;  --sx0: 3.6vw;  --sx1: 5vw;   --d: 0.02s; }
-.opener-streaks .s9  { --sc: #ff1e8a; --sw: 2.4vw; --sb: 6px;  --sx0: 1.2vw;  --sx1: 12vw;  --d: 0.05s; }
-.opener-streaks .s10 { --sc: #1f9bff; --sw: 2.4vw; --sb: 5px;  --sx0: 1.8vw;  --sx1: 20vw;  --d: 0.08s; }
-.opener-streaks .s11 { --sc: #8b3dff; --sw: 2.8vw; --sb: 6px;  --sx0: 2.4vw;  --sx1: 28vw;  --d: 0.04s; }
-.opener-streaks .s12 { --sc: #ff5e1a; --sw: 2.4vw; --sb: 5px;  --sx0: 3.2vw;  --sx1: 37vw;  --d: 0.07s; }
-.opener-streaks .s13 { --sc: #e50914; --sw: 3.4vw; --sb: 6px;  --sx0: 4.2vw;  --sx1: 47vw;  --d: 0.01s; }
-.opener-streaks .s14 { --sc: #ff1e8a; --sw: 3.2vw; --sb: 9px;  --sx0: -2.0vw; --sx1: -32vw; --d: 0.11s; }
-.opener-streaks .s15 { --sc: #1f9bff; --sw: 3.2vw; --sb: 9px;  --sx0: 2.0vw;  --sx1: 32vw;  --d: 0.12s; }
-.opener-streaks .s16 { --sc: #8b3dff; --sw: 2.8vw; --sb: 8px;  --sx0: 0.4vw;  --sx1: 1.5vw; --d: 0.10s; }
-
-/* Waiting state (browser autoplay gate before user gesture): show crisp isolated red "N" */
-.splash.is-waiting .opener-glow {
-  opacity: 0.72;
-  transform: scale(1);
-}
-
-.splash.is-waiting .opener-n-svg .n-seg {
-  opacity: 1;
-  transform: scaleY(1);
-}
-
-/* Playing sequence (~3.0s total) */
-.splash.is-playing .opener-glow {
-  animation: opener-glow-anim 2.95s ease-out forwards;
-}
-
-.splash.is-playing .n-seg-left {
-  animation: n-bar-draw 0.30s cubic-bezier(0.22, 1, 0.36, 1) 0.02s forwards;
-}
-
-.splash.is-playing .n-seg-diag {
-  animation: n-diag-draw 0.34s cubic-bezier(0.22, 1, 0.36, 1) 0.20s forwards;
-}
-
-.splash.is-playing .n-seg-right {
-  animation: n-bar-draw 0.30s cubic-bezier(0.22, 1, 0.36, 1) 0.38s forwards;
-}
-
-.splash.is-playing .opener-n-wrap {
-  animation: n-shift-left 0.46s cubic-bezier(0.22, 1, 0.36, 1) 0.70s forwards;
-}
-
-.splash.is-playing .opener-word {
-  animation: word-reveal 0.44s cubic-bezier(0.22, 1, 0.36, 1) 0.78s forwards;
-}
-
-.splash.is-playing .opener-word::after {
-  animation: word-sheen 0.56s ease-in-out 1.00s forwards;
-}
-
-.splash.is-playing .opener-sub {
-  animation: sub-reveal 0.38s cubic-bezier(0.22, 1, 0.36, 1) 1.04s forwards;
-}
-
-.splash.is-playing .opener-text {
-  animation: text-zoom-fade 0.42s ease-in 1.70s forwards;
-}
-
-.splash.is-playing .opener-camera {
-  animation: camera-zoom-in 1.28s cubic-bezier(0.7, 0, 0.84, 0) 1.50s forwards;
-}
-
-.splash.is-playing .opener-streaks {
-  animation: streaks-envelope 1.12s ease-out 1.78s forwards;
-}
-
-.splash.is-playing .opener-streaks .streak {
-  animation: streak-radiate 1.02s cubic-bezier(0.32, 0.08, 0.24, 1) calc(1.78s + var(--d, 0s)) forwards;
-}
-
-@keyframes opener-glow-anim {
-  0%   { opacity: 0; transform: scale(0.55); }
-  22%  { opacity: 0.82; transform: scale(1.0); }
-  52%  { opacity: 0.65; transform: translateX(-110px) scale(1.05); }
-  80%  { opacity: 1; transform: translateX(-40px) scale(2.8); }
-  100% { opacity: 0; transform: scale(4.2); }
-}
-
-@keyframes n-bar-draw {
-  0%   { opacity: 0.2; transform: scaleY(0); }
-  100% { opacity: 1; transform: scaleY(1); }
-}
-
-@keyframes n-diag-draw {
-  0%   { opacity: 0.2; transform: scaleY(0); }
-  100% { opacity: 1; transform: scaleY(1); }
-}
-
-@keyframes n-shift-left {
-  0%   { transform: translateX(var(--n-center-x)); }
-  100% { transform: translateX(0); }
-}
-
-@keyframes word-reveal {
-  0%   { opacity: 0; transform: translateX(-28px); }
-  100% { opacity: 1; transform: translateX(0); }
-}
-
-@keyframes word-sheen {
-  0%   { opacity: 0; background-position: 140% 0; }
-  20%  { opacity: 0.95; }
-  85%  { opacity: 0.95; }
-  100% { opacity: 0; background-position: -60% 0; }
-}
-
-@keyframes sub-reveal {
-  0%   { opacity: 0; transform: translateY(8px); }
-  100% { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes text-zoom-fade {
-  0%   { opacity: 1; }
-  100% { opacity: 0; }
-}
-
-@keyframes camera-zoom-in {
-  0%   { transform: scale(1); opacity: 1; }
-  78%  { transform: scale(12); opacity: 1; }
-  100% { transform: scale(20); opacity: 0; }
-}
-
-@keyframes streaks-envelope {
-  0%   { opacity: 0; }
-  18%  { opacity: 1; }
-  82%  { opacity: 1; }
-  100% { opacity: 0; }
-}
-
-@keyframes streak-radiate {
+@keyframes opener-picsee-anim {
   0% {
     opacity: 0;
-    transform: translateX(var(--sx0, 0vw)) scaleX(0.3) scaleY(0.55);
+    transform: scale(0.72);
   }
-  26% {
-    opacity: 0.88;
-    transform: translateX(calc(var(--sx0, 0vw) + var(--sx1, 0vw) * 0.24)) scaleX(0.95) scaleY(1.05);
+  20% {
+    opacity: 1;
+    transform: scale(0.95);
   }
-  75% {
-    opacity: 0.85;
-    transform: translateX(var(--sx1, 0vw)) scaleX(1.9) scaleY(1.2);
+  56% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+  84% {
+    opacity: 1;
+    transform: scale(0.82);
   }
   100% {
     opacity: 0;
-    transform: translateX(calc(var(--sx1, 0vw) * 1.2)) scaleX(2.6) scaleY(1.25);
+    transform: scale(0.74);
   }
 }
 
-html.firetv .opener-stage,
-body.firetv .opener-stage {
-  --n-center-x: 112px;
-}
-
-html.firetv .opener-n-wrap,
-body.firetv .opener-n-wrap {
-  width: 68px;
-  height: 78px;
-  flex: 0 0 68px;
-}
-
-html.firetv .opener-text,
-body.firetv .opener-text {
-  min-width: 218px;
-}
-
-html.firetv .opener-word,
-body.firetv .opener-word {
-  font-size: 60px;
-}
-
-html.firetv .opener-sub,
-body.firetv .opener-sub {
-  font-size: 17px;
+html.firetv .opener-logo,
+body.firetv .opener-logo {
+  width: min(48vw, 380px);
 }
 
 @media (max-width: 640px) {
-  .opener-stage {
-    --n-center-x: 84px;
-  }
-  .opener-n-wrap {
-    width: 52px;
-    height: 60px;
-    flex: 0 0 52px;
-  }
-  .opener-text {
-    min-width: 165px;
-  }
-  .opener-word {
-    font-size: 46px;
-  }
-  .opener-sub {
-    font-size: 13px;
+  .opener-logo {
+    width: min(72vw, 300px);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .opener-glow,
-  .opener-n-wrap,
-  .opener-n-svg .n-seg,
-  .opener-word,
-  .opener-word::after,
-  .opener-sub,
-  .opener-text,
-  .opener-camera,
-  .opener-streaks,
-  .opener-streaks .streak {
-    animation: none !important;
+  .splash.is-playing .opener-logo {
+    animation: opener-picsee-reduced var(--splash-duration, 0.9s) ease-in-out forwards;
   }
 
-  .opener-n-wrap {
-    transform: none;
-  }
-
-  .opener-n-svg .n-seg,
-  .opener-word,
-  .opener-sub {
-    opacity: 1;
-    transform: none;
-  }
-
-  .opener-streaks {
-    display: none;
+  @keyframes opener-picsee-reduced {
+    0% { opacity: 0; transform: scale(1); }
+    25% { opacity: 1; transform: scale(1); }
+    80% { opacity: 1; transform: scale(1); }
+    100% { opacity: 0; transform: scale(1); }
   }
 }
 
@@ -1027,7 +691,7 @@ body.firetv .genre-option {
   top: 18px;
   left: 18px;
   z-index: 2;
-  height: 36px;
+  height: 24px;
   width: auto;
   opacity: 0.95;
   filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.45));

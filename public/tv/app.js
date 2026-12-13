@@ -265,8 +265,8 @@ function clearIntroUnlockListeners() {
   introUnlockCleanup = null;
 }
 
-const OPENER_DURATION_SEC = 2.95;
-const OPENER_REDUCED_DURATION_SEC = 1.1;
+const OPENER_DURATION_SEC = 2.4;
+const OPENER_REDUCED_DURATION_SEC = 0.9;
 
 function prefersReducedMotion() {
   try {
@@ -387,44 +387,21 @@ async function runSplashSequence() {
   }
   introStartedThisLoad = true;
 
+  // Silent PicSee logo opener (grow then shrink) — no audio, no click gate.
   const openerSec = getOpenerDurationSeconds();
-
-  // Fire TV WebView: never block on a click/key unlock — remote focus is unreliable
-  // during splash and was leaving home (hero + rows) empty after the opener.
-  if (window.NewflixNative) {
-    try {
-      await Promise.race([
-        playIntroSound({ fromGesture: false }),
-        wait(900).then(() => false),
-      ]);
-    } catch {
-      /* ignore */
-    }
-    startSplashAnimation(openerSec);
-    await wait(Math.round(openerSec * 1000));
-    finishSplash();
-    return;
-  }
-
-  await playSplashWithSound();
+  startSplashAnimation(openerSec);
+  await wait(Math.round(openerSec * 1000));
+  finishSplash();
 }
 
 let introReplayBusy = false;
 
-async function replayNewflixIntro() {
+async function replayPicSeeIntro() {
   if (!splash || introReplayBusy) return;
   introReplayBusy = true;
   const previousFocus = document.activeElement;
   const openerSec = getOpenerDurationSeconds();
   try {
-    if (isIntroSoundEnabled()) {
-      introSoundPlayedThisLoad = false;
-      try {
-        await playIntroSound({ fromGesture: true });
-      } catch {
-        /* ignore */
-      }
-    }
     startSplashAnimation(openerSec);
     await wait(Math.round(openerSec * 1000));
   } finally {
@@ -436,7 +413,8 @@ async function replayNewflixIntro() {
   }
 }
 
-window.replayNewflixIntro = replayNewflixIntro;
+window.replayPicSeeIntro = replayPicSeeIntro;
+window.replayNewflixIntro = replayPicSeeIntro;
 
 async function runSplashIntro() {
   if (!splash) return;
@@ -527,7 +505,7 @@ function heroTagsMarkup(item) {
   if ((item.resumePositionSeconds || 0) > 0 && !item.watched) {
     tags.push('Continue watching');
   } else if (item.isNew) {
-    tags.push('New on Newflix');
+    tags.push('New on PicSee');
   } else {
     tags.push("We think you'll love this!");
   }
@@ -557,7 +535,7 @@ function renderHero(item, { showOverview = true, showPickForMe = false } = {}) {
           : `<div class="hero-art hero-art-fallback"></div>
              <div class="hero-side-poster">${posterMarkup(item)}</div>`
       }
-      <img class="hero-brand-badge" src="/newflix_n.png" alt="" />
+      <img class="hero-brand-badge" src="/picsee_logo.png" alt="PicSee" />
       <button
         class="hero-mute"
         type="button"
@@ -2340,7 +2318,7 @@ async function showLatestTrailers() {
       isNew: true,
       overview: lead.overview,
       genres: lead.mediaType === 'series' ? 'TV Series' : 'Official Trailer',
-    }).replace('New on Newflix', 'Latest Trailer');
+    }).replace('New on PicSee', 'Latest Trailer');
 
     screen.innerHTML = `
       ${categoryBarMarkup('Latest Trailers', [], 'all')}
@@ -2351,7 +2329,7 @@ async function showLatestTrailers() {
             : `<div class="hero-art hero-art-fallback"></div>
                <div class="hero-side-poster">${posterMarkup(lead)}</div>`
         }
-        <img class="hero-brand-badge" src="/newflix_n.png" alt="" />
+        <img class="hero-brand-badge" src="/picsee_logo.png" alt="PicSee" />
         <button
           class="hero-mute"
           type="button"
@@ -4376,15 +4354,10 @@ async function boot() {
     document.querySelector('.preview-tag')?.remove();
   }
 
-  // Warm-load / decode newflix_sound.mp3 and profiles in parallel during splash
-  void ensureReversedIntroBuffer().catch(() => {
-    /* ignore — gesture path will retry */
-  });
+  // Warm-load profiles in parallel during silent PicSee splash
   const profilesPromise = loadProfiles().catch(() => []);
 
   try {
-    // Do not race-timeout the splash: browsers often need a click/key before audio
-    // can start, and cutting early was why the intro sound sometimes never played.
     await runSplashIntro();
   } catch (error) {
     console.error('Boot splash error', error);

@@ -366,7 +366,7 @@ export async function installToFireTvDevice(
   );
 
   const now = new Date().toISOString();
-  const message = `Installed Newflix APK and pointed Stick at ${serverUrl}`;
+  const message = `Installed PicSee APK and pointed Stick at ${serverUrl}`;
   updateDeviceStatus(device.id, {
     lastStatus: 'connected',
     lastMessage: message,
@@ -401,7 +401,7 @@ export async function launchOnFireTvDevice(
     ],
     15_000,
   );
-  return { ok: true, message: `Launched Newflix on ${device.name} (${serverUrl})` };
+  return { ok: true, message: `Launched PicSee on ${device.name} (${serverUrl})` };
 }
 
 /**
@@ -416,7 +416,7 @@ export async function browseWindowsFolder(initialDir?: string): Promise<string |
   const script = [
     'Add-Type -AssemblyName System.Windows.Forms',
     '$dlg = New-Object System.Windows.Forms.FolderBrowserDialog',
-    "$dlg.Description = 'Select folder for Newflix'",
+    "$dlg.Description = 'Select folder for PicSee'",
     '$dlg.ShowNewFolderButton = $true',
     safeInitial ? `$dlg.SelectedPath = '${safeInitial}'` : '',
     '$top = New-Object System.Windows.Forms.Form',

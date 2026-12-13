@@ -196,7 +196,7 @@ export function getOverview(paths: AppPaths) {
   }
 
   return {
-    appName: 'Newflix',
+    appName: 'PicSee',
     environment: paths.environment,
     startedAt: new Date().toISOString(),
     counts: {

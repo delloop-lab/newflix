@@ -1074,15 +1074,15 @@ async function main(): Promise<void> {
   void ensureTorlnkServe(paths).catch(() => {});
   // Advisory-only periodic new-episode checker (never auto-downloads)
   startEpisodeAdvisorScheduler();
-  logActivity('info', 'system', 'Newflix Media Manager started', {
+  logActivity('info', 'system', 'PicSee Media Manager started', {
     port: PORT,
     host: HOST,
     environment: paths.environment,
   });
 
   console.log('');
-  console.log(`Newflix admin dashboard: http://127.0.0.1:${PORT}`);
-  console.log(`Newflix TV preview:      http://127.0.0.1:${PORT}/tv/`);
+  console.log(`PicSee admin dashboard:  http://127.0.0.1:${PORT}`);
+  console.log(`PicSee TV preview:       http://127.0.0.1:${PORT}/tv/`);
   console.log(`Watching downloads in:`);
   for (const folder of paths.downloadWatchFolders) {
     console.log(`  - ${folder}`);
@@ -1092,7 +1092,7 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-  console.error('Failed to start Newflix Media Manager');
+  console.error('Failed to start PicSee Media Manager');
   console.error(error);
   process.exit(1);
 });

@@ -366,7 +366,7 @@ export async function applyGitHubUpdate(): Promise<ApplyUpdateResult> {
       }
     }
 
-    logActivity('info', 'system', `Updated Newflix to ${latest.sha.slice(0, 7)} (${method})`, {
+    logActivity('info', 'system', `Updated PicSee to ${latest.sha.slice(0, 7)} (${method})`, {
       previousSha: local.sha,
       newSha: latest.sha,
       message: latest.message,

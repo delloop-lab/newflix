@@ -48,7 +48,7 @@ function seedDefaults(database: Database.Database, paths: AppPaths): void {
   `);
 
   const defaults: Record<string, string> = {
-    app_name: 'Newflix',
+    app_name: 'PicSee',
     environment: paths.environment,
     movies_path: paths.movies,
     tv_path: paths.tv,
