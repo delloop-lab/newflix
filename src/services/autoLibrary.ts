@@ -36,15 +36,20 @@ export class AutoLibraryService {
     logActivity('info', 'auto', 'Automatic library organiser started', {
       roots: this.autoRoots,
     });
-    // Initial sweep shortly after boot, then every 20s
-    void this.tick();
-    this.timer = setInterval(() => {
+    // Delay the first NAS sweep so HTTP / Fire TV stay responsive right after boot.
+    this.timer = setTimeout(() => {
       void this.tick();
-    }, 20_000);
+      this.timer = setInterval(() => {
+        void this.tick();
+      }, 20_000);
+    }, 15_000);
   }
 
   stop(): void {
-    if (this.timer) clearInterval(this.timer);
+    if (this.timer) {
+      clearTimeout(this.timer);
+      clearInterval(this.timer);
+    }
     this.timer = null;
   }
 

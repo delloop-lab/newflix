@@ -89,7 +89,10 @@ export class DownloadMonitor {
       }
       void this.checkStability();
     }, 10_000);
-    void this.seedExistingVideos(folders);
+    // Delay first NAS walk so the HTTP server can accept health/TV requests immediately.
+    setTimeout(() => {
+      void this.seedExistingVideos(folders);
+    }, 12_000);
     logActivity('info', 'downloads', 'Download monitor started', { folders, polling: true });
   }
 

@@ -1110,10 +1110,6 @@ async function main(): Promise<void> {
     return streamMediaFile(request, reply, filePath);
   });
 
-  autoLibrary.start();
-  monitor.start();
-  startActiveDownloadsCache(paths);
-
   const shutdown = async () => {
     stopActiveDownloadsCache();
     monitor.stop();
@@ -1131,7 +1127,11 @@ async function main(): Promise<void> {
     void shutdown();
   });
 
+  // Listen first so health/admin/TV never wait on NAS download scans at boot.
   await app.listen({ port: PORT, host: HOST });
+  autoLibrary.start();
+  monitor.start();
+  startActiveDownloadsCache(paths);
   // Non-blocking auto-resume for local torlnk serve (never-seed enforced)
   void ensureTorlnkServe(paths).catch(() => {});
   // Advisory-only periodic new-episode checker (never auto-downloads)
