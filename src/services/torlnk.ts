@@ -933,7 +933,17 @@ export async function addToTorlnk(
     throw new Error(String(payload.error || text || `torlnk /add failed (${res.status})`));
   }
 
+  // If the torrent was already in torlnk's queue in a paused/stopped state, resume it automatically.
+  const addedId = typeof payload.infoHash === 'string' ? payload.infoHash : '';
+  if (addedId && payload.outcome === 'duplicate') {
+    try {
+      await controlTorlnkDownload(addedId, 'resume');
+    } catch {
+      /* ignore if already active */
+    }
+  }
+
   startNeverSeedWatchdog();
-  logActivity('info', 'torlnk', `Queued download via torlnk (never-seed): ${input.name || magnet.slice(0, 60) || link}`);
+  logActivity('info', 'torlnk', `Started download via torlnk (never-seed): ${input.name || magnet.slice(0, 60) || link}`);
   return { ok: true, downloadDir: resolveDownloadDir(paths), result: payload };
 }

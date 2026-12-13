@@ -117,10 +117,10 @@ button {
 
 .opener-logo {
   display: block;
-  width: min(56vw, 440px);
+  width: min(26vw, 260px);
   height: auto;
   opacity: 0;
-  transform: scale(0.72);
+  transform: scale(0.84);
   will-change: transform, opacity;
   user-select: none;
   pointer-events: none;
@@ -133,34 +133,34 @@ button {
 @keyframes opener-picsee-anim {
   0% {
     opacity: 0;
-    transform: scale(0.72);
+    transform: scale(0.84);
   }
   20% {
     opacity: 1;
-    transform: scale(0.95);
+    transform: scale(0.98);
   }
   56% {
     opacity: 1;
-    transform: scale(1.18);
+    transform: scale(1.12);
   }
   84% {
     opacity: 1;
-    transform: scale(0.82);
+    transform: scale(0.86);
   }
   100% {
     opacity: 0;
-    transform: scale(0.74);
+    transform: scale(0.78);
   }
 }
 
 html.firetv .opener-logo,
 body.firetv .opener-logo {
-  width: min(48vw, 380px);
+  width: min(24vw, 230px);
 }
 
 @media (max-width: 640px) {
   .opener-logo {
-    width: min(72vw, 300px);
+    width: min(50vw, 200px);
   }
 }
 
@@ -691,10 +691,10 @@ body.firetv .genre-option {
   top: 18px;
   left: 18px;
   z-index: 2;
-  height: 24px;
+  height: 36px;
   width: auto;
-  opacity: 0.95;
-  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.45));
+  opacity: 0.96;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.55));
 }
 
 .hero-mute {

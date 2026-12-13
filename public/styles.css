@@ -1385,3 +1385,17 @@ select:focus {
   background: rgba(148, 163, 184, 0.18);
   color: #cbd5e1;
 }
+
+.torlnk-bar-connecting {
+  position: absolute;
+  inset: 0;
+  width: 38%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(253, 85, 118, 0.3), #fb7463, rgba(249, 157, 70, 0.3));
+  animation: torlnk-indeterminate 1.4s ease-in-out infinite;
+}
+
+@keyframes torlnk-indeterminate {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(310%); }
+}

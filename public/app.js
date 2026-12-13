@@ -2491,7 +2491,7 @@ function renderTorlnkResults() {
                     class="btn-secondary torlnk-dl-btn${queued ? ' is-queued' : ''}"
                     data-torlnk-dl="${idx}"
                     ${queued ? 'disabled' : ''}
-                  >${queued ? 'Queued ✓' : 'Download'}</button>
+                  >${queued ? 'Started ✓' : 'Download'}</button>
                 </td>
               </tr>`;
           })
@@ -2545,11 +2545,11 @@ async function queueTorlnkItem(item, idx, btn = null) {
     torlnkState.queuedKeys.add(key);
     torlnkState.selectedKeys.delete(key);
     if (btn) {
-      btn.textContent = 'Queued ✓';
+      btn.textContent = 'Started ✓';
       btn.classList.add('is-queued');
     }
     if (feedback) {
-      feedback.textContent = `Queued "${item.name}" → ${payload.downloadDir} (never-seed enforced).`;
+      feedback.textContent = `Started "${item.name}" → ${payload.downloadDir} (never-seed enforced).`;
     }
     syncTorlnkBulkBar();
     await refreshTorlnkStatus();
@@ -2586,20 +2586,33 @@ async function refreshTorlnkQueue() {
       .map((dl) => {
         const id = dl.id || dl.infoHash || '';
         const pct = Math.max(0, Math.min(100, Math.round(Number(dl.progress ?? 0))));
-        const stateStr = String(dl.status || 'downloading');
-        const isPaused = stateStr.toLowerCase().includes('pause');
+        const rawState = String(dl.status || 'downloading').toLowerCase();
+        const isPaused = rawState.includes('pause');
+        const isQueued = rawState === 'queued';
+        const peerCount = Number(dl.peers) || 0;
         const speed = formatTorlnkSpeed(dl.speed);
-        const peers = Number(dl.peers) > 0 ? `${dl.peers} peers` : null;
-        const meta = [stateStr, `${pct}%`, speed || null, peers, dl.trackerError || null]
+        const isConnecting = rawState === 'downloading' && pct === 0 && peerCount === 0 && !speed;
+        const stateLabel = isPaused
+          ? 'Paused'
+          : isQueued
+            ? 'Queued (waiting for active slot)'
+            : isConnecting
+              ? 'Connecting to peers / fetching metadata…'
+              : 'Downloading';
+        const peers = peerCount > 0 ? `${peerCount} peers` : null;
+        const meta = [stateLabel, isConnecting ? null : `${pct}%`, speed || null, peers, dl.trackerError || null]
           .filter(Boolean)
           .join(' · ');
+        const barHtml = isConnecting
+          ? '<div class="torlnk-bar-connecting"></div>'
+          : `<div style="height:100%;width:${pct}%;background:#e50914;transition:width 0.3s ease;"></div>`;
         return `
           <div class="row" style="align-items:center;">
             <div style="flex:1;min-width:0;">
               <strong>${escapeHtml(dl.name || id)}</strong>
               <div class="meta">${escapeHtml(meta)}</div>
-              <div style="margin-top:6px;height:5px;border-radius:999px;background:rgba(255,255,255,0.1);overflow:hidden;max-width:460px;">
-                <div style="height:100%;width:${pct}%;background:#e50914;transition:width 0.3s ease;"></div>
+              <div style="margin-top:6px;height:5px;border-radius:999px;background:rgba(255,255,255,0.1);overflow:hidden;max-width:460px;position:relative;">
+                ${barHtml}
               </div>
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
@@ -2915,7 +2928,7 @@ function renderTorlnkAlerts() {
           const data = await res.json();
           if (!res.ok) throw new Error(data.error || 'Could not queue download');
           alert.downloading = true;
-          btn.textContent = 'Queued ✓';
+          btn.textContent = 'Started ✓';
           btn.classList.add('is-queued');
           await refreshTorlnkQueue();
         } catch (err) {

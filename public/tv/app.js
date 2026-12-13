@@ -535,7 +535,7 @@ function renderHero(item, { showOverview = true, showPickForMe = false } = {}) {
           : `<div class="hero-art hero-art-fallback"></div>
              <div class="hero-side-poster">${posterMarkup(item)}</div>`
       }
-      <img class="hero-brand-badge" src="/picsee_logo.png" alt="PicSee" />
+      <img class="hero-brand-badge" src="/picsee_p.png" alt="PicSee" />
       <button
         class="hero-mute"
         type="button"
@@ -2329,7 +2329,7 @@ async function showLatestTrailers() {
             : `<div class="hero-art hero-art-fallback"></div>
                <div class="hero-side-poster">${posterMarkup(lead)}</div>`
         }
-        <img class="hero-brand-badge" src="/picsee_logo.png" alt="PicSee" />
+        <img class="hero-brand-badge" src="/picsee_p.png" alt="PicSee" />
         <button
           class="hero-mute"
           type="button"
