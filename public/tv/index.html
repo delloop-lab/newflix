@@ -4,16 +4,29 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>PicSee TV</title>
-    <link rel="icon" type="image/png" href="/picsee_p.png?v=20261213e" />
-    <link rel="stylesheet" href="/tv/styles.css?v=20261213e" />
-    <link rel="stylesheet" href="/glass-buttons.css?v=20261213e" />
+    <link rel="icon" type="image/png" href="/picsee_p.png?v=20261213f" />
+    <link rel="stylesheet" href="/tv/styles.css?v=20261213f" />
+    <link rel="stylesheet" href="/glass-buttons.css?v=20261213f" />
   </head>
   <body>
     <div id="splash" class="splash" aria-hidden="false">
       <div class="opener-stage" aria-label="PicSee">
-        <img class="opener-logo" src="/picsee_logo.png" alt="PicSee" />
+        <div class="opener-stage-frame">
+          <div class="opener-stage-stars" aria-hidden="true"></div>
+          <div class="opener-video-wrap">
+            <video
+              id="opener-video"
+              class="opener-video"
+              src="/picsee.mp4"
+              playsinline
+              webkit-playsinline
+              preload="auto"
+              disablepictureinpicture
+              disableremoteplayback
+            ></video>
+          </div>
+        </div>
       </div>
-      <audio id="intro-audio" src="/picsee.wav" preload="auto"></audio>
     </div>
 
     <div id="app" class="app-boot">
@@ -162,6 +175,6 @@
       </div>
     </div>
 
-    <script src="/tv/app.js?v=20261213e"></script>
+    <script src="/tv/app.js?v=20261213f"></script>
   </body>
 </html>

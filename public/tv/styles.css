@@ -71,7 +71,7 @@ button {
   z-index: 100;
   display: grid;
   place-items: center;
-  background: #000000;
+  background: #03050c;
   overflow: hidden;
   opacity: 1;
   visibility: visible;
@@ -81,7 +81,7 @@ button {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: opacity 0.55s ease, visibility 0.55s ease;
+  transition: opacity 0.6s ease, visibility 0.6s ease;
 }
 
 .splash-hint {
@@ -105,75 +105,109 @@ button {
   opacity: 1;
 }
 
+/* Widened 16:9 cosmic midnight cinema stage matching public/picsee.mp4 (9:16 portrait). */
 .opener-stage {
   position: relative;
   width: 100vw;
   height: 100vh;
   display: grid;
   place-items: center;
-  background: #000000;
+  background: #03050c;
   overflow: hidden;
 }
 
-.opener-logo {
-  display: block;
-  width: min(26vw, 260px);
-  height: auto;
-  opacity: 0;
-  transform: scale(0.84);
-  will-change: transform, opacity;
-  user-select: none;
+.opener-stage-frame {
+  position: relative;
+  width: min(100vw, calc(100vh * 16 / 9));
+  height: min(100vh, calc(100vw * 9 / 16));
+  aspect-ratio: 16 / 9;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background:
+    radial-gradient(62% 72% at 50% 48%, rgba(18, 22, 46, 0.78) 0%, rgba(7, 10, 23, 0.94) 54%, #03050c 100%),
+    linear-gradient(180deg, #010209 0%, #070a17 48%, #02030c 100%);
+}
+
+/* Subtle cosmic starfield extending seamlessly across the widened 16:9 side wings. */
+.opener-stage-stars {
+  position: absolute;
+  inset: 0;
   pointer-events: none;
+  opacity: 0.78;
+  background-image:
+    radial-gradient(1.4px 1.4px at 7% 22%, rgba(218, 228, 255, 0.65), transparent 60%),
+    radial-gradient(1.2px 1.2px at 14% 64%, rgba(196, 214, 255, 0.5), transparent 60%),
+    radial-gradient(1.6px 1.6px at 19% 36%, rgba(255, 236, 198, 0.52), transparent 60%),
+    radial-gradient(1.1px 1.1px at 25% 78%, rgba(190, 210, 255, 0.45), transparent 60%),
+    radial-gradient(1.3px 1.3px at 11% 83%, rgba(214, 226, 255, 0.42), transparent 60%),
+    radial-gradient(1.2px 1.2px at 29% 18%, rgba(210, 222, 255, 0.46), transparent 60%),
+    radial-gradient(1.5px 1.5px at 73% 24%, rgba(216, 228, 255, 0.52), transparent 60%),
+    radial-gradient(1.3px 1.3px at 81% 69%, rgba(255, 235, 196, 0.48), transparent 60%),
+    radial-gradient(1.4px 1.4px at 88% 38%, rgba(210, 224, 255, 0.58), transparent 60%),
+    radial-gradient(1.2px 1.2px at 93% 76%, rgba(194, 212, 255, 0.45), transparent 60%),
+    radial-gradient(1.1px 1.1px at 77% 84%, rgba(206, 220, 255, 0.4), transparent 60%),
+    radial-gradient(1.3px 1.3px at 86% 16%, rgba(220, 230, 255, 0.5), transparent 60%),
+    radial-gradient(28% 42% at 22% 52%, rgba(24, 30, 62, 0.28), transparent 72%),
+    radial-gradient(28% 42% at 78% 52%, rgba(24, 30, 62, 0.28), transparent 72%);
 }
 
-.splash.is-playing .opener-logo {
-  animation: opener-picsee-anim var(--splash-duration, 2.4s) cubic-bezier(0.4, 0, 0.2, 1) forwards;
+/* Center 9:16 video container positioned around the middle action band (y ≈ 19%–66%)
+   so the flying pixie, golden sparkles, and PicSee logo sit framed dead-center in the 16:9 stage
+   with soft feathered edges melting into the widened starry sky. */
+.opener-video-wrap {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  height: 138%;
+  width: auto;
+  aspect-ratio: 9 / 16;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform: translate(-50%, -44%);
+  opacity: 0;
+  transition: opacity 0.35s ease-out;
+  will-change: opacity;
+  pointer-events: none;
+  user-select: none;
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(0, 0, 0, 0.52) 6%,
+    #000 13%,
+    #000 87%,
+    rgba(0, 0, 0, 0.52) 94%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(0, 0, 0, 0.52) 6%,
+    #000 13%,
+    #000 87%,
+    rgba(0, 0, 0, 0.52) 94%,
+    transparent 100%
+  );
 }
 
-@keyframes opener-picsee-anim {
-  0% {
-    opacity: 0;
-    transform: scale(0.84);
-  }
-  20% {
-    opacity: 1;
-    transform: scale(0.98);
-  }
-  56% {
-    opacity: 1;
-    transform: scale(1.12);
-  }
-  84% {
-    opacity: 1;
-    transform: scale(0.86);
-  }
-  100% {
-    opacity: 0;
-    transform: scale(0.78);
-  }
+.splash.is-playing .opener-video-wrap {
+  opacity: 1;
 }
 
-html.firetv .opener-logo,
-body.firetv .opener-logo {
-  width: min(24vw, 230px);
-}
-
-@media (max-width: 640px) {
-  .opener-logo {
-    width: min(50vw, 200px);
-  }
+.opener-video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: transparent;
+  pointer-events: none;
+  user-select: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .splash.is-playing .opener-logo {
-    animation: opener-picsee-reduced var(--splash-duration, 0.9s) ease-in-out forwards;
-  }
-
-  @keyframes opener-picsee-reduced {
-    0% { opacity: 0; transform: scale(1); }
-    25% { opacity: 1; transform: scale(1); }
-    80% { opacity: 1; transform: scale(1); }
-    100% { opacity: 0; transform: scale(1); }
+  .opener-video-wrap {
+    transition: opacity 0.2s ease;
   }
 }
 

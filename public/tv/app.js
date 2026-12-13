@@ -21,6 +21,7 @@ const trailerNext = document.getElementById('trailer-next');
 const trailerFrame = document.getElementById('trailer-frame');
 const splash = document.getElementById('splash');
 const splashHint = document.getElementById('splash-hint');
+const openerVideoEl = document.getElementById('opener-video');
 const appRoot = document.getElementById('app');
 const soundToggle = document.getElementById('sound-toggle');
 const introAudioEl = document.getElementById('intro-audio');
@@ -102,6 +103,13 @@ function stopIntroSound() {
     try {
       introAudioEl.pause();
       introAudioEl.currentTime = 0;
+    } catch {
+      /* ignore */
+    }
+  }
+  if (openerVideoEl) {
+    try {
+      openerVideoEl.muted = true;
     } catch {
       /* ignore */
     }
@@ -261,8 +269,9 @@ function clearIntroUnlockListeners() {
   introUnlockCleanup = null;
 }
 
-const OPENER_DURATION_SEC = 2.15;
-const OPENER_REDUCED_DURATION_SEC = 0.9;
+const OPENER_VIDEO_FALLBACK_SEC = 4.1;
+const OPENER_DURATION_SEC = 4.1;
+const OPENER_REDUCED_DURATION_SEC = 1.2;
 
 function prefersReducedMotion() {
   try {
@@ -285,6 +294,132 @@ function startSplashAnimation(durationSec) {
   splash.classList.remove('is-playing', 'is-done');
   void splash.offsetWidth;
   splash.classList.add('is-playing');
+}
+
+/**
+ * Play /picsee.mp4 in the widened 16:9 opener stage.
+ * Attempts unmuted playback when sound is enabled, and falls back to muted
+ * playback immediately if browser autoplay policy blocks sound so the splash
+ * never freezes or stalls.
+ */
+async function playOpenerVideo({ fromGesture = false } = {}) {
+  if (!openerVideoEl) {
+    startSplashAnimation(getOpenerDurationSeconds());
+    await wait(Math.round(getOpenerDurationSeconds() * 1000));
+    return;
+  }
+
+  const reduced = prefersReducedMotion();
+  openerVideoEl.loop = false;
+  openerVideoEl.playsInline = true;
+  openerVideoEl.volume = 1;
+  try {
+    openerVideoEl.pause();
+    openerVideoEl.currentTime = 0;
+  } catch {
+    /* ignore */
+  }
+
+  if (reduced) {
+    openerVideoEl.muted = true;
+    startSplashAnimation(OPENER_REDUCED_DURATION_SEC);
+    await wait(Math.round(OPENER_REDUCED_DURATION_SEC * 1000));
+    return;
+  }
+
+  const wantSound = isIntroSoundEnabled();
+  let fellBackToMuted = false;
+
+  const tryStart = async () => {
+    if (wantSound) {
+      openerVideoEl.muted = false;
+      try {
+        await openerVideoEl.play();
+        return true;
+      } catch {
+        // Browser blocked unmuted autoplay — retry muted so the opener plays immediately.
+        fellBackToMuted = true;
+      }
+    }
+    openerVideoEl.muted = true;
+    try {
+      await openerVideoEl.play();
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  startSplashAnimation(OPENER_VIDEO_FALLBACK_SEC);
+  const started = await tryStart();
+  if (!started) {
+    await wait(1200);
+    return;
+  }
+
+  // If desktop autoplay policy forced muted playback, unmute seamlessly on any user gesture.
+  let removeUnmuteListeners = null;
+  if (fellBackToMuted && wantSound && !fromGesture) {
+    const onGestureUnmute = () => {
+      if (isIntroSoundEnabled() && openerVideoEl && !openerVideoEl.paused && !openerVideoEl.ended) {
+        try {
+          openerVideoEl.muted = false;
+          openerVideoEl.volume = 1;
+        } catch {
+          /* ignore */
+        }
+      }
+      removeUnmuteListeners?.();
+    };
+    removeUnmuteListeners = () => {
+      UNLOCK_EVENTS.forEach((eventName) => {
+        window.removeEventListener(eventName, onGestureUnmute, true);
+      });
+      removeUnmuteListeners = null;
+    };
+    UNLOCK_EVENTS.forEach((eventName) => {
+      window.addEventListener(eventName, onGestureUnmute, { capture: true, once: true });
+    });
+  }
+
+  await new Promise((resolve) => {
+    let settled = false;
+    let safetyTimer = null;
+
+    const cleanup = () => {
+      if (safetyTimer) window.clearTimeout(safetyTimer);
+      openerVideoEl.removeEventListener('ended', done);
+      openerVideoEl.removeEventListener('error', done);
+      openerVideoEl.removeEventListener('loadedmetadata', armTimer);
+      removeUnmuteListeners?.();
+    };
+
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve();
+    };
+
+    const armTimer = () => {
+      if (safetyTimer) window.clearTimeout(safetyTimer);
+      const rawDuration = Number.isFinite(openerVideoEl.duration) && openerVideoEl.duration > 0
+        ? openerVideoEl.duration
+        : OPENER_VIDEO_FALLBACK_SEC;
+      const ms = Math.min(6000, Math.max(1500, Math.ceil(rawDuration * 1000) + 650));
+      safetyTimer = window.setTimeout(done, ms);
+    };
+
+    if (openerVideoEl.ended) {
+      done();
+      return;
+    }
+
+    openerVideoEl.addEventListener('ended', done, { once: true });
+    openerVideoEl.addEventListener('error', done, { once: true });
+    openerVideoEl.addEventListener('loadedmetadata', armTimer, { once: true });
+    armTimer();
+  });
 }
 
 /** Hold until sound unlocks via a real user gesture (browser autoplay policy). */
@@ -343,6 +478,17 @@ function finishSplash() {
   setSplashWaiting(false);
   splash?.classList.add('is-done');
   splash?.setAttribute('aria-hidden', 'true');
+  if (openerVideoEl) {
+    window.setTimeout(() => {
+      if (splash?.classList.contains('is-done')) {
+        try {
+          openerVideoEl.pause();
+        } catch {
+          /* ignore */
+        }
+      }
+    }, 650);
+  }
 }
 
 async function playSplashWithSound() {
@@ -383,13 +529,8 @@ async function runSplashSequence() {
   }
   introStartedThisLoad = true;
 
-  // PicSee logo opener synced with /picsee.wav — never blocks on a click gate.
-  const openerSec = getOpenerDurationSeconds();
-  if (isIntroSoundEnabled()) {
-    void playIntroSound({ fromGesture: false });
-  }
-  startSplashAnimation(openerSec);
-  await wait(Math.round(openerSec * 1000));
+  // PicSee video opener (/picsee.mp4) inside the widened 16:9 cosmic stage.
+  await playOpenerVideo({ fromGesture: false });
   finishSplash();
 }
 
@@ -399,14 +540,8 @@ async function replayPicSeeIntro() {
   if (!splash || introReplayBusy) return;
   introReplayBusy = true;
   const previousFocus = document.activeElement;
-  const openerSec = getOpenerDurationSeconds();
   try {
-    if (isIntroSoundEnabled()) {
-      introSoundPlayedThisLoad = false;
-      void playIntroSound({ fromGesture: true });
-    }
-    startSplashAnimation(openerSec);
-    await wait(Math.round(openerSec * 1000));
+    await playOpenerVideo({ fromGesture: true });
   } finally {
     finishSplash();
     introReplayBusy = false;
