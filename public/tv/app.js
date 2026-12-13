@@ -24,7 +24,6 @@ const splashHint = document.getElementById('splash-hint');
 const openerVideoEl = document.getElementById('opener-video');
 const appRoot = document.getElementById('app');
 const soundToggle = document.getElementById('sound-toggle');
-const introAudioEl = document.getElementById('intro-audio');
 const profileBtn = document.getElementById('profile-btn');
 const profileBtnChip = document.getElementById('profile-btn-chip');
 const profileBtnName = document.getElementById('profile-btn-name');
@@ -47,19 +46,12 @@ let profilesList = [];
 let profileGateAllowCancel = false;
 let profileSelectionPending = true;
 let preferredSubtitleIndex = 0;
-const INTRO_SOUND_URL = '/picsee.wav';
 const UNLOCK_EVENTS = ['pointerdown', 'keydown', 'touchstart', 'click', 'mousedown'];
 
 let currentNav = 'home';
 let lastFocus = null;
 let progressTimer = null;
 let introStartedThisLoad = false;
-let introSoundPlayedThisLoad = false;
-let introAudioCtx = null;
-let decodeAudioCtx = null;
-let reversedIntroBuffer = null;
-let introSourceNode = null;
-let introUnlockCleanup = null;
 
 function wait(ms) {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
@@ -93,20 +85,6 @@ function syncSoundToggle() {
 }
 
 function stopIntroSound() {
-  try {
-    introSourceNode?.stop();
-  } catch {
-    /* already stopped */
-  }
-  introSourceNode = null;
-  if (introAudioEl) {
-    try {
-      introAudioEl.pause();
-      introAudioEl.currentTime = 0;
-    } catch {
-      /* ignore */
-    }
-  }
   if (openerVideoEl) {
     try {
       openerVideoEl.muted = true;
@@ -116,157 +94,10 @@ function stopIntroSound() {
   }
 }
 
-function getAudioContextCtor() {
-  return window.AudioContext || window.webkitAudioContext || null;
-}
-
-function reverseAudioBuffer(ctx, buffer) {
-  const reversed = ctx.createBuffer(
-    buffer.numberOfChannels,
-    buffer.length,
-    buffer.sampleRate,
-  );
-  for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
-    const input = buffer.getChannelData(channel);
-    const output = reversed.getChannelData(channel);
-    for (let i = 0; i < input.length; i += 1) {
-      output[i] = input[input.length - 1 - i];
-    }
-  }
-  return reversed;
-}
-
-const FALLBACK_INTRO_SECONDS = 2.1;
-
-async function ensureReversedIntroBuffer() {
-  if (reversedIntroBuffer) return reversedIntroBuffer;
-
-  const AudioCtx = getAudioContextCtor();
-  if (!AudioCtx) throw new Error('Web Audio unavailable');
-
-  if (!decodeAudioCtx) {
-    decodeAudioCtx = new AudioCtx();
-  }
-
-  const response = await fetch(INTRO_SOUND_URL);
-  if (!response.ok) throw new Error(`Could not load ${INTRO_SOUND_URL}`);
-  const arrayBuffer = await response.arrayBuffer();
-  // Play /picsee.wav normally (forward, not reversed).
-  reversedIntroBuffer = await decodeAudioCtx.decodeAudioData(arrayBuffer.slice(0));
-  return reversedIntroBuffer;
-}
-
-async function ensurePlaybackAudioContext({ forceNew = false } = {}) {
-  const AudioCtx = getAudioContextCtor();
-  if (!AudioCtx) return null;
-
-  if (forceNew || !introAudioCtx || introAudioCtx.state === 'closed') {
-    try {
-      introAudioCtx?.close?.();
-    } catch {
-      /* ignore */
-    }
-    introAudioCtx = new AudioCtx();
-  }
-  return introAudioCtx;
-}
-
-async function resumeIntroAudioContext({ attempts = 10, delayMs = 40 } = {}) {
-  const ctx = await ensurePlaybackAudioContext();
-  if (!ctx) return false;
-
-  for (let i = 0; i < attempts; i += 1) {
-    if (ctx.state === 'running') return true;
-    try {
-      await Promise.race([ctx.resume(), wait(250)]);
-    } catch {
-      /* keep trying */
-    }
-    if (ctx.state === 'running') return true;
-    await wait(delayMs);
-  }
-  return ctx.state === 'running';
-}
-
-async function playIntroSoundViaHtmlAudio() {
-  if (!introAudioEl) return false;
-  try {
-    introAudioEl.loop = false;
-    introAudioEl.muted = false;
-    introAudioEl.volume = 1;
-    introAudioEl.currentTime = 0;
-    await introAudioEl.play();
-    introSoundPlayedThisLoad = true;
-    const duration = Number.isFinite(introAudioEl.duration) && introAudioEl.duration > 0
-      ? introAudioEl.duration
-      : FALLBACK_INTRO_SECONDS;
-    return duration;
-  } catch {
-    return false;
-  }
-}
-
-/** Play /picsee.wav forward (HTML audio first, Web Audio fallback). */
-async function playIntroSound({ fromGesture = false } = {}) {
-  if (!isIntroSoundEnabled() || introSoundPlayedThisLoad) return false;
-
-  const htmlDuration = await playIntroSoundViaHtmlAudio();
-  if (htmlDuration) return htmlDuration;
-
-  try {
-    const buffer = await ensureReversedIntroBuffer();
-
-    if (fromGesture) {
-      await ensurePlaybackAudioContext({ forceNew: !introAudioCtx || introAudioCtx.state !== 'running' });
-    } else {
-      await ensurePlaybackAudioContext();
-    }
-
-    const running = await resumeIntroAudioContext({ attempts: fromGesture ? 8 : 2, delayMs: 30 });
-    if (!running) return false;
-
-    stopIntroSound();
-    const source = introAudioCtx.createBufferSource();
-    const gain = introAudioCtx.createGain();
-    gain.gain.value = 1;
-    source.buffer = buffer;
-    source.connect(gain);
-    gain.connect(introAudioCtx.destination);
-    source.start(0);
-    introSourceNode = source;
-    introSoundPlayedThisLoad = true;
-    return buffer.duration;
-  } catch {
-    return false;
-  }
-}
-
-async function getIntroSoundDurationSeconds() {
-  try {
-    const buffer = await Promise.race([
-      ensureReversedIntroBuffer(),
-      wait(1500).then(() => null),
-    ]);
-    if (buffer && buffer.duration) return buffer.duration;
-  } catch {
-    /* fall through */
-  }
-  return FALLBACK_INTRO_SECONDS;
-}
-
 function setSplashWaiting(waiting) {
   if (!splash) return;
   splash.classList.toggle('is-waiting', waiting);
   if (splashHint) splashHint.hidden = !waiting;
-}
-
-function clearIntroUnlockListeners() {
-  try {
-    introUnlockCleanup?.();
-  } catch {
-    /* ignore */
-  }
-  introUnlockCleanup = null;
 }
 
 const OPENER_VIDEO_FALLBACK_SEC = 4.1;
@@ -297,7 +128,7 @@ function startSplashAnimation(durationSec) {
 }
 
 /**
- * Play /picsee.mp4 in the widened 16:9 opener stage.
+ * Play /picsee_new.mp4 (native 16:9 video + audio) in the opener stage.
  * Attempts unmuted playback when sound is enabled, and falls back to muted
  * playback immediately if browser autoplay policy blocks sound so the splash
  * never freezes or stalls.
@@ -422,59 +253,7 @@ async function playOpenerVideo({ fromGesture = false } = {}) {
   });
 }
 
-/** Hold until sound unlocks via a real user gesture (browser autoplay policy). */
-function waitForIntroGestureAndPlay(durationSec) {
-  return new Promise((resolve) => {
-    if (!isIntroSoundEnabled() || introSoundPlayedThisLoad) {
-      resolve(false);
-      return;
-    }
-
-    let settled = false;
-    let starting = false;
-
-    const cleanup = () => {
-      UNLOCK_EVENTS.forEach((eventName) => {
-        window.removeEventListener(eventName, onGesture, true);
-      });
-      if (introUnlockCleanup === cleanup) introUnlockCleanup = null;
-    };
-
-    const finish = (duration) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      resolve(duration);
-    };
-
-    const onGesture = () => {
-      if (settled || starting) return;
-      starting = true;
-      void playIntroSound({ fromGesture: true }).then((duration) => {
-        if (duration) {
-          startSplashAnimation(duration);
-          finish(duration);
-          return;
-        }
-        if (!isIntroSoundEnabled()) {
-          startSplashAnimation(durationSec);
-          finish(false);
-          return;
-        }
-        // Gesture did not unlock audio yet — allow another try.
-        starting = false;
-      });
-    };
-
-    introUnlockCleanup = cleanup;
-    UNLOCK_EVENTS.forEach((eventName) => {
-      window.addEventListener(eventName, onGesture, true);
-    });
-  });
-}
-
 function finishSplash() {
-  clearIntroUnlockListeners();
   setSplashWaiting(false);
   splash?.classList.add('is-done');
   splash?.setAttribute('aria-hidden', 'true');
@@ -491,34 +270,6 @@ function finishSplash() {
   }
 }
 
-async function playSplashWithSound() {
-  const openerSec = getOpenerDurationSeconds();
-  // Try autoplay first (works when the browser already allows sound).
-  const autoplayDuration = await playIntroSound({ fromGesture: false });
-  if (autoplayDuration) {
-    startSplashAnimation(openerSec);
-    await wait(Math.round(openerSec * 1000));
-    finishSplash();
-    return;
-  }
-
-  if (!isIntroSoundEnabled()) {
-    startSplashAnimation(openerSec);
-    await wait(Math.round(openerSec * 1000));
-    finishSplash();
-    return;
-  }
-
-  // Keep splash up until click/key — required by browser autoplay policy.
-  setSplashWaiting(true);
-  await waitForIntroGestureAndPlay(openerSec);
-  if (!splash?.classList.contains('is-playing')) {
-    startSplashAnimation(openerSec);
-  }
-  await wait(Math.round(openerSec * 1000));
-  finishSplash();
-}
-
 async function runSplashSequence() {
   if (!splash) return;
 
@@ -529,7 +280,7 @@ async function runSplashSequence() {
   }
   introStartedThisLoad = true;
 
-  // PicSee video opener (/picsee.mp4) inside the widened 16:9 cosmic stage.
+  // PicSee native 16:9 video + audio opener (/picsee_new.mp4).
   await playOpenerVideo({ fromGesture: false });
   finishSplash();
 }
