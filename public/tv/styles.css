@@ -481,8 +481,8 @@ body.firetv .hero {
 
 html.firetv .hero-copy,
 body.firetv .hero-copy {
-  max-width: 620px;
-  padding: 28px 34px 26px;
+  max-width: 700px;
+  padding: 28px 34px 24px;
 }
 
 html.firetv .hero h1,
@@ -547,13 +547,31 @@ body.firetv .btn svg {
 
 html.firetv .hero-actions,
 body.firetv .hero-actions {
-  gap: 7px;
+  gap: 8px;
+}
+
+html.firetv .hero-actions .btn-primary,
+body.firetv .hero-actions .btn-primary {
+  padding: 6px 13px;
+  font-size: 0.74rem;
+}
+
+html.firetv .hero-actions .btn-secondary,
+body.firetv .hero-actions .btn-secondary {
+  padding: 5px 10px;
+  font-size: 0.68rem;
+}
+
+html.firetv .hero-tags,
+body.firetv .hero-tags {
+  margin-top: 10px;
+  gap: 6px;
 }
 
 html.firetv .hero-tag,
 body.firetv .hero-tag {
-  padding: 3px 8px;
-  font-size: 0.64rem;
+  padding: 2px 8px;
+  font-size: 0.62rem;
   gap: 5px;
 }
 
@@ -724,8 +742,8 @@ body.firetv .genre-option {
 .hero-copy {
   position: relative;
   z-index: 1;
-  max-width: 680px;
-  padding: 48px;
+  max-width: 760px;
+  padding: 48px 48px 38px;
 }
 
 .hero-kicker {
@@ -747,7 +765,7 @@ body.firetv .genre-option {
 }
 
 .hero-meta {
-  margin: 0 0 18px;
+  margin: 0 0 16px;
   color: rgba(255, 255, 255, 0.88);
   font-size: 0.95rem;
   letter-spacing: 0.01em;
@@ -756,48 +774,83 @@ body.firetv .genre-option {
 .hero p {
   margin: 0 0 22px;
   color: #d5dde7;
-  font-size: 1.05rem;
-  line-height: 1.5;
+  font-size: 1.02rem;
+  line-height: 1.52;
   max-width: 52ch;
 }
 
 .hero-actions {
   display: flex;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
   align-items: center;
 }
 
+.hero-actions .btn-primary {
+  padding: 8px 16px;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.hero-actions .btn-primary svg {
+  width: 14px;
+  height: 14px;
+}
+
+.hero-actions .btn-secondary {
+  padding: 6px 12px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  background-color: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.13);
+  color: rgba(241, 245, 249, 0.86);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 3px 10px rgba(0, 0, 0, 0.28);
+}
+
+.hero-actions .btn-secondary svg {
+  width: 12px;
+  height: 12px;
+  opacity: 0.86;
+}
+
 .hero-tags {
-  position: absolute;
-  right: 22px;
-  bottom: 22px;
-  z-index: 2;
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
-  justify-content: flex-end;
-  max-width: min(420px, 46%);
+  margin-top: 14px;
 }
 
 .hero-tag {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
+  gap: 6px;
+  padding: 3px 9px;
   border-radius: 999px;
-  background: rgba(18, 18, 18, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  color: #fff;
-  font-size: 0.78rem;
+  background: rgba(15, 19, 28, 0.48);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: rgba(226, 232, 240, 0.78);
+  font-size: 0.69rem;
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: 0.02em;
   backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.hero-tag-text {
+  max-width: 34ch;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .hero-tag-dot {
-  width: 8px;
-  height: 8px;
+  width: 5px;
+  height: 5px;
   border-radius: 999px;
   background: var(--accent);
+  opacity: 0.9;
   flex: 0 0 auto;
 }
 
@@ -2233,15 +2286,8 @@ body.firetv .nf-search-grid {
     max-width: 220px;
   }
 
-  .hero-tags {
-    position: static;
-    max-width: none;
-    padding: 0 48px 28px;
-    justify-content: flex-start;
-  }
-
   .hero-copy {
-    padding-bottom: 18px;
+    padding: 36px 28px 28px;
   }
 
   .category-bar {

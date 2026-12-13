@@ -389,6 +389,15 @@ function heroMetaLine(item) {
   return bits.join(' • ');
 }
 
+function truncatePillText(raw, maxLen = 38) {
+  const text = String(raw || '').trim();
+  if (!text || text.length <= maxLen) return text;
+  const cut = text.slice(0, maxLen - 1);
+  const lastSpace = cut.lastIndexOf(' ');
+  const trimmed = (lastSpace > 18 ? cut.slice(0, lastSpace) : cut).replace(/[,;:\s]+$/, '');
+  return `${trimmed}…`;
+}
+
 function heroTagsMarkup(item) {
   const tags = [];
   if ((item.resumePositionSeconds || 0) > 0 && !item.watched) {
@@ -398,17 +407,26 @@ function heroTagsMarkup(item) {
   } else {
     tags.push("We think you'll love this!");
   }
+  const tagline = String(item.tagline || '').trim();
   const blurb = String(item.overview || '')
     .split(/[.!?]/)[0]
     .trim();
-  if (blurb && blurb.length > 12 && blurb.length < 64) {
+  const genre = primaryGenre(item);
+  if (tagline && tagline.length <= 40) {
+    tags.push(tagline);
+  } else if (blurb && blurb.length > 12 && blurb.length <= 38) {
     tags.push(blurb);
-  } else if (primaryGenre(item)) {
-    tags.push(primaryGenre(item));
+  } else if (genre) {
+    tags.push(genre);
+  } else if (blurb && blurb.length > 12) {
+    tags.push(truncatePillText(blurb, 38));
   }
   return tags
     .slice(0, 2)
-    .map((text) => `<span class="hero-tag"><span class="hero-tag-dot"></span>${escapeHtml(text)}</span>`)
+    .map(
+      (text) =>
+        `<span class="hero-tag" title="${escapeHtml(text)}"><span class="hero-tag-dot"></span><span class="hero-tag-text">${escapeHtml(text)}</span></span>`,
+    )
     .join('');
 }
 
@@ -476,8 +494,8 @@ function renderHero(item, { showOverview = true, showPickForMe = false } = {}) {
               : ''
           }
         </div>
+        <div class="hero-tags">${heroTagsMarkup(item)}</div>
       </div>
-      <div class="hero-tags">${heroTagsMarkup(item)}</div>
     </section>`;
 }
 
@@ -2239,8 +2257,8 @@ async function showLatestTrailers() {
               Watch Trailer
             </button>
           </div>
+          <div class="hero-tags">${leadTags}</div>
         </div>
-        <div class="hero-tags">${leadTags}</div>
       </section>
       <section class="row row-latest-trailers">
         <div class="row-heading">
