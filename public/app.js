@@ -2473,9 +2473,13 @@ function renderTorlnkResults() {
                   ${premiereBadge}
                   <span class="torlnk-name">${escapeHtml(item.name)}</span>
                   ${
-                    item.inLibrary
-                      ? `<span class="torlnk-owned-note" title="Matches ${escapeHtml(item.libraryMatch || 'library')}">In Library</span>`
-                      : ''
+                    item.libraryStatus === 'episode_owned'
+                      ? `<span class="torlnk-owned-note" title="Already own ${escapeHtml(item.libraryMatch || 'this episode')}">Episode Owned</span>`
+                      : item.libraryStatus === 'show_only'
+                        ? `<span class="torlnk-show-note" title="${escapeHtml(item.libraryMatch || 'Show in library')}">${item.libraryMatch && item.libraryMatch.includes('New Ep') ? 'Show in Library · New Ep' : 'Show in Library'}</span>`
+                        : item.inLibrary
+                          ? `<span class="torlnk-owned-note" title="Matches ${escapeHtml(item.libraryMatch || 'library')}">In Library</span>`
+                          : ''
                   }
                 </td>
                 <td class="torlnk-source">${escapeHtml(item.source)}</td>

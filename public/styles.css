@@ -1097,6 +1097,14 @@ select:focus {
   color: #34d399;
 }
 
+.torlnk-show-note {
+  display: inline-block;
+  margin-left: 8px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #7dd3fc;
+}
+
 .torlnk-num {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;

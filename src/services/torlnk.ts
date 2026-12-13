@@ -23,6 +23,8 @@ export type TorlnkSourceReport = {
   code: string | null;
 };
 
+export type TorlnkLibraryStatus = 'movie_owned' | 'episode_owned' | 'show_only' | null;
+
 export type TorlnkSearchItem = {
   infoHash: string;
   name: string;
@@ -35,6 +37,7 @@ export type TorlnkSearchItem = {
   link?: string;
   added?: number;
   inLibrary: boolean;
+  libraryStatus: TorlnkLibraryStatus;
   libraryMatch: string | null;
 };
 
@@ -102,11 +105,13 @@ function buildLibraryIndex(): {
   movieKeys: Map<string, string>;
   movieTitlesOnly: Map<string, string>;
   seriesKeys: Map<string, string>;
+  ownedEpisodes: Map<string, string>;
 } {
   const db = getDb();
   const movieKeys = new Map<string, string>();
   const movieTitlesOnly = new Map<string, string>();
   const seriesKeys = new Map<string, string>();
+  const ownedEpisodes = new Map<string, string>();
 
   const movies = db.prepare('SELECT title, year FROM movies').all() as Array<{
     title: string;
@@ -131,32 +136,66 @@ function buildLibraryIndex(): {
     if (!seriesKeys.has(norm)) seriesKeys.set(norm, label);
   }
 
-  return { movieKeys, movieTitlesOnly, seriesKeys };
+  const episodes = db
+    .prepare(
+      `SELECT s.title AS show_title, e.season_number, e.episode_number
+       FROM episodes e
+       JOIN series s ON s.id = e.series_id`,
+    )
+    .all() as Array<{ show_title: string; season_number: number; episode_number: number }>;
+  for (const ep of episodes) {
+    const norm = normalizeTitleKey(ep.show_title);
+    if (!norm) continue;
+    const code = `S${String(ep.season_number).padStart(2, '0')}E${String(ep.episode_number).padStart(2, '0')}`;
+    ownedEpisodes.set(`${norm}|${ep.season_number}:${ep.episode_number}`, `${ep.show_title} ${code}`);
+  }
+
+  return { movieKeys, movieTitlesOnly, seriesKeys, ownedEpisodes };
 }
 
 function checkLibraryMatch(
   releaseName: string,
   category: TorlnkCategory,
   index: ReturnType<typeof buildLibraryIndex>,
-): string | null {
-  if (category === 'tv') {
-    const parsedEp = parseEpisodeFilename(`${releaseName}.mkv`);
-    if (parsedEp?.showTitle) {
-      const hit = index.seriesKeys.get(normalizeTitleKey(parsedEp.showTitle));
-      if (hit) return hit;
+): { inLibrary: boolean; libraryStatus: TorlnkLibraryStatus; libraryMatch: string | null } {
+  // Always check episode-level match first when release contains SxxExx (for TV and All categories)
+  const parsedEp = parseEpisodeFilename(`${releaseName}.mkv`);
+  if (parsedEp?.showTitle) {
+    const normShow = normalizeTitleKey(parsedEp.showTitle);
+    const epKey = `${normShow}|${parsedEp.season}:${parsedEp.episode}`;
+    const exactEp = index.ownedEpisodes.get(epKey);
+    if (exactEp) {
+      return { inLibrary: true, libraryStatus: 'episode_owned', libraryMatch: exactEp };
+    }
+    const showHit = index.seriesKeys.get(normShow);
+    if (showHit) {
+      const code = `S${String(parsedEp.season).padStart(2, '0')}E${String(parsedEp.episode).padStart(2, '0')}`;
+      return {
+        inLibrary: false,
+        libraryStatus: 'show_only',
+        libraryMatch: `${showHit} · New Ep (${code})`,
+      };
+    }
+    if (category === 'tv') {
+      return { inLibrary: false, libraryStatus: null, libraryMatch: null };
     }
   }
+
   const parsedMovie = parseMovieFilename(`${releaseName}.mkv`);
   const norm = normalizeTitleKey(parsedMovie.title || releaseName);
-  if (parsedMovie.year) {
-    const exact = index.movieKeys.get(`${norm}|${parsedMovie.year}`);
-    if (exact) return exact;
+  if (category !== 'tv') {
+    if (parsedMovie.year) {
+      const exact = index.movieKeys.get(`${norm}|${parsedMovie.year}`);
+      if (exact) return { inLibrary: true, libraryStatus: 'movie_owned', libraryMatch: exact };
+    }
+    const titleHit = index.movieTitlesOnly.get(norm);
+    if (titleHit) return { inLibrary: true, libraryStatus: 'movie_owned', libraryMatch: titleHit };
   }
-  const titleHit = index.movieTitlesOnly.get(norm);
-  if (titleHit) return titleHit;
   const seriesHit = index.seriesKeys.get(norm);
-  if (seriesHit) return seriesHit;
-  return null;
+  if (seriesHit) {
+    return { inLibrary: false, libraryStatus: 'show_only', libraryMatch: seriesHit };
+  }
+  return { inLibrary: false, libraryStatus: null, libraryMatch: null };
 }
 
 export async function isTorlnkServeHealthy(timeoutMs = 2500): Promise<boolean> {
@@ -416,7 +455,7 @@ export async function searchTorlnk(options: {
     .filter((item) => Boolean(item.name && (item.magnet || item.link || item.infoHash)))
     .map((item) => {
       const name = String(item.name || '');
-      const libraryMatch = checkLibraryMatch(name, category, libIndex);
+      const match = checkLibraryMatch(name, category, libIndex);
       return {
         infoHash: String(item.infoHash || ''),
         name,
@@ -428,8 +467,9 @@ export async function searchTorlnk(options: {
         magnet: item.magnet || undefined,
         link: item.link || undefined,
         added: typeof item.added === 'number' ? item.added : undefined,
-        inLibrary: Boolean(libraryMatch),
-        libraryMatch,
+        inLibrary: match.inLibrary,
+        libraryStatus: match.libraryStatus,
+        libraryMatch: match.libraryMatch,
       };
     })
     .sort((a, b) => b.seeders - a.seeders || b.sizeBytes - a.sizeBytes);
@@ -631,8 +671,13 @@ export async function browseTorlnkTop(
   if (!refresh && cached && Date.now() - cached.at < TOP_CACHE_TTL_MS) {
     // Re-evaluate In Library badges fresh against SQLite in case something was just imported
     const refreshedResults = cached.response.results.map((item) => {
-      const libraryMatch = checkLibraryMatch(item.name, category, libIndex);
-      return { ...item, inLibrary: Boolean(libraryMatch), libraryMatch };
+      const match = checkLibraryMatch(item.name, category, libIndex);
+      return {
+        ...item,
+        inLibrary: match.inLibrary,
+        libraryStatus: match.libraryStatus,
+        libraryMatch: match.libraryMatch,
+      };
     });
     return { ...cached.response, durationMs: 0, results: refreshedResults };
   }
@@ -673,11 +718,12 @@ export async function browseTorlnkTop(
 
   const results: TorlnkSearchItem[] = [...byHash.values()]
     .map((item) => {
-      const libraryMatch = checkLibraryMatch(item.name, category, libIndex);
+      const match = checkLibraryMatch(item.name, category, libIndex);
       return {
         ...item,
-        inLibrary: Boolean(libraryMatch),
-        libraryMatch,
+        inLibrary: match.inLibrary,
+        libraryStatus: match.libraryStatus,
+        libraryMatch: match.libraryMatch,
       };
     })
     .sort((a, b) => b.seeders - a.seeders || b.sizeBytes - a.sizeBytes)
