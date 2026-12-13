@@ -1,5 +1,6 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { getProjectRoot, type AppPaths } from '../config/loadPaths.js';
@@ -51,6 +52,7 @@ let managedChild: ChildProcess | null = null;
 let managedDir: string | null = null;
 let lastDaemonError: string | null = null;
 let neverSeedTimer: NodeJS.Timeout | null = null;
+let startInFlight: Promise<{ started: boolean; downloadDir: string }> | null = null;
 let activeTorlnkNames = new Set<string>();
 
 export function isFileActiveInTorlnk(filePath: string): boolean {
@@ -157,10 +159,10 @@ function checkLibraryMatch(
   return null;
 }
 
-export async function isTorlnkServeHealthy(): Promise<boolean> {
+export async function isTorlnkServeHealthy(timeoutMs = 2500): Promise<boolean> {
   try {
     const res = await fetch(`${TORLNK_BASE_URL}/health`, {
-      signal: AbortSignal.timeout(1500),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     return res.ok;
   } catch {
@@ -168,10 +170,30 @@ export async function isTorlnkServeHealthy(): Promise<boolean> {
   }
 }
 
+function isTcpPortOpen(host: string, port: number, timeoutMs = 800): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = net.createConnection({ host, port });
+    let done = false;
+    const finish = (open: boolean) => {
+      if (done) return;
+      done = true;
+      socket.destroy();
+      resolve(open);
+    };
+    socket.setTimeout(timeoutMs);
+    socket.once('connect', () => finish(true));
+    socket.once('timeout', () => finish(false));
+    socket.once('error', () => finish(false));
+  });
+}
+
 export async function getTorlnkStatus(paths: AppPaths) {
   const cliPath = resolveTorlnkCliPath();
   const installed = Boolean(cliPath);
   const serving = installed ? await isTorlnkServeHealthy() : false;
+  if (serving) {
+    lastDaemonError = null;
+  }
   return {
     installed,
     version: installed ? getTorlnkVersion() : null,
@@ -189,15 +211,42 @@ function sleep(ms: number): Promise<void> {
 }
 
 export async function ensureTorlnkServe(paths: AppPaths): Promise<{ started: boolean; downloadDir: string }> {
+  if (startInFlight) return startInFlight;
+  startInFlight = ensureTorlnkServeInternal(paths).finally(() => {
+    startInFlight = null;
+  });
+  return startInFlight;
+}
+
+async function ensureTorlnkServeInternal(paths: AppPaths): Promise<{ started: boolean; downloadDir: string }> {
   const cliPath = resolveTorlnkCliPath();
   if (!cliPath) {
     throw new Error('torlnk is not installed. Run "npm install torlnk" first.');
   }
 
   const downloadDir = resolveDownloadDir(paths);
-  if (await isTorlnkServeHealthy()) {
+  if (await isTorlnkServeHealthy(2500)) {
+    managedDir = managedDir || downloadDir;
+    lastDaemonError = null;
     startNeverSeedWatchdog();
     return { started: false, downloadDir };
+  }
+
+  // If another torlnk serve process is already bound to 127.0.0.1:9161 (e.g. still booting or busy),
+  // wait briefly for it to answer /health rather than spawning a colliding process (EADDRINUSE).
+  if (await isTcpPortOpen(TORLNK_HOST, TORLNK_PORT)) {
+    for (let i = 0; i < 12; i += 1) {
+      await sleep(400);
+      if (await isTorlnkServeHealthy(2000)) {
+        managedDir = managedDir || downloadDir;
+        lastDaemonError = null;
+        startNeverSeedWatchdog();
+        return { started: false, downloadDir };
+      }
+    }
+    throw new Error(
+      `Port ${TORLNK_HOST}:${TORLNK_PORT} is already in use by another process that did not respond on /health. Stop the old torlnk process or set NEWFLIX_TORLNK_PORT.`,
+    );
   }
 
   lastDaemonError = null;
@@ -228,16 +277,21 @@ export async function ensureTorlnkServe(paths: AppPaths): Promise<{ started: boo
 
   managedChild = child;
   managedDir = downloadDir;
+  let sawAddrInUse = false;
 
   child.stderr?.on('data', (buf: Buffer) => {
     const text = buf.toString('utf8').trim();
-    if (text) lastDaemonError = text.slice(0, 300);
+    if (!text) return;
+    if (text.includes('EADDRINUSE')) {
+      sawAddrInUse = true;
+    }
+    lastDaemonError = text.slice(0, 300);
   });
 
   child.on('exit', (code) => {
     if (managedChild === child) {
       managedChild = null;
-      if (code && code !== 0) {
+      if (code && code !== 0 && !sawAddrInUse) {
         lastDaemonError = lastDaemonError || `torlnk serve exited with code ${code}`;
       }
     }
@@ -245,12 +299,20 @@ export async function ensureTorlnkServe(paths: AppPaths): Promise<{ started: boo
 
   for (let i = 0; i < 30; i += 1) {
     await sleep(250);
-    if (await isTorlnkServeHealthy()) {
+    if (await isTorlnkServeHealthy(1500)) {
+      lastDaemonError = null;
       logActivity('info', 'torlnk', `Started local torlnk serve on ${TORLNK_BASE_URL} -> ${downloadDir} (never-seed enforced)`);
       startNeverSeedWatchdog();
       return { started: true, downloadDir };
     }
     if (!managedChild) break;
+  }
+
+  // If another instance won the race to bind port 9161, adopt it cleanly when healthy.
+  if (sawAddrInUse && (await isTorlnkServeHealthy(2500))) {
+    lastDaemonError = null;
+    startNeverSeedWatchdog();
+    return { started: false, downloadDir };
   }
 
   throw new Error(lastDaemonError || 'torlnk serve did not respond on /health within 7.5s');
