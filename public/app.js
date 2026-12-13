@@ -1603,6 +1603,30 @@ function renderEnvSettings(envData) {
   }
 }
 
+function renderWeatherRegionsSettings(weatherRegions) {
+  const host = el('weather-regions-list');
+  if (!host || !weatherRegions) return;
+  const available = Array.isArray(weatherRegions.available) ? weatherRegions.available : [];
+  const enabled = new Set(
+    Array.isArray(weatherRegions.enabledIds) ? weatherRegions.enabledIds.map(String) : [],
+  );
+  if (!available.length) {
+    host.innerHTML = '<p class="muted">No weather regions available.</p>';
+    return;
+  }
+  host.innerHTML = available
+    .map(
+      (region) => `
+      <label class="checkbox-row">
+        <input type="checkbox" class="weather-region-cb" value="${escapeHtml(region.id)}" ${
+          enabled.has(region.id) ? 'checked' : ''
+        } />
+        <span>${escapeHtml(region.label)}</span>
+      </label>`,
+    )
+    .join('');
+}
+
 let selectedProfileColor = '#2563eb';
 let lastUpdateCheck = null;
 let latestProfilesMeta = { items: [], palette: [], presetAvatars: [] };
@@ -2065,11 +2089,21 @@ function renderAll(data) {
   renderProfilesAdmin(data.profiles);
   renderSettings(data);
   renderEnvSettings(data.envSettings);
+  renderWeatherRegionsSettings(data.weatherRegions);
   renderStatus(data);
 }
 
 async function refresh() {
-  const [overviewResponse, downloadsResponse, pathsResponse, firetvResponse, envResponse, profilesResponse, healthResponse] = await Promise.all([
+  const [
+    overviewResponse,
+    downloadsResponse,
+    pathsResponse,
+    firetvResponse,
+    envResponse,
+    profilesResponse,
+    healthResponse,
+    weatherRegionsResponse,
+  ] = await Promise.all([
     fetch('/api/overview'),
     fetch('/api/tv/downloads'),
     fetch('/api/paths'),
@@ -2077,6 +2111,7 @@ async function refresh() {
     fetch('/api/settings/env'),
     fetch('/api/profiles'),
     fetch('/api/library/health'),
+    fetch('/api/settings/weather-regions'),
   ]);
   if (!overviewResponse.ok) {
     throw new Error(`Overview request failed (${overviewResponse.status})`);
@@ -2091,11 +2126,21 @@ async function refresh() {
   const firetv = firetvResponse.ok ? await firetvResponse.json() : null;
   const envSettings = envResponse.ok ? await envResponse.json() : null;
   const profiles = profilesResponse.ok ? await profilesResponse.json() : null;
+  const weatherRegions = weatherRegionsResponse.ok ? await weatherRegionsResponse.json() : null;
   const healthPayload = healthResponse.ok ? await healthResponse.json() : null;
   const healthReport = healthPayload?.report ?? latestHealthReport;
   const healthProgress = healthPayload?.progress ?? null;
   if (healthReport) latestHealthReport = healthReport;
-  renderAll({ ...data, activeDownloads, pathsConfig, firetv, envSettings, profiles, healthReport });
+  renderAll({
+    ...data,
+    activeDownloads,
+    pathsConfig,
+    firetv,
+    envSettings,
+    profiles,
+    weatherRegions,
+    healthReport,
+  });
   if (healthProgress) {
     renderHealthProgress(healthProgress);
     if (healthProgress.running && !healthPollTimer) {
@@ -2407,6 +2452,38 @@ el('env-form')?.addEventListener('submit', async (event) => {
     envFormDirty = false;
     if (status) status.textContent = 'Saved to .env and applied live!';
     await refresh();
+  } catch (error) {
+    if (status) status.textContent = error instanceof Error ? error.message : String(error);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
+el('save-weather-regions-btn')?.addEventListener('click', async () => {
+  const status = el('save-weather-regions-status');
+  const btn = el('save-weather-regions-btn');
+  const enabledIds = [...document.querySelectorAll('.weather-region-cb:checked')].map(
+    (input) => input.value,
+  );
+  if (btn) btn.disabled = true;
+  if (status) status.textContent = 'Saving weather maps…';
+  try {
+    const response = await fetch('/api/settings/weather-regions', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabledIds }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Failed to save weather maps');
+    renderWeatherRegionsSettings(data);
+    if (status) {
+      const labels = (data.enabledIds || [])
+        .map((id) => (data.available || []).find((r) => r.id === id)?.label || id)
+        .join(', ');
+      status.textContent = labels
+        ? `Saved. TV shows: ${labels}.`
+        : 'Saved.';
+    }
   } catch (error) {
     if (status) status.textContent = error instanceof Error ? error.message : String(error);
   } finally {
@@ -2844,13 +2921,11 @@ function renderTorlnkResults() {
                   ${premiereBadge}
                   <span class="torlnk-name">${escapeHtml(item.name)}</span>
                   ${
-                    item.libraryStatus === 'episode_owned'
-                      ? `<span class="torlnk-owned-note" title="Already own ${escapeHtml(item.libraryMatch || 'this episode')}">Episode Owned</span>`
+                    item.libraryStatus === 'episode_owned' || item.inLibrary
+                      ? `<span class="torlnk-owned-note" title="Already have ${escapeHtml(item.libraryMatch || 'this title')}">Owned</span>`
                       : item.libraryStatus === 'show_only'
-                        ? `<span class="torlnk-show-note" title="${escapeHtml(item.libraryMatch || 'Show in library')}">${item.libraryMatch && item.libraryMatch.includes('New Ep') ? 'Show in Library · New Ep' : 'Show in Library'}</span>`
-                        : item.inLibrary
-                          ? `<span class="torlnk-owned-note" title="Matches ${escapeHtml(item.libraryMatch || 'library')}">In Library</span>`
-                          : ''
+                        ? `<span class="torlnk-show-note" title="${escapeHtml(item.libraryMatch || 'Show is in library, this episode is not')}">Missing</span>`
+                        : ''
                   }
                 </td>
                 <td class="torlnk-source">${escapeHtml(item.source)}</td>
@@ -3015,6 +3090,18 @@ async function refreshTorlnkQueue() {
 
     list.querySelectorAll('[data-torlnk-ctrl]').forEach((btn) => {
       btn.addEventListener('click', async () => {
+        const act = btn.dataset.torlnkAct;
+        if (act === 'remove') {
+          const name =
+            btn.closest('.row')?.querySelector('strong')?.textContent?.trim() || 'this download';
+          if (
+            !window.confirm(
+              `Stop & Remove "${name}"?\n\nThis also deletes leftover download files from disk.`,
+            )
+          ) {
+            return;
+          }
+        }
         btn.disabled = true;
         try {
           await fetch('/api/torlnk/control', {
@@ -3022,7 +3109,7 @@ async function refreshTorlnkQueue() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               id: btn.dataset.torlnkCtrl,
-              action: btn.dataset.torlnkAct,
+              action: act,
             }),
           });
           await refreshTorlnkQueue();

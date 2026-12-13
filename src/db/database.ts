@@ -86,6 +86,9 @@ function seedDefaults(database: Database.Database, paths: AppPaths): void {
     if (!episodeCols.some((c) => c.name === 'import_source')) {
       database.exec(`ALTER TABLE episodes ADD COLUMN import_source TEXT NOT NULL DEFAULT 'download'`);
     }
+    if (!episodeCols.some((c) => c.name === 'still_path')) {
+      database.exec(`ALTER TABLE episodes ADD COLUMN still_path TEXT`);
+    }
 
     // Ensure at least one default user profile exists and migrate legacy watch progress once.
     const profileCount = (

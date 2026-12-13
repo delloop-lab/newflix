@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS episodes (
   title TEXT,
   overview TEXT,
   runtime_minutes INTEGER,
+  still_path TEXT,
   file_path TEXT NOT NULL UNIQUE,
   file_size INTEGER,
   watched INTEGER NOT NULL DEFAULT 0,

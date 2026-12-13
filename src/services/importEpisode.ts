@@ -12,6 +12,7 @@ import {
   getTvEpisode,
   downloadTvPoster,
   downloadTvBackdrop,
+  downloadTvStill,
 } from './tmdbTv.js';
 import {
   relocateMediaFile,
@@ -129,6 +130,18 @@ export async function importEpisodeFromFile(
       : await downloadTvBackdrop(details.backdrop_path, paths.artworkCache, posterStem);
   }
 
+  const stillStem = `tmdb-tv-${details.id}-s${parsed.season}e${parsed.episode}`;
+  const cachedStill = path.join(
+    paths.artworkCache,
+    `${stillStem}-still${path.extname(episodeDetails.still_path || '.jpg') || '.jpg'}`,
+  );
+  let stillPath: string | null = null;
+  if (episodeDetails.still_path) {
+    stillPath = existsSync(cachedStill)
+      ? cachedStill
+      : await downloadTvStill(episodeDetails.still_path, paths.artworkCache, stillStem);
+  }
+
   const extension = path.extname(filePath);
   const targetPath = organisedEpisodePath(
     paths.tv,
@@ -232,12 +245,13 @@ export async function importEpisodeFromFile(
   let episodeId: number;
   if (existingEpisode) {
     db.prepare(
-      `UPDATE episodes SET title = ?, overview = ?, runtime_minutes = ?, file_size = ? WHERE id = ?`,
+      `UPDATE episodes SET title = ?, overview = ?, runtime_minutes = ?, file_size = ?, still_path = COALESCE(?, still_path) WHERE id = ?`,
     ).run(
       episodeDetails.name,
       episodeDetails.overview ?? null,
       episodeDetails.runtime ?? null,
       stats.size,
+      stillPath,
       existingEpisode.id,
     );
     episodeId = existingEpisode.id;
@@ -246,6 +260,12 @@ export async function importEpisodeFromFile(
       | { id: number }
       | undefined;
     if (byPath) {
+      if (stillPath) {
+        db.prepare(`UPDATE episodes SET still_path = COALESCE(still_path, ?) WHERE id = ?`).run(
+          stillPath,
+          byPath.id,
+        );
+      }
       episodeId = byPath.id;
     } else {
       const isNewDownload = copyIntoLibrary || moveSource;
@@ -253,8 +273,8 @@ export async function importEpisodeFromFile(
       const dateAdded = isNewDownload ? toSqliteUtc(new Date()) : toSqliteUtc(new Date(stats.mtimeMs));
       const info = db
         .prepare(
-          `INSERT INTO episodes (series_id, season_number, episode_number, title, overview, runtime_minutes, file_path, file_size, date_added, import_source)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO episodes (series_id, season_number, episode_number, title, overview, runtime_minutes, still_path, file_path, file_size, date_added, import_source)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           series.id,
@@ -263,6 +283,7 @@ export async function importEpisodeFromFile(
           episodeDetails.name,
           episodeDetails.overview ?? null,
           episodeDetails.runtime ?? null,
+          stillPath,
           finalPath,
           stats.size,
           dateAdded,

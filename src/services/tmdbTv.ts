@@ -117,3 +117,11 @@ export async function downloadTvBackdrop(
 ): Promise<string> {
   return downloadTvImage(backdropPath, artworkCacheDir, `${fileStem}-backdrop`, 'w1280');
 }
+
+export async function downloadTvStill(
+  stillPath: string,
+  artworkCacheDir: string,
+  fileStem: string,
+): Promise<string> {
+  return downloadTvImage(stillPath, artworkCacheDir, `${fileStem}-still`, 'w780');
+}

@@ -20,7 +20,8 @@ import {
 import { applyGitHubUpdate, checkForGitHubUpdate } from './services/selfUpdate.js';
 import { getLatestTrailers, getTrailersForMedia } from './services/trailers.js';
 import { getRichMovieInfo } from './services/tmdb.js';
-import { probeDetailedMediaInfo } from './services/mediaCompat.js';
+import { probeDetailedMediaInfo, probeMediaFile } from './services/mediaCompat.js';
+import { sendPlayback } from './services/playbackAudio.js';
 import {
   deleteMovie,
   deleteSeries,
@@ -62,6 +63,12 @@ import {
   findMovieDuplicates,
 } from './services/movieDuplicates.js';
 import { ensureMediaFolders } from './services/ensureFolders.js';
+import {
+  getEnabledWeatherRegionIds,
+  getEnabledWeatherRegions,
+  listWeatherRegionOptions,
+  setEnabledWeatherRegionIds,
+} from './services/weatherRegions.js';
 import { getOverview } from './services/systemStatus.js';
 import { DownloadMonitor } from './services/downloadMonitor.js';
 import { AutoLibraryService } from './services/autoLibrary.js';
@@ -442,6 +449,32 @@ async function main(): Promise<void> {
       return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
     }
   });
+
+  app.get('/api/settings/weather-regions', async () => ({
+    available: listWeatherRegionOptions(),
+    enabledIds: getEnabledWeatherRegionIds(),
+  }));
+
+  app.put<{ Body: { enabledIds?: string[] } }>('/api/settings/weather-regions', async (request, reply) => {
+    try {
+      const enabledIds = setEnabledWeatherRegionIds(
+        Array.isArray(request.body?.enabledIds) ? request.body.enabledIds : [],
+      );
+      logActivity('info', 'settings', `Updated Live Weather maps: ${enabledIds.join(', ')}`);
+      return {
+        ok: true,
+        available: listWeatherRegionOptions(),
+        enabledIds,
+      };
+    } catch (error) {
+      return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+
+  app.get('/api/tv/weather-config', async () => ({
+    enabledIds: getEnabledWeatherRegionIds(),
+    regions: getEnabledWeatherRegions(),
+  }));
 
   let autoLibrary = new AutoLibraryService(paths);
   let monitor = new DownloadMonitor(paths, (filePath) => autoLibrary.handleStableDownload(filePath));
@@ -1113,16 +1146,26 @@ async function main(): Promise<void> {
   app.get('/api/subtitles/status', async () => getOpenSubtitlesStatus());
   app.post('/api/subtitles/backfill', async () => backfillLibrarySubtitles(paths));
 
-  app.get<{ Params: { id: string } }>('/media/movie/:id', async (request, reply) => {
+  app.get<{ Params: { id: string }; Querystring: { start?: string } }>('/media/movie/:id', async (request, reply) => {
     const filePath = getMovieFilePath(Number(request.params.id));
     if (!filePath) return reply.code(404).send({ error: 'Movie not found' });
-    return streamMediaFile(request, reply, filePath);
+    await sendPlayback(request, reply, filePath);
   });
 
-  app.get<{ Params: { id: string } }>('/media/episode/:id', async (request, reply) => {
+  app.get<{ Params: { id: string }; Querystring: { start?: string } }>(
+    '/media/episode/:id',
+    async (request, reply) => {
+      const filePath = getEpisodeFilePath(Number(request.params.id));
+      if (!filePath) return reply.code(404).send({ error: 'Episode not found' });
+      await sendPlayback(request, reply, filePath);
+    },
+  );
+
+  app.get<{ Params: { id: string } }>('/media/episode/:id/info', async (request, reply) => {
     const filePath = getEpisodeFilePath(Number(request.params.id));
     if (!filePath) return reply.code(404).send({ error: 'Episode not found' });
-    return streamMediaFile(request, reply, filePath);
+    const probe = await probeMediaFile(filePath);
+    return { durationSeconds: probe.durationSeconds ?? null };
   });
 
   const shutdown = async () => {

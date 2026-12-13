@@ -11,8 +11,10 @@ import {
 import {
   HERO_NEW_WINDOW_DAYS,
   NEW_RELEASES_LIMIT,
+  getConfiguredNewWindowDays,
   isInArchiveFolder,
   isItemNew,
+  isWithinDays,
   parseSqliteDateMs,
 } from './freshness.js';
 
@@ -114,6 +116,44 @@ function fastContainer(filePath: string, container?: string | null): string {
   return path.extname(filePath || '').replace('.', '').toLowerCase();
 }
 
+/** Fill a rail from latest additions + latest release years, then sort newest → oldest. */
+function mergeReleaseRail<
+  T extends { id: number; year?: number | null; dateAdded?: string },
+>(byAdded: T[], byReleased: T[], limit: number): T[] {
+  if (limit <= 0) return [];
+  const out: T[] = [];
+  const seen = new Set<number>();
+  const half = Math.ceil(limit / 2);
+
+  for (const item of byAdded) {
+    if (out.length >= half) break;
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    out.push(item);
+  }
+  for (const item of byReleased) {
+    if (out.length >= limit) break;
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    out.push(item);
+  }
+  for (const item of byAdded) {
+    if (out.length >= limit) break;
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    out.push(item);
+  }
+
+  // Always present newest year/month first. Year is the release year; dateAdded
+  // supplies month ordering when the year matches (or when year is missing).
+  return out.sort((a, b) => {
+    const yearA = Number(a.year) || 0;
+    const yearB = Number(b.year) || 0;
+    if (yearB !== yearA) return yearB - yearA;
+    return (parseSqliteDateMs(b.dateAdded) || 0) - (parseSqliteDateMs(a.dateAdded) || 0);
+  });
+}
+
 function fastBrowserPlayable(filePath: string, container?: string | null): boolean {
   const c = fastContainer(filePath, container);
   return c === 'mp4' || c === 'm4v' || c === 'webm';
@@ -190,13 +230,12 @@ function mapSeries(series: SeriesRow) {
   };
 }
 
-/** Stable daily rotation so Hero advances to a different eligible movie every calendar day. */
-function pickDailyFeatured<T extends { id: number }>(items: T[]): T | null {
+/** Stable hourly rotation so the Home hero advances every clock hour. */
+function pickHourlyFeatured<T extends { id: number }>(items: T[]): T | null {
   if (!items.length) return null;
   const stable = [...items].sort((a, b) => a.id - b.id);
-  const now = new Date();
-  const dayNumber = Math.floor(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86_400_000);
-  return stable[dayNumber % stable.length] ?? null;
+  const hourNumber = Math.floor(Date.now() / 3_600_000);
+  return stable[hourNumber % stable.length] ?? null;
 }
 
 export async function getTvHome(paths?: AppPaths, profileId?: number) {
@@ -241,7 +280,7 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
     db
       .prepare(
         `SELECT e.id AS episode_id, e.season_number, e.episode_number, e.title AS episode_title,
-                e.overview AS episode_overview, e.runtime_minutes,
+                e.overview AS episode_overview, e.runtime_minutes, e.still_path,
                 w.watched AS watched, w.resume_position_seconds AS resume_position_seconds,
                 w.updated_at AS watch_updated_at,
                 e.file_path, e.date_added,
@@ -262,6 +301,7 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
         episode_title: string | null;
         episode_overview: string | null;
         runtime_minutes: number | null;
+        still_path: string | null;
         watched: number;
         resume_position_seconds: number;
         watch_updated_at: string | null;
@@ -277,6 +317,7 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
   ).map((row) => {
     const container = fastContainer(row.file_path);
     const code = `S${String(row.season_number).padStart(2, '0')}E${String(row.episode_number).padStart(2, '0')}`;
+    const runtimeMinutes = row.runtime_minutes;
     return {
       id: row.episode_id,
       type: 'episode' as const,
@@ -288,7 +329,9 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
       year: row.year,
       overview: row.episode_overview,
       genres: row.genres,
-      runtimeMinutes: row.runtime_minutes,
+      runtimeMinutes,
+      durationSeconds: runtimeMinutes && runtimeMinutes > 0 ? runtimeMinutes * 60 : null,
+      stillUrl: artworkUrl(row.still_path),
       posterUrl: artworkUrl(row.poster_path),
       backdropUrl: artworkUrl(row.backdrop_path),
       dateAdded: row.date_added,
@@ -299,6 +342,7 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
       browserPlayable: container === 'mp4' || container === 'm4v' || container === 'webm',
       playUrl: `/media/episode/${row.episode_id}`,
       subtitle: `${code}${row.episode_title ? ` · ${row.episode_title}` : ''}`,
+      cardStyle: 'landscape' as const,
     };
   });
 
@@ -323,7 +367,7 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
     const nextRow = db
       .prepare(
         `SELECT e.id AS episode_id, e.season_number, e.episode_number, e.title AS episode_title,
-                e.overview AS episode_overview, e.runtime_minutes,
+                e.overview AS episode_overview, e.runtime_minutes, e.still_path,
                 0 AS watched, 0 AS resume_position_seconds,
                 e.file_path, e.date_added,
                 s.id AS series_id, s.title AS series_title, s.year, s.genres,
@@ -344,6 +388,7 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
           episode_title: string | null;
           episode_overview: string | null;
           runtime_minutes: number | null;
+          still_path: string | null;
           watched: number;
           resume_position_seconds: number;
           file_path: string;
@@ -359,6 +404,7 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
     if (!nextRow) continue;
     const container = fastContainer(nextRow.file_path);
     const code = `S${String(nextRow.season_number).padStart(2, '0')}E${String(nextRow.episode_number).padStart(2, '0')}`;
+    const runtimeMinutes = nextRow.runtime_minutes;
     upNextEpisodes.push({
       id: nextRow.episode_id,
       type: 'episode' as const,
@@ -370,7 +416,9 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
       year: nextRow.year,
       overview: nextRow.episode_overview,
       genres: nextRow.genres,
-      runtimeMinutes: nextRow.runtime_minutes,
+      runtimeMinutes,
+      durationSeconds: runtimeMinutes && runtimeMinutes > 0 ? runtimeMinutes * 60 : null,
+      stillUrl: artworkUrl(nextRow.still_path),
       posterUrl: artworkUrl(nextRow.poster_path),
       backdropUrl: artworkUrl(nextRow.backdrop_path),
       dateAdded: nextRow.date_added,
@@ -381,6 +429,7 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
       browserPlayable: container === 'mp4' || container === 'm4v' || container === 'webm',
       playUrl: `/media/episode/${nextRow.episode_id}`,
       subtitle: `Up Next · ${code}${nextRow.episode_title ? ` · ${nextRow.episode_title}` : ''}`,
+      cardStyle: 'landscape' as const,
     });
   }
 
@@ -390,9 +439,11 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
       const bTime = Date.parse(String(b.watchUpdatedAt || b.dateAdded).replace(' ', 'T') + 'Z') || 0;
       return bTime - aTime;
     })
-    .slice(0, 15);
+    .slice(0, 15)
+    .map((item) => ({ ...item, cardStyle: 'landscape' as const }));
 
-  const recentMovies = (
+  // New Movie Releases: fill one rail from latest library additions AND newest release years.
+  const moviesByAdded = (
     db
       .prepare(
         `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
@@ -402,40 +453,60 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
          FROM movies m
          LEFT JOIN profile_watch_state w
            ON w.profile_id = ? AND w.media_type = 'movie' AND w.media_id = m.id
-         ORDER BY datetime(m.date_added) DESC
+         ORDER BY datetime(m.date_added) DESC, m.id DESC
          LIMIT 36`,
       )
       .all(pid) as MovieRow[]
-  )
-    .map((m) => mapMovie(m, paths))
-    .filter((m) => m.isNew);
+  ).map((m) => mapMovie(m, paths));
+  const moviesByReleased = (
+    db
+      .prepare(
+        `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
+                m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds, m.import_source,
+                COALESCE(w.watched, 0) AS watched,
+                COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds
+         FROM movies m
+         LEFT JOIN profile_watch_state w
+           ON w.profile_id = ? AND w.media_type = 'movie' AND w.media_id = m.id
+         WHERE m.year IS NOT NULL
+         ORDER BY m.year DESC, datetime(m.date_added) DESC, m.id DESC
+         LIMIT 36`,
+      )
+      .all(pid) as MovieRow[]
+  ).map((m) => mapMovie(m, paths));
+  const newMovieReleases = mergeReleaseRail(moviesByAdded, moviesByReleased, NEW_RELEASES_LIMIT);
 
-  // Series ordered by newest episode arrival (falls back to series date_added)
-  const recentSeries = (
+  // New TV Releases: only shows that actually gained a new episode recently.
+  // Sorted newest release year → oldest, then by when that episode arrived.
+  const tvNewWindowDays = getConfiguredNewWindowDays();
+  const seriesWithNewEpisode = (
     db
       .prepare(
         `SELECT s.id, s.title, s.year, s.overview, s.genres, s.poster_path, s.backdrop_path,
-                COALESCE(
-                  (SELECT e.date_added FROM episodes e
-                   WHERE e.series_id = s.id
-                   ORDER BY datetime(e.date_added) DESC LIMIT 1),
-                  s.date_added
+                (
+                  SELECT e.date_added FROM episodes e
+                  WHERE e.series_id = s.id
+                  ORDER BY datetime(e.date_added) DESC LIMIT 1
                 ) AS date_added,
                 s.watched
          FROM series s
-         ORDER BY datetime(date_added) DESC
-         LIMIT 24`,
+         WHERE EXISTS (
+           SELECT 1 FROM episodes e WHERE e.series_id = s.id
+         )
+         ORDER BY COALESCE(s.year, 0) DESC, datetime(date_added) DESC
+         LIMIT 60`,
       )
       .all() as SeriesRow[]
   )
     .map(mapSeries)
-    .filter((s) => s.isNew);
-
-  // Curated "New Releases" row: strictly genuinely recent & unwatched arrivals (capped).
-  // Automatically hides itself if nothing was added within NEW_WINDOW_DAYS.
-  const newReleases = [...recentMovies, ...recentSeries]
-    .sort((a, b) => (parseSqliteDateMs(b.dateAdded) || 0) - (parseSqliteDateMs(a.dateAdded) || 0))
+    .filter((series) => isWithinDays(series.dateAdded, tvNewWindowDays))
     .slice(0, NEW_RELEASES_LIMIT);
+  const newTvReleases = seriesWithNewEpisode;
+
+  // Combined pool still used for hero fallbacks / New page helpers.
+  const newReleases = [...newMovieReleases, ...newTvReleases].sort(
+    (a, b) => (parseSqliteDateMs(b.dateAdded) || 0) - (parseSqliteDateMs(a.dateAdded) || 0),
+  );
 
   const totalMovieCount = (
     db.prepare('SELECT COUNT(*) AS c FROM movies').get() as { c: number }
@@ -609,7 +680,7 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
       .all() as SeriesRow[]
   ).map(mapSeries);
 
-  // Featured Hero: rotate daily across genuinely fresh (within HERO_NEW_WINDOW_DAYS) unplayed movies
+  // Featured Hero: rotate hourly across genuinely fresh (within HERO_NEW_WINDOW_DAYS) unplayed movies
   // first; if none are fresh, rotate across top-rated unplayed titles with backdrops (without NEW tag).
   const unplayedMovies = unwatchedMovies.filter((movie) => (movie.resumePositionSeconds ?? 0) <= 0);
   const nonArchiveUnplayed = unplayedMovies.filter((movie) => !movie.isArchive);
@@ -635,22 +706,11 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
           ? unplayedMovies.slice(0, 30)
           : unwatchedMovies.slice(0, 30);
   const hero =
-    pickDailyFeatured(heroPool) ??
+    pickHourlyFeatured(heroPool) ??
     newReleases.find((item) => item.type === 'movie' && item.backdropUrl) ??
     movies.find((item) => item.backdropUrl) ??
     movies[0] ??
     null;
-
-  // Landscape "Your Next Watch": prefer non-archive unplayed movies (newest first),
-  // falling back to highest-rated unplayed titles if library is mostly back-catalog.
-  const nextPool = nonArchiveUnplayed.length ? nonArchiveUnplayed : unplayedMovies;
-  const yourNextWatch = nextPool
-    .filter((movie) => !hero || movie.id !== hero.id)
-    .slice(0, 14)
-    .map((movie) => ({
-      ...movie,
-      cardStyle: 'landscape' as const,
-    }));
 
   // Cache-only: never walk download NAS folders on the Fire TV home request path.
   const downloading = paths ? getCachedActiveDownloads() : [];
@@ -661,13 +721,23 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
     downloading,
     rows: [
       {
-        id: 'next',
-        title: 'Your Next Watch',
-        items: yourNextWatch,
+        id: 'continue',
+        title: 'Continue Watching',
+        items: continueWatching,
         layout: 'landscape',
       },
-      { id: 'continue', title: 'Continue Watching', items: continueWatching },
-      { id: 'new', title: 'New Releases', items: newReleases, emphasis: true },
+      {
+        id: 'new-movies',
+        title: 'New Movie Releases',
+        items: newMovieReleases,
+        emphasis: true,
+      },
+      {
+        id: 'new-tv',
+        title: 'New TV Releases',
+        items: newTvReleases,
+        emphasis: true,
+      },
       { id: 'vault', title: 'From the Vault', items: fromTheVault },
       { id: 'under-100', title: 'Under 100 Minutes', items: under100Minutes },
       { id: 'top-rated', title: 'Top Rated', items: topRatedMovies },

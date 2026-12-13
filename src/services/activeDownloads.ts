@@ -10,7 +10,8 @@ import { parseEpisodeFilename } from './tvFilenameParse.js';
 import { pickBestMatch, searchMovies, getTmdbConfig } from './tmdb.js';
 import { pickBestTvMatch, searchTvShows } from './tmdbTv.js';
 import { getAllocatedBytes, isEffectivelyComplete } from './sparseFile.js';
-import { getTorlnkDownloads } from './torlnk.js';
+import { getTorlnkDownloads, scrubCatalogueStubForRelease } from './torlnk.js';
+import { deleteEpisode, deleteMovie } from './libraryManage.js';
 import { isLikelyRemotePath } from './nasGuard.js';
 
 /** How often the background refresher walks download folders. */
@@ -751,6 +752,35 @@ export async function deleteStoppedDownload(
   const db = getDb();
   for (const fp of files) {
     db.prepare(`DELETE FROM processing_queue WHERE LOWER(source_path) = LOWER(?)`).run(fp);
+  }
+
+  // Drop catalogue stubs that came from this discarded download (by path or tiny match).
+  for (const fp of files) {
+    const epByPath = db
+      .prepare(`SELECT id FROM episodes WHERE LOWER(file_path) = LOWER(?) LIMIT 1`)
+      .get(fp) as { id: number } | undefined;
+    if (epByPath) {
+      try {
+        deleteEpisode(paths, epByPath.id, { deleteFiles: true });
+      } catch {
+        /* ignore */
+      }
+    }
+    const movieByPath = db
+      .prepare(`SELECT id FROM movies WHERE LOWER(file_path) = LOWER(?) LIMIT 1`)
+      .get(fp) as { id: number } | undefined;
+    if (movieByPath) {
+      try {
+        deleteMovie(paths, movieByPath.id, { deleteFiles: true });
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  try {
+    scrubCatalogueStubForRelease(paths, target.title);
+  } catch {
+    /* ignore */
   }
 
   logActivity('info', 'downloads', `Deleted stopped download "${target.title}"`, {

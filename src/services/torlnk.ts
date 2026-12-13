@@ -21,7 +21,9 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { getProjectRoot, type AppPaths } from '../config/loadPaths.js';
 import { getDb, logActivity } from '../db/database.js';
+import { isUnderDirectory } from './fileOrganize.js';
 import { parseMovieFilename } from './filenameParse.js';
+import { deleteEpisode, deleteMovie } from './libraryManage.js';
 import { parseEpisodeFilename } from './tvFilenameParse.js';
 
 const execFileAsync = promisify(execFile);
@@ -405,14 +407,25 @@ function buildLibraryIndex(): {
 
   const episodes = db
     .prepare(
-      `SELECT s.title AS show_title, e.season_number, e.episode_number
+      `SELECT s.title AS show_title, e.season_number, e.episode_number, e.file_size, e.runtime_minutes
        FROM episodes e
        JOIN series s ON s.id = e.series_id`,
     )
-    .all() as Array<{ show_title: string; season_number: number; episode_number: number }>;
+    .all() as Array<{
+      show_title: string;
+      season_number: number;
+      episode_number: number;
+      file_size: number | null;
+      runtime_minutes: number | null;
+    }>;
   for (const ep of episodes) {
     const norm = normalizeTitleKey(ep.show_title);
     if (!norm) continue;
+    // Ignore discarded/partial imports that still have a catalogue row.
+    const size = Number(ep.file_size) || 0;
+    const runtimeMin = Number(ep.runtime_minutes) || 0;
+    if (runtimeMin >= 20 && size > 0 && size < 50 * 1024 * 1024) continue;
+    if (runtimeMin >= 20 && size > 0 && size / (runtimeMin * 60) < 40_000) continue;
     const code = `S${String(ep.season_number).padStart(2, '0')}E${String(ep.episode_number).padStart(2, '0')}`;
     ownedEpisodes.set(`${norm}|${ep.season_number}:${ep.episode_number}`, `${ep.show_title} ${code}`);
   }
@@ -1660,6 +1673,131 @@ export async function getTorlnkDownloads(options?: { force?: boolean }): Promise
 
 export type SafeTorlnkAction = 'pause' | 'resume' | 'stop-seed' | 'remove' | 'retry';
 
+/**
+ * After Stop & Remove: wipe leftover pieces from SSD staging and incoming,
+ * and drop any tiny catalogue stub created from a half-imported file.
+ */
+async function wipeRemovedDownloadBits(
+  paths: AppPaths,
+  jobName: string | null | undefined,
+): Promise<string[]> {
+  const removed: string[] = [];
+  const stagingDir = managedStagingDir || resolveStagingDir(paths);
+  const roots = [stagingDir, ...(paths.downloadWatchFolders || [])].filter(Boolean);
+  const candidates = new Set<string>();
+
+  if (jobName) {
+    for (const root of roots) {
+      try {
+        const match = await findMatchingStagingEntry(root, jobName);
+        if (match) candidates.add(path.resolve(match));
+      } catch {
+        /* ignore */
+      }
+      candidates.add(path.resolve(path.join(root, jobName)));
+    }
+  }
+
+  for (const candidate of candidates) {
+    const root = roots.find((r) => isUnderDirectory(candidate, r));
+    if (!root) continue;
+    if (path.resolve(candidate).toLowerCase() === path.resolve(root).toLowerCase()) continue;
+    try {
+      await access(candidate);
+    } catch {
+      continue;
+    }
+    try {
+      await rm(candidate, { recursive: true, force: true });
+      removed.push(candidate);
+    } catch (error) {
+      logActivity('warn', 'torlnk', `Could not delete leftover download bits: ${candidate}`, {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  // Clear processing-queue rows for wiped paths
+  try {
+    const db = getDb();
+    for (const fp of removed) {
+      db.prepare(`DELETE FROM processing_queue WHERE LOWER(source_path) = LOWER(?)`).run(fp);
+      db.prepare(
+        `DELETE FROM processing_queue WHERE LOWER(source_path) LIKE LOWER(?)`,
+      ).run(`${fp}${path.sep}%`);
+    }
+  } catch {
+    /* ignore */
+  }
+
+  // If a discarded download already spawned a tiny catalogue stub, remove that too.
+  if (jobName) {
+    try {
+      scrubCatalogueStubForRelease(paths, jobName);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  if (removed.length) {
+    logActivity('info', 'torlnk', `Stop & Remove wiped leftover download bits for "${jobName || 'download'}"`, {
+      removed,
+    });
+  }
+  return removed;
+}
+
+export function scrubCatalogueStubForRelease(paths: AppPaths, releaseName: string): void {
+  const db = getDb();
+  const parsedEp = parseEpisodeFilename(`${releaseName}.mkv`);
+  if (parsedEp?.showTitle) {
+    const row = db
+      .prepare(
+        `SELECT e.id, e.file_size, e.runtime_minutes
+         FROM episodes e
+         JOIN series s ON s.id = e.series_id
+         WHERE LOWER(s.title) = LOWER(?)
+           AND e.season_number = ?
+           AND e.episode_number = ?
+         LIMIT 1`,
+      )
+      .get(parsedEp.showTitle, parsedEp.season, parsedEp.episode) as
+      | { id: number; file_size: number | null; runtime_minutes: number | null }
+      | undefined;
+    if (row) {
+      const size = Number(row.file_size) || 0;
+      const runtimeMin = Number(row.runtime_minutes) || 0;
+      const tiny =
+        (runtimeMin >= 20 && size > 0 && size < 50 * 1024 * 1024) ||
+        (runtimeMin >= 20 && size > 0 && size / (runtimeMin * 60) < 40_000) ||
+        size <= 0;
+      if (tiny) {
+        deleteEpisode(paths, row.id, { deleteFiles: true });
+      }
+    }
+    return;
+  }
+
+  const parsedMovie = parseMovieFilename(`${releaseName}.mkv`);
+  if (!parsedMovie.title) return;
+  const movie = db
+    .prepare(
+      `SELECT id, file_size, runtime_minutes FROM movies WHERE LOWER(title) = LOWER(?) LIMIT 1`,
+    )
+    .get(parsedMovie.title) as
+    | { id: number; file_size: number | null; runtime_minutes: number | null }
+    | undefined;
+  if (!movie) return;
+  const size = Number(movie.file_size) || 0;
+  const runtimeMin = Number(movie.runtime_minutes) || 0;
+  const tiny =
+    (runtimeMin >= 40 && size > 0 && size < 80 * 1024 * 1024) ||
+    (runtimeMin >= 40 && size > 0 && size / (runtimeMin * 60) < 40_000);
+  if (tiny) {
+    deleteMovie(paths, movie.id, { deleteFiles: true });
+  }
+}
+
 export async function controlTorlnkDownload(id: string, action: SafeTorlnkAction, paths?: AppPaths) {
   const allowed: SafeTorlnkAction[] = ['pause', 'resume', 'stop-seed', 'remove', 'retry'];
   if (!allowed.includes(action)) {
@@ -1667,15 +1805,15 @@ export async function controlTorlnkDownload(id: string, action: SafeTorlnkAction
   }
 
   downloadsCache = null;
+  const targetPaths = paths || currentPaths;
 
   if (action === 'retry') {
     const job = getTorlnkJobById(id);
     try {
-      await controlTorlnkDownload(id, 'remove');
+      await controlTorlnkDownload(id, 'remove', targetPaths || undefined);
     } catch {
       /* may already be gone from torlnk */
     }
-    const targetPaths = paths || currentPaths;
     if (!targetPaths || !job || (!job.magnet && !job.link)) {
       throw new Error('Cannot retry this download — original magnet link is not recorded.');
     }
@@ -1687,27 +1825,52 @@ export async function controlTorlnkDownload(id: string, action: SafeTorlnkAction
     });
   }
 
-  const res = await fetch(`${TORLNK_BASE_URL}/control`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id, action }),
-    signal: AbortSignal.timeout(5000),
-  });
-  const text = await res.text();
+  const job = action === 'remove' ? getTorlnkJobById(id) : null;
   let payload: unknown = {};
+  let controlFailed: string | null = null;
+
   try {
-    payload = text ? JSON.parse(text) : {};
-  } catch {
-    payload = { raw: text };
-  }
-  if (!res.ok) {
-    throw new Error(`torlnk control failed (${res.status}): ${text.slice(0, 160)}`);
+    const res = await fetch(`${TORLNK_BASE_URL}/control`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, action }),
+      signal: AbortSignal.timeout(5000),
+    });
+    const text = await res.text();
+    try {
+      payload = text ? JSON.parse(text) : {};
+    } catch {
+      payload = { raw: text };
+    }
+    if (!res.ok) {
+      controlFailed = `torlnk control failed (${res.status}): ${text.slice(0, 160)}`;
+    }
+  } catch (error) {
+    controlFailed = error instanceof Error ? error.message : String(error);
   }
 
   if (action === 'remove') {
     updateTorlnkJobStatus(id, 'removed');
     progressWatch.delete(id);
-  } else if (action === 'pause') {
+    // Always wipe local leftovers, even if torlnk already dropped the torrent.
+    if (targetPaths) {
+      const wiped = await wipeRemovedDownloadBits(targetPaths, job?.name || null);
+      if (payload && typeof payload === 'object') {
+        (payload as { wiped?: string[] }).wiped = wiped;
+      }
+    }
+    if (controlFailed) {
+      // Prefer cleanup success: torrent may already be gone.
+      logActivity('warn', 'torlnk', `Stop & Remove: torlnk control said ${controlFailed}, local bits still wiped`);
+    }
+    return payload;
+  }
+
+  if (controlFailed) {
+    throw new Error(controlFailed);
+  }
+
+  if (action === 'pause') {
     updateTorlnkJobStatus(id, 'paused');
   } else if (action === 'resume') {
     updateTorlnkJobStatus(id, 'downloading');

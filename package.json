@@ -23,11 +23,13 @@
     "better-sqlite3": "^13.2.0",
     "chokidar": "^6.0.1",
     "fastify": "^5.12.8",
+    "leaflet": "^1.9.4",
     "torlnk": "^1.12.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",
+    "@types/leaflet": "^1.9.23",
     "@types/node": "^26.6.12",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"

@@ -267,6 +267,26 @@ export async function verifyMediaFile(filePath: string): Promise<MediaHealthResu
       };
     }
 
+    // Partial torrents often keep full duration in the header while only a few
+    // dozen MB of payload exist. Reject those before they enter the catalogue.
+    if (
+      durationNum != null &&
+      Number.isFinite(durationNum) &&
+      durationNum >= 600 &&
+      sizeBytes / durationNum < 40_000
+    ) {
+      return {
+        ok: false,
+        code: 'incomplete',
+        reason: `File is too small for its length (${Math.round(sizeBytes / 1024 / 1024)} MB for ${Math.round(durationNum / 60)} min) — incomplete download`,
+        sizeBytes,
+        mtimeMs,
+        durationSeconds: durationNum,
+        videoCodec: videoStream.codec_name ?? null,
+        audioCodec: audioStream?.codec_name ?? null,
+      };
+    }
+
     return {
       ok: true,
       code: 'ok',
