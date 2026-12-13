@@ -40,10 +40,19 @@ function isDriveAvailable(targetPath: string): boolean {
   if (process.platform !== 'win32') return true;
   const trimmed = targetPath.trim();
   const driveMatch = trimmed.match(/^([a-zA-Z]):[\\/]/);
-  if (driveMatch) {
-    return existsSync(`${driveMatch[1]}:\\`);
+  if (!driveMatch) return true;
+  const root = `${driveMatch[1]}:\\`;
+  // Never existsSync mapped NAS roots here — a stalled SMB share freezes boot forever.
+  // Keep configured Z:/W: paths; runtime probes use killable child processes instead.
+  const letter = driveMatch[1].toUpperCase();
+  if (letter === 'Z' || letter === 'W' || letter === 'Y' || letter === 'X') {
+    return true;
   }
-  return true;
+  try {
+    return existsSync(root);
+  } catch {
+    return true;
+  }
 }
 
 function fallbackIfDriveMissing(configured: string, fallback: string): string {

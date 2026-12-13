@@ -11,6 +11,7 @@ import { pickBestMatch, searchMovies, getTmdbConfig } from './tmdb.js';
 import { pickBestTvMatch, searchTvShows } from './tmdbTv.js';
 import { getAllocatedBytes, isEffectivelyComplete } from './sparseFile.js';
 import { getTorlnkDownloads } from './torlnk.js';
+import { isLikelyRemotePath } from './nasGuard.js';
 
 /** How often the background refresher walks download folders. */
 const DOWNLOADS_REFRESH_MS = 8_000;
@@ -140,6 +141,8 @@ function identityKeyForFile(filePath: string): string | null {
 
 /** Best-effort total size from a nearby .torrent (bencode length fields). */
 function expectedBytesFromTorrent(videoPath: string): number | null {
+  // Skip on SMB — sync readdir/readFile of Z:\ can freeze the whole server.
+  if (isLikelyRemotePath(videoPath)) return null;
   const dir = path.dirname(videoPath);
   const parent = path.dirname(dir);
   const candidates: string[] = [];

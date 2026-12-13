@@ -70,7 +70,8 @@ import {
   getCachedActiveDownloads,
   startActiveDownloadsCache,
   stopActiveDownloadsCache,
-} from './services/activeDownloads.js';import {
+} from './services/activeDownloads.js';
+import { isLikelyRemotePath, probePathReachable, waitForRemotePath } from './services/nasGuard.js';import {
   browseWindowsFolder,
   deleteFireTvDevice,
   getAdbInfo,
@@ -1142,15 +1143,63 @@ async function main(): Promise<void> {
 
   // Listen first so health/admin/TV never wait on NAS download scans at boot.
   await app.listen({ port: PORT, host: HOST });
-  // Stagger background NAS/SMB work — sync existsSync or chokidar on Z:\ can freeze Node.
-  setTimeout(() => autoLibrary.start(), 30_000);
-  setTimeout(() => monitor.start(), 45_000);
-  setTimeout(() => startActiveDownloadsCache(paths), 50_000);
+
+  // Torlnk stages on local SSD — safe to start without touching Z:\.
   setTimeout(() => {
     void ensureTorlnkServe(paths).catch(() => {});
   }, 20_000);
   // Advisory-only periodic new-episode checker (never auto-downloads)
   startEpisodeAdvisorScheduler();
+
+  // Only start NAS watchers after a killable probe succeeds. A wedged SMB share
+  // must never take down the HTTP process (admin / Fire TV look "crashed").
+  const nasProbeTarget =
+    paths.downloadWatchFolders.find((folder) => isLikelyRemotePath(folder)) ||
+    (isLikelyRemotePath(paths.mediaRoot) ? paths.mediaRoot : null);
+
+  const startNasBackgroundJobs = () => {
+    autoLibrary.start();
+    monitor.start();
+    startActiveDownloadsCache(paths);
+    console.log('NAS download watchers: ON');
+  };
+
+  if (!nasProbeTarget) {
+    setTimeout(startNasBackgroundJobs, 15_000);
+  } else {
+    void (async () => {
+      console.log(`Probing NAS before download watchers: ${nasProbeTarget}`);
+      const ready = await waitForRemotePath(nasProbeTarget, {
+        timeoutMs: 2500,
+        retries: 8,
+        gapMs: 20_000,
+      });
+      if (!ready) {
+        console.warn(
+          'NAS probe failed — admin/Fire TV stay up; download auto-import deferred. Will keep retrying.',
+        );
+        logActivity('warn', 'system', 'NAS unreachable — deferred download watchers', {
+          path: nasProbeTarget,
+        });
+        // Keep retrying quietly so imports resume when the share recovers.
+        const retry = async () => {
+          if (await probePathReachable(nasProbeTarget, 2500)) {
+            startNasBackgroundJobs();
+            return;
+          }
+          setTimeout(() => {
+            void retry();
+          }, 60_000);
+        };
+        setTimeout(() => {
+          void retry();
+        }, 60_000);
+        return;
+      }
+      startNasBackgroundJobs();
+    })();
+  }
+
   logActivity('info', 'system', 'PicSee Media Manager started', {
     port: PORT,
     host: HOST,
@@ -1164,7 +1213,7 @@ async function main(): Promise<void> {
   for (const folder of paths.downloadWatchFolders) {
     console.log(`  - ${folder}`);
   }
-  console.log('Auto-organise: ON (stable downloads → movies/tv library)');
+  console.log('Auto-organise: ON after NAS probe (stable downloads → movies/tv library)');
   console.log('');
 }
 

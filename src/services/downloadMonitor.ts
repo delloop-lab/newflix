@@ -1,5 +1,6 @@
 import { watch, type FSWatcher } from 'chokidar';
-import { statSync, existsSync, readdirSync } from 'node:fs';
+import { statSync, existsSync } from 'node:fs';
+import { readdir as readdirAsync, stat as statAsync } from 'node:fs/promises';
 import path from 'node:path';
 import type { AppPaths } from '../config/loadPaths.js';
 import { getDb, logActivity } from '../db/database.js';
@@ -7,6 +8,7 @@ import { getAllocatedBytes, isEffectivelyComplete } from './sparseFile.js';
 import { verifyMediaFile } from './mediaHealth.js';
 import { isFileActiveInTorlnk } from './torlnk.js';
 import { isIgnoredSidecarOrExtra } from './filenameParse.js';
+import { isLikelyRemotePath, probePathReachable } from './nasGuard.js';
 
 const VIDEO_EXTENSIONS = new Set([
   '.mkv',
@@ -47,7 +49,9 @@ export class DownloadMonitor {
   }
 
   start(): void {
-    const folders = this.paths.downloadWatchFolders.filter((folder) => existsSync(folder));
+    // Do not filter with existsSync — that freezes Node when Z:\ is wedged.
+    // Caller should only invoke start() after a killable NAS probe succeeds.
+    const folders = this.paths.downloadWatchFolders.filter(Boolean);
     this.watchFolders = folders;
     if (folders.length === 0) {
       logActivity('warn', 'downloads', 'No download watch folders exist yet');
@@ -60,11 +64,11 @@ export class DownloadMonitor {
       persistent: true,
       ignoreInitial: true,
       usePolling: true,
-      interval: 5000,
-      binaryInterval: 5000,
+      interval: 8000,
+      binaryInterval: 8000,
       awaitWriteFinish: {
-        stabilityThreshold: 5000,
-        pollInterval: 1000,
+        stabilityThreshold: 8000,
+        pollInterval: 2000,
       },
       depth: 4,
     });
@@ -88,11 +92,11 @@ export class DownloadMonitor {
         void this.seedExistingVideos(this.watchFolders);
       }
       void this.checkStability();
-    }, 10_000);
+    }, 15_000);
     // Delay first NAS walk so the HTTP server can accept health/TV requests immediately.
     setTimeout(() => {
       void this.seedExistingVideos(folders);
-    }, 12_000);
+    }, 20_000);
     logActivity('info', 'downloads', 'Download monitor started', { folders, polling: true });
   }
 
@@ -100,10 +104,15 @@ export class DownloadMonitor {
   private async seedExistingVideos(folders: string[]): Promise<void> {
     let visited = 0;
     const walk = async (dir: string, depth: number) => {
-      if (depth > 4 || !existsSync(dir)) return;
+      if (depth > 4) return;
+      if (isLikelyRemotePath(dir)) {
+        if (!(await probePathReachable(dir, 2000))) return;
+      } else if (!existsSync(dir)) {
+        return;
+      }
       let entries;
       try {
-        entries = readdirSync(dir, { withFileTypes: true });
+        entries = await readdirAsync(dir, { withFileTypes: true });
       } catch {
         return;
       }
@@ -143,7 +152,9 @@ export class DownloadMonitor {
 
     let size = 0;
     try {
-      size = statSync(filePath).size;
+      size = isLikelyRemotePath(filePath)
+        ? (await statAsync(filePath)).size
+        : statSync(filePath).size;
     } catch {
       return;
     }
@@ -179,15 +190,19 @@ export class DownloadMonitor {
 
   private async checkStability(): Promise<void> {
     for (const tracked of this.tracked.values()) {
-      if (!existsSync(tracked.path)) {
-        this.tracked.delete(tracked.path);
-        continue;
-      }
-
       let size = 0;
       try {
-        size = statSync(tracked.path).size;
+        size = isLikelyRemotePath(tracked.path)
+          ? (await statAsync(tracked.path)).size
+          : existsSync(tracked.path)
+            ? statSync(tracked.path).size
+            : 0;
+        if (!size && !isLikelyRemotePath(tracked.path) && !existsSync(tracked.path)) {
+          this.tracked.delete(tracked.path);
+          continue;
+        }
       } catch {
+        this.tracked.delete(tracked.path);
         continue;
       }
       const allocated = await getAllocatedBytes(tracked.path, size);

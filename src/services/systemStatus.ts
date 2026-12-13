@@ -7,6 +7,7 @@ import { getDb } from '../db/database.js';
 import { isInArchiveFolder } from './freshness.js';
 import { getOpenSubtitlesStatus } from './subtitles.js';
 import { getLibraryScanProgress } from './libraryScanner.js';
+import { isLikelyRemotePath } from './nasGuard.js';
 
 export type FolderHealth = {
   key: string;
@@ -16,12 +17,22 @@ export type FolderHealth = {
 };
 
 function countFilesSafe(folder: string): number | undefined {
+  // Never readdirSync a mapped SMB path on the HTTP thread — it can freeze Node.
+  if (isLikelyRemotePath(folder)) return undefined;
   if (!existsSync(folder)) return undefined;
   try {
     return readdirSync(folder, { withFileTypes: true }).filter((entry) => entry.isFile()).length;
   } catch {
     return undefined;
   }
+}
+
+function folderStatusSafe(folder: string): { path: string; exists: boolean } {
+  if (isLikelyRemotePath(folder)) {
+    // Assume present; a wedged Z:\ existsSync would take down admin/Fire TV.
+    return { path: folder, exists: true };
+  }
+  return pathStatus(folder);
 }
 
 function checkBinary(command: string, args: string[]): { available: boolean; version?: string } {
@@ -68,21 +79,21 @@ function getCachedFolderHealth(paths: AppPaths): FolderHealth[] {
     return cachedFolders.items;
   }
   const items: FolderHealth[] = [
-    { key: 'movies', ...pathStatus(paths.movies), fileCount: countFilesSafe(paths.movies) },
+    { key: 'movies', ...folderStatusSafe(paths.movies), fileCount: countFilesSafe(paths.movies) },
     ...(paths.extraMovieFolders ?? []).map((folder, index) => ({
       key: `movies_extra_${index + 1}`,
-      ...pathStatus(folder),
+      ...folderStatusSafe(folder),
       fileCount: countFilesSafe(folder),
     })),
-    { key: 'tv', ...pathStatus(paths.tv), fileCount: countFilesSafe(paths.tv) },
+    { key: 'tv', ...folderStatusSafe(paths.tv), fileCount: countFilesSafe(paths.tv) },
     ...paths.downloadWatchFolders.map((folder, index) => ({
       key: `download_${index + 1}`,
-      ...pathStatus(folder),
+      ...folderStatusSafe(folder),
       fileCount: countFilesSafe(folder),
     })),
-    { key: 'artwork', ...pathStatus(paths.artworkCache) },
-    { key: 'subtitles', ...pathStatus(paths.subtitlesCache) },
-    { key: 'temp', ...pathStatus(paths.temp) },
+    { key: 'artwork', ...folderStatusSafe(paths.artworkCache) },
+    { key: 'subtitles', ...folderStatusSafe(paths.subtitlesCache) },
+    { key: 'temp', ...folderStatusSafe(paths.temp) },
   ];
   cachedFolders = { key: cacheKey, at: now, items };
   return items;

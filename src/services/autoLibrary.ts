@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { readdir as readdirAsync } from 'node:fs/promises';
 import path from 'node:path';
 import { getAllMovieFolders, type AppPaths } from '../config/loadPaths.js';
 import { getDb, logActivity } from '../db/database.js';
@@ -11,6 +12,7 @@ import { getAllocatedBytes, isEffectivelyComplete } from './sparseFile.js';
 import { scanLibraryFolders, isLibraryScanRunning } from './libraryScanner.js';
 import { verifyMediaFile } from './mediaHealth.js';
 import { isLibraryPathExcluded } from './libraryExclusions.js';
+import { isLikelyRemotePath, probePathReachable } from './nasGuard.js';
 
 export class AutoLibraryService {
   private timer: NodeJS.Timeout | null = null;
@@ -25,10 +27,9 @@ export class AutoLibraryService {
     for (const folder of paths.downloadWatchFolders) {
       if (folder) roots.add(path.resolve(folder));
     }
+    // Do not existsSync(mediaRoot/downloads) here — mediaRoot is often Z:\.
     const defaultDownloads = path.join(paths.mediaRoot, 'downloads');
-    if (existsSync(defaultDownloads)) {
-      roots.add(path.resolve(defaultDownloads));
-    }
+    roots.add(path.resolve(defaultDownloads));
     this.autoRoots = [...roots];
   }
 
@@ -95,8 +96,12 @@ export class AutoLibraryService {
 
   private async scanDownloadFoldersIntoQueue(): Promise<void> {
     for (const root of this.autoRoots) {
-      if (!existsSync(root)) continue;
-      for (const filePath of this.listVideos(root)) {
+      if (isLikelyRemotePath(root)) {
+        if (!(await probePathReachable(root, 2500))) continue;
+      } else if (!existsSync(root)) {
+        continue;
+      }
+      for (const filePath of await this.listVideos(root)) {
         if (isLibraryPathExcluded(filePath)) continue;
         if (!(await this.isFileStable(filePath))) continue;
         if (this.isAlreadyInLibrary(filePath)) continue;
@@ -112,30 +117,38 @@ export class AutoLibraryService {
     }
   }
 
-  private listVideos(folder: string): string[] {
+  private async listVideos(folder: string): Promise<string[]> {
     const found: string[] = [];
-    const walk = (dir: string) => {
+    let visited = 0;
+    const walk = async (dir: string, depth: number) => {
+      if (depth > 5) return;
       let entries;
       try {
-        entries = readdirSync(dir, { withFileTypes: true });
+        entries = await readdirAsync(dir, { withFileTypes: true });
       } catch {
         return;
       }
       for (const entry of entries) {
         const full = path.join(dir, entry.name);
-        if (entry.isDirectory()) walk(full);
+        if (entry.isDirectory()) await walk(full, depth + 1);
         else if (entry.isFile() && isVideoFile(full)) {
           found.push(full);
         }
+        visited += 1;
+        if (visited % 20 === 0) {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        }
       }
     };
-    walk(folder);
+    await walk(folder, 0);
     return found;
   }
 
   private async isFileStable(filePath: string): Promise<boolean> {
     try {
-      const first = statSync(filePath);
+      // Prefer async stat so SMB stalls hit the threadpool, not the HTTP loop.
+      const { stat } = await import('node:fs/promises');
+      const first = await stat(filePath);
       if (first.size <= 0) return false;
       // Skip brand-new files (< 45s) so we don't grab active downloads
       if (Date.now() - first.mtimeMs < 45_000) return false;
