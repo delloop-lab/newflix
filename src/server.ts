@@ -1129,9 +1129,10 @@ async function main(): Promise<void> {
 
   // Listen first so health/admin/TV never wait on NAS download scans at boot.
   await app.listen({ port: PORT, host: HOST });
-  autoLibrary.start();
-  monitor.start();
-  startActiveDownloadsCache(paths);
+  // Stagger background NAS work — starting chokidar/polling on Z:\ too early freezes Node.
+  setTimeout(() => autoLibrary.start(), 8_000);
+  setTimeout(() => monitor.start(), 20_000);
+  setTimeout(() => startActiveDownloadsCache(paths), 25_000);
   // Non-blocking auto-resume for local torlnk serve (never-seed enforced)
   void ensureTorlnkServe(paths).catch(() => {});
   // Advisory-only periodic new-episode checker (never auto-downloads)

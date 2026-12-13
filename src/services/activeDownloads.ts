@@ -353,14 +353,20 @@ export function startActiveDownloadsCache(paths: AppPaths): void {
       /* keep last good cache */
     });
   };
-  tick();
-  downloadsCacheTimer = setInterval(tick, DOWNLOADS_REFRESH_MS);
-  // Unref so this timer alone cannot keep the process alive during tests/shutdown races.
+  // Do not walk Z:\downloads on boot — wait until the HTTP server has been healthy for a bit.
+  downloadsCacheTimer = setTimeout(() => {
+    tick();
+    downloadsCacheTimer = setInterval(tick, DOWNLOADS_REFRESH_MS);
+    downloadsCacheTimer.unref?.();
+  }, 20_000);
   downloadsCacheTimer.unref?.();
 }
 
 export function stopActiveDownloadsCache(): void {
-  if (downloadsCacheTimer) clearInterval(downloadsCacheTimer);
+  if (downloadsCacheTimer) {
+    clearTimeout(downloadsCacheTimer);
+    clearInterval(downloadsCacheTimer);
+  }
   downloadsCacheTimer = null;
   downloadsCachePaths = null;
 }
