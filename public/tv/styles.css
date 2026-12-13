@@ -632,6 +632,24 @@ body.firetv .genre-option {
   animation-play-state: running;
 }
 
+.hero-preview-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 30%;
+  opacity: 0;
+  pointer-events: none;
+  user-select: none;
+  transition: opacity 600ms ease;
+  will-change: opacity;
+}
+
+.hero-preview-video.is-visible {
+  opacity: 1;
+}
+
 .hero-art-fallback {
   inset: 0;
   background:
@@ -655,6 +673,10 @@ body.firetv .genre-option {
   .hero-art {
     animation: none;
     transform: scale(1.04);
+  }
+
+  .hero-preview-video {
+    display: none;
   }
 }
 

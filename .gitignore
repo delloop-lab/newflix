@@ -9,6 +9,7 @@ data/library-artwork/
 data/subtitles/
 data/temp/
 data/torlnk-staging/
+data/hero-previews/
 *.log
 .env
 .env.local

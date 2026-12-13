@@ -101,6 +101,11 @@ import {
 } from './services/tvCatalog.js';
 import { streamMediaFile } from './services/mediaStream.js';
 import {
+  getCachedHeroPreviewPath,
+  prewarmHeroPreview,
+  type HeroPreviewType,
+} from './services/heroPreview.js';
+import {
   getSubtitleFilePath,
   ensureSubtitlesOnPlay,
   backfillLibrarySubtitles,
@@ -818,7 +823,46 @@ async function main(): Promise<void> {
     }
   });
 
-  app.get('/api/tv/home', async (request) => getTvHome(paths, reqProfileId(request)));
+  app.get('/api/tv/home', async (request) => {
+    const data = await getTvHome(paths, reqProfileId(request));
+    if (data.hero && (data.hero.type === 'movie' || data.hero.type === 'series')) {
+      prewarmHeroPreview(paths, data.hero.type, data.hero.id);
+    }
+    return data;
+  });
+
+  app.get<{ Params: { type: string; id: string }; Querystring: { check?: string } }>(
+    '/api/tv/hero-preview/:type/:id',
+    async (request, reply) => {
+      const rawType = request.params.type;
+      if (rawType !== 'movie' && rawType !== 'series') {
+        return reply.code(400).send({ error: 'Invalid preview type' });
+      }
+      const type: HeroPreviewType = rawType;
+      const id = Number(request.params.id);
+      if (!Number.isFinite(id) || id <= 0) {
+        return reply.code(400).send({ error: 'Invalid media id' });
+      }
+
+      const cached = getCachedHeroPreviewPath(paths, type, id);
+      if (request.query.check === '1') {
+        if (cached) return { ready: true, status: 'ready' };
+        const status = prewarmHeroPreview(paths, type, id);
+        return { ready: status === 'ready', status };
+      }
+
+      if (cached) {
+        reply.header('Cache-Control', 'public, max-age=86400');
+        return streamMediaFile(request, reply, cached);
+      }
+
+      const status = prewarmHeroPreview(paths, type, id);
+      if (status === 'generating') {
+        return reply.code(202).send({ ready: false, status: 'generating' });
+      }
+      return reply.code(404).send({ ready: false, status: 'unavailable' });
+    },
+  );
   app.get<{
     Querystring: {
       count?: string;

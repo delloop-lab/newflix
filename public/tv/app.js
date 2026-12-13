@@ -434,6 +434,8 @@ function renderHero(item, { showOverview = true, showPickForMe = false } = {}) {
   if (!item) return '';
   const heroArtUrl = item.backdropUrl || null;
   const soundOn = isIntroSoundEnabled();
+  const canPreviewClip =
+    Boolean(heroArtUrl) && (item.type === 'movie' || item.type === 'series') && Number(item.id) > 0;
   return `
     <section class="hero ${heroArtUrl ? 'has-backdrop' : 'poster-only'}">
       ${
@@ -441,6 +443,21 @@ function renderHero(item, { showOverview = true, showPickForMe = false } = {}) {
           ? `<div class="hero-art" style="background-image:url('${escapeHtml(heroArtUrl)}')"></div>`
           : `<div class="hero-art hero-art-fallback"></div>
              <div class="hero-side-poster">${posterMarkup(item)}</div>`
+      }
+      ${
+        canPreviewClip
+          ? `<video
+              class="hero-preview-video"
+              data-hero-preview-url="/api/tv/hero-preview/${encodeURIComponent(item.type)}/${item.id}"
+              muted
+              playsinline
+              webkit-playsinline
+              preload="none"
+              aria-hidden="true"
+              disablepictureinpicture
+              disableremoteplayback
+            ></video>`
+          : ''
       }
       <img class="hero-brand-badge" src="/picsee_p.png?v=20261213i" alt="PicSee" />
       <button
@@ -1232,7 +1249,158 @@ function startDownloadRefresh(refreshFn) {
   }, 8000);
 }
 
+let activeHeroPreviewCleanup = null;
+
+function teardownHeroPreview() {
+  try {
+    activeHeroPreviewCleanup?.();
+  } catch {
+    /* ignore */
+  }
+  activeHeroPreviewCleanup = null;
+}
+
+/**
+ * Play the 5-second silent hero preview clip first (once ready), then crossfade
+ * smoothly back to the gently panning backdrop photo underneath.
+ */
+function initHeroPreview(root) {
+  teardownHeroPreview();
+  if (!root || prefersReducedMotion()) return;
+
+  const video = root.querySelector('.hero-preview-video');
+  const art = root.querySelector('.hero-art');
+  const previewUrl = video?.dataset?.heroPreviewUrl;
+  if (!video || !previewUrl) return;
+
+  let disposed = false;
+  let started = false;
+  let finished = false;
+  let stopTimer = null;
+  let releaseTimer = null;
+  let retryTimer = null;
+  const abortCtrl = new AbortController();
+
+  const ensureBackdropPanRunning = () => {
+    if (art) {
+      art.style.animationPlayState = 'running';
+    }
+  };
+
+  const releaseVideo = () => {
+    try {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const fadeBackToBackdrop = ({ immediate = false } = {}) => {
+    if (finished) return;
+    finished = true;
+    if (stopTimer) {
+      clearTimeout(stopTimer);
+      stopTimer = null;
+    }
+    video.classList.remove('is-visible');
+    ensureBackdropPanRunning();
+    if (immediate) {
+      releaseVideo();
+    } else {
+      releaseTimer = window.setTimeout(releaseVideo, 650);
+    }
+  };
+
+  const onVisibilityChange = () => {
+    if (document.hidden) {
+      fadeBackToBackdrop({ immediate: true });
+    }
+  };
+
+  const onCanPlay = () => {
+    if (disposed || started || finished || document.hidden || !video.isConnected) return;
+    started = true;
+    video.muted = true;
+    video.playsInline = true;
+    video.currentTime = 0;
+
+    const playPromise = video.play();
+    if (playPromise && typeof playPromise.then === 'function') {
+      playPromise
+        .then(() => {
+          if (disposed || finished || !video.isConnected) {
+            releaseVideo();
+            return;
+          }
+          video.classList.add('is-visible');
+          stopTimer = window.setTimeout(() => fadeBackToBackdrop(), 5000);
+        })
+        .catch(() => {
+          fadeBackToBackdrop({ immediate: true });
+        });
+    } else {
+      video.classList.add('is-visible');
+      stopTimer = window.setTimeout(() => fadeBackToBackdrop(), 5000);
+    }
+  };
+
+  const onEnded = () => fadeBackToBackdrop();
+  const onError = () => fadeBackToBackdrop({ immediate: true });
+
+  const cleanup = () => {
+    if (disposed) return;
+    disposed = true;
+    abortCtrl.abort();
+    if (stopTimer) clearTimeout(stopTimer);
+    if (releaseTimer) clearTimeout(releaseTimer);
+    if (retryTimer) clearTimeout(retryTimer);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    video.removeEventListener('canplay', onCanPlay);
+    video.removeEventListener('ended', onEnded);
+    video.removeEventListener('error', onError);
+    video.classList.remove('is-visible');
+    releaseVideo();
+    ensureBackdropPanRunning();
+  };
+
+  activeHeroPreviewCleanup = cleanup;
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  video.addEventListener('canplay', onCanPlay, { once: true });
+  video.addEventListener('ended', onEnded, { once: true });
+  video.addEventListener('error', onError, { once: true });
+
+  const startLoadingWhenReady = async (attempt = 0) => {
+    if (disposed || finished || document.hidden || !video.isConnected) return;
+    try {
+      const res = await fetch(`${previewUrl}?check=1`, { signal: abortCtrl.signal });
+      if (!res.ok || disposed) return;
+      const info = await res.json();
+      if (disposed || finished || document.hidden || !video.isConnected) return;
+      if (info.ready) {
+        video.muted = true;
+        video.playsInline = true;
+        video.src = previewUrl;
+        video.load();
+        return;
+      }
+      if (info.status === 'generating' && attempt < 3) {
+        retryTimer = window.setTimeout(() => {
+          void startLoadingWhenReady(attempt + 1);
+        }, 2200);
+      }
+    } catch {
+      /* never block hero UI if preview check fails or is aborted */
+    }
+  };
+
+  void startLoadingWhenReady(0);
+}
+
 function bindHeroActions(root) {
+  initHeroPreview(root);
+
   root.querySelectorAll('.hero-mute').forEach((button) => {
     button.addEventListener('click', () => {
       setIntroSoundEnabled(!isIntroSoundEnabled());
@@ -2065,6 +2233,7 @@ function closeTrailer() {
 }
 
 async function playTrailerForMedia(kind, id, title, triggerBtn = null, itemMeta = null) {
+  teardownHeroPreview();
   const originalHtml = triggerBtn ? triggerBtn.innerHTML : null;
   if (triggerBtn) {
     triggerBtn.disabled = true;
@@ -2893,6 +3062,7 @@ function formatReleaseDate(iso) {
 }
 
 async function showMovie(id) {
+  teardownHeroPreview();
   stopDownloadRefresh();
   const movie = await fetchJson(`/api/tv/movies/${id}`);
   const subs = await fetchJson(`/api/tv/movies/${id}/subtitles`).catch(() => ({ items: [] }));
@@ -3294,6 +3464,7 @@ function renderEpisodeListings(series, primaryEpisodeId = null) {
 }
 
 async function showSeries(id) {
+  teardownHeroPreview();
   stopDownloadRefresh();
   const series = await fetchJson(`/api/tv/series/${id}`);
   const playEpisodeItem = pickSeriesPlayEpisode(series);
@@ -3749,6 +3920,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function openPlayer(title, src, options = {}) {
+  teardownHeroPreview();
   hidePlayerEndOverlay();
   activePlaybackContext = {
     title,
