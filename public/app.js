@@ -250,6 +250,21 @@ function renderLibraryRow(kind, item) {
   const faultBadge = fault
     ? badge(fault.count ? `${fault.count} faulty` : 'Faulty', 'danger')
     : '';
+  const locationBadge = item.isArchiveLocation
+    ? badge(item.storageDrive ? `Archive ${item.storageDrive}` : 'Archive', 'warn')
+    : item.storageDrive
+      ? badge(item.storageDrive, 'ok')
+      : '';
+  const locationHtml = item.locationPath
+    ? `<p class="library-item-overview"><strong>Location:</strong> ${escapeHtml(item.locationPath)}</p>`
+    : '';
+  const sizeLabel = isMovie ? formatPreviewBytes(item.file_size) : null;
+  const sizeHtml = isMovie
+    ? `<p class="library-item-overview"><strong>Size:</strong> ${sizeLabel ? escapeHtml(sizeLabel) : '<span class="muted">Unknown</span>'}</p>`
+    : '';
+  const previewBtn = isMovie
+    ? `<button type="button" class="btn-secondary card-preview-btn" data-kind="movie" data-id="${item.id}" data-title="${escapeHtml(title)}" data-location="${escapeHtml(item.locationPath || '')}">Preview</button>`
+    : '';
   const posterMarkup = item.posterUrl
     ? `<img data-src="${escapeHtml(item.posterUrl)}" ${isOpen ? `src="${escapeHtml(item.posterUrl)}"` : ''} alt="${escapeHtml(title)} poster" loading="lazy" />`
     : `<div class="poster-fallback">${escapeHtml(title)}</div>`;
@@ -260,16 +275,19 @@ function renderLibraryRow(kind, item) {
         <span class="library-item-chevron" aria-hidden="true">▸</span>
         <span class="library-item-title">${escapeHtml(title)}</span>
         ${facts ? `<span class="library-item-facts">${escapeHtml(facts)}</span>` : '<span class="library-item-facts"></span>'}
-        <span class="library-item-status">${faultBadge}${badge(status.text, status.kind)}</span>
+        <span class="library-item-status">${faultBadge}${locationBadge}${badge(status.text, status.kind)}</span>
       </summary>
       <div class="library-item-body">
         <div class="library-item-poster">${posterMarkup}</div>
         <div class="library-item-details">
           ${fault ? `<p class="library-item-overview" style="color: #fca5a5;"><strong>Health issue:</strong> ${escapeHtml(fault.reason)}</p>` : ''}
+          ${sizeHtml}
+          ${locationHtml}
           ${item.overview ? `<p class="library-item-overview">${escapeHtml(item.overview)}</p>` : '<p class="library-item-overview">No overview saved yet.</p>'}
           <div class="library-item-actions">
+            ${previewBtn}
             <button type="button" class="btn-secondary card-rematch-btn" data-kind="${kind}" data-id="${item.id}" data-title="${escapeHtml(title)}" data-year="${item.year || ''}">Fix Match</button>
-            <button type="button" class="btn-danger card-delete-btn" data-kind="${kind}" data-id="${item.id}" data-title="${escapeHtml(title)}">Delete</button>
+            <button type="button" class="btn-danger card-delete-btn" data-kind="${kind}" data-id="${item.id}" data-title="${escapeHtml(title)}" data-location="${escapeHtml(item.locationPath || '')}">Delete</button>
           </div>
         </div>
       </div>
@@ -289,10 +307,25 @@ function bindLibraryCardActions(container) {
       }
     });
   });
+  container.querySelectorAll('.card-preview-btn').forEach((btn) => {
+    btn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const id = Number(btn.dataset.id);
+      const fromLibrary = (latest?.movieLibrary || latest?.recentMovies || []).find(
+        (movie) => Number(movie.id) === id,
+      );
+      openMoviePreviewModal(id, btn.dataset.title || fromLibrary?.title || '', {
+        locationPath: btn.dataset.location || fromLibrary?.locationPath || '',
+        movie: fromLibrary || null,
+      });
+    });
+  });
   container.querySelectorAll('.card-delete-btn').forEach((btn) => {
     btn.addEventListener('click', (event) => {
       event.stopPropagation();
-      openDeleteModal(btn.dataset.kind, Number(btn.dataset.id), btn.dataset.title || '');
+      openDeleteModal(btn.dataset.kind, Number(btn.dataset.id), btn.dataset.title || '', {
+        locationPath: btn.dataset.location || '',
+      });
     });
   });
   container.querySelectorAll('.card-rematch-btn').forEach((btn) => {
@@ -308,20 +341,172 @@ function bindLibraryCardActions(container) {
   });
 }
 
+function movieTitleKey(movie) {
+  return String(movie.title || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^(the|a|an)\s+/i, '');
+}
+
+function movieOddTitleScore(movie) {
+  const title = String(movie.title || '').trim();
+  if (!title) return 1000;
+  let score = 0;
+  if (title.length <= 2) score += 80;
+  else if (title.length <= 4) score += 40;
+  if (/^["'\(\[\{]/.test(title)) score += 25;
+  if (/[._]{2,}/.test(title)) score += 35;
+  if (/\d{3,4}p|x264|x265|bluray|web-?dl|yts/i.test(title)) score += 50;
+  if (/^[^a-zA-Z0-9]+$/.test(title)) score += 90;
+  if ((title.match(/[^a-zA-Z0-9\s:'\-!,.?&]/g) || []).length >= 3) score += 30;
+  if (!/[a-zA-Z]/.test(title)) score += 60;
+  return score;
+}
+
+function compareMoviesForSort(a, b, sortMode) {
+  const titleCmp = () => movieTitleKey(a).localeCompare(movieTitleKey(b), undefined, { sensitivity: 'base' });
+  const num = (value) => {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  };
+  const dateMs = (value) => {
+    const ms = Date.parse(String(value || ''));
+    return Number.isFinite(ms) ? ms : null;
+  };
+
+  switch (sortMode) {
+    case 'title-desc':
+      return titleCmp() * -1 || Number(a.id) - Number(b.id);
+    case 'year-desc': {
+      const ay = num(a.year);
+      const by = num(b.year);
+      if (ay == null && by == null) return titleCmp();
+      if (ay == null) return 1;
+      if (by == null) return -1;
+      return by - ay || titleCmp();
+    }
+    case 'year-asc': {
+      const ay = num(a.year);
+      const by = num(b.year);
+      if (ay == null && by == null) return titleCmp();
+      if (ay == null) return 1;
+      if (by == null) return -1;
+      return ay - by || titleCmp();
+    }
+    case 'added-desc': {
+      const ad = dateMs(a.date_added);
+      const bd = dateMs(b.date_added);
+      if (ad == null && bd == null) return titleCmp();
+      if (ad == null) return 1;
+      if (bd == null) return -1;
+      return bd - ad || titleCmp();
+    }
+    case 'added-asc': {
+      const ad = dateMs(a.date_added);
+      const bd = dateMs(b.date_added);
+      if (ad == null && bd == null) return titleCmp();
+      if (ad == null) return 1;
+      if (bd == null) return -1;
+      return ad - bd || titleCmp();
+    }
+    case 'runtime-desc': {
+      const ar = num(a.runtime_minutes) ?? -1;
+      const br = num(b.runtime_minutes) ?? -1;
+      return br - ar || titleCmp();
+    }
+    case 'runtime-asc': {
+      const ar = num(a.runtime_minutes);
+      const br = num(b.runtime_minutes);
+      if (ar == null && br == null) return titleCmp();
+      if (ar == null) return 1;
+      if (br == null) return -1;
+      return ar - br || titleCmp();
+    }
+    case 'rating-desc': {
+      const ar = num(a.rating);
+      const br = num(b.rating);
+      if (ar == null && br == null) return titleCmp();
+      if (ar == null) return 1;
+      if (br == null) return -1;
+      return br - ar || titleCmp();
+    }
+    case 'rating-asc': {
+      const ar = num(a.rating);
+      const br = num(b.rating);
+      if (ar == null && br == null) return titleCmp();
+      if (ar == null) return 1;
+      if (br == null) return -1;
+      return ar - br || titleCmp();
+    }
+    case 'size-desc': {
+      const as = num(a.file_size);
+      const bs = num(b.file_size);
+      if (as == null && bs == null) return titleCmp();
+      if (as == null) return 1;
+      if (bs == null) return -1;
+      return bs - as || titleCmp();
+    }
+    case 'size-asc': {
+      const as = num(a.file_size);
+      const bs = num(b.file_size);
+      if (as == null && bs == null) return titleCmp();
+      if (as == null) return 1;
+      if (bs == null) return -1;
+      return as - bs || titleCmp();
+    }
+    case 'drive': {
+      const ad = String(a.storageDrive || 'ZZ').toUpperCase();
+      const bd = String(b.storageDrive || 'ZZ').toUpperCase();
+      return (
+        Number(Boolean(b.isArchiveLocation)) - Number(Boolean(a.isArchiveLocation)) ||
+        ad.localeCompare(bd) ||
+        String(a.locationPath || '').localeCompare(String(b.locationPath || ''), undefined, {
+          sensitivity: 'base',
+        }) ||
+        titleCmp()
+      );
+    }
+    case 'missing-overview': {
+      const aMissing = !String(a.overview || '').trim();
+      const bMissing = !String(b.overview || '').trim();
+      return Number(bMissing) - Number(aMissing) || titleCmp();
+    }
+    case 'odd-title':
+      return movieOddTitleScore(b) - movieOddTitleScore(a) || titleCmp();
+    case 'unwatched': {
+      const aWatched = Boolean(a.watched);
+      const bWatched = Boolean(b.watched);
+      return Number(aWatched) - Number(bWatched) || titleCmp();
+    }
+    case 'title-asc':
+    default:
+      return titleCmp() || Number(a.id) - Number(b.id);
+  }
+}
+
 function renderLibrary(data) {
   const mount = el('movie-table');
   const allMovies = data.movieLibrary || data.recentMovies || [];
   const q = (el('movie-search')?.value || '').trim().toLowerCase();
-  const filtered = q
-    ? allMovies.filter((m) =>
-        `${m.title || ''} ${m.year || ''} ${m.genres || ''}`.toLowerCase().includes(q),
-      )
-    : allMovies;
+  const locationFilter = el('movie-location-filter')?.value || 'all';
+  const sortMode = el('movie-sort')?.value || 'title-asc';
+  const filtered = allMovies
+    .filter((m) => {
+      if (locationFilter === 'primary' && m.isArchiveLocation) return false;
+      if (locationFilter === 'archive' && !m.isArchiveLocation) return false;
+      if (!q) return true;
+      return `${m.title || ''} ${m.year || ''} ${m.genres || ''} ${m.locationPath || ''} ${m.storageDrive || ''}`
+        .toLowerCase()
+        .includes(q);
+    })
+    .slice()
+    .sort((a, b) => compareMoviesForSort(a, b, sortMode));
 
   if (el('movie-count-label')) {
-    el('movie-count-label').textContent = q
+    const archiveCount = allMovies.filter((m) => m.isArchiveLocation).length;
+    el('movie-count-label').textContent = q || locationFilter !== 'all'
       ? `${filtered.length} of ${allMovies.length} movies`
-      : `${allMovies.length} movie${allMovies.length === 1 ? '' : 's'}`;
+      : `${allMovies.length} movie${allMovies.length === 1 ? '' : 's'}${archiveCount ? ` · ${archiveCount} archive/other` : ''}`;
   }
 
   if (!filtered.length) {
@@ -339,16 +524,21 @@ function renderTvLibrary(data) {
   const mount = el('series-table');
   const series = data.seriesLibrary || [];
   const q = (el('series-search')?.value || '').trim().toLowerCase();
-  const filtered = q
-    ? series.filter((s) =>
-        `${s.title || ''} ${s.year || ''} ${s.genres || ''}`.toLowerCase().includes(q),
-      )
-    : series;
+  const locationFilter = el('series-location-filter')?.value || 'all';
+  const filtered = series.filter((s) => {
+    if (locationFilter === 'primary' && s.isArchiveLocation) return false;
+    if (locationFilter === 'archive' && !s.isArchiveLocation) return false;
+    if (!q) return true;
+    return `${s.title || ''} ${s.year || ''} ${s.genres || ''} ${s.locationPath || ''} ${s.storageDrive || ''}`
+      .toLowerCase()
+      .includes(q);
+  });
 
   if (el('series-count-label')) {
-    el('series-count-label').textContent = q
+    const archiveCount = series.filter((s) => s.isArchiveLocation).length;
+    el('series-count-label').textContent = q || locationFilter !== 'all'
       ? `${filtered.length} of ${series.length} shows`
-      : `${series.length} show${series.length === 1 ? '' : 's'}`;
+      : `${series.length} show${series.length === 1 ? '' : 's'}${archiveCount ? ` · ${archiveCount} archive/other` : ''}`;
   }
 
   if (!filtered.length) {
@@ -1065,28 +1255,195 @@ async function runMediaHealthScan({ switchToStatus = false } = {}) {
   }
 }
 
+function stopAdminPreviewVideo() {
+  const video = el('admin-preview-video');
+  if (!video) return;
+  try {
+    video.pause();
+  } catch {
+    /* ignore */
+  }
+  video.removeAttribute('src');
+  video.load();
+}
+
 function closeAdminModal() {
+  stopAdminPreviewVideo();
   const modal = el('admin-modal');
+  const card = modal?.querySelector('.modal-card');
+  card?.classList.remove('modal-card-wide');
   if (modal) modal.hidden = true;
 }
 
-function openAdminModal(title, bodyHtml) {
+function openAdminModal(title, bodyHtml, { wide = false } = {}) {
   const modal = el('admin-modal');
   if (!modal) return;
+  const card = modal.querySelector('.modal-card');
+  card?.classList.toggle('modal-card-wide', Boolean(wide));
   el('modal-title').textContent = title;
   el('modal-body').innerHTML = bodyHtml;
   modal.hidden = false;
 }
 
-function openDeleteModal(kind, id, title, { defaultDeleteFiles = false } = {}) {
+function formatPreviewBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n <= 0) return null;
+  if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(1)} GB`;
+  if (n >= 1024 ** 2) return `${Math.round(n / 1024 ** 2)} MB`;
+  return `${Math.round(n / 1024)} KB`;
+}
+
+function renderMoviePreviewInfo(movie = {}, mediaInfo = null) {
+  const status = statusLabel(movie);
+  const facts = [
+    movie.year || null,
+    movie.genres || null,
+    movie.runtime_minutes ? `${movie.runtime_minutes} min` : null,
+    movie.rating != null ? `★ ${Number(movie.rating).toFixed(1)}` : null,
+    formatPreviewBytes(movie.file_size) || null,
+    movie.storageDrive || null,
+    movie.isArchiveLocation ? 'Archive / other folder' : null,
+  ].filter(Boolean);
+  const techBits = mediaInfo
+    ? [
+        mediaInfo.resolution || null,
+        mediaInfo.videoCodec || null,
+        mediaInfo.hdr ? 'HDR' : null,
+        mediaInfo.primaryAudio || null,
+        mediaInfo.subtitleTrackCount > 0
+          ? `${mediaInfo.subtitleTrackCount} subtitle${mediaInfo.subtitleTrackCount === 1 ? '' : 's'}`
+          : null,
+        formatPreviewBytes(mediaInfo.sizeBytes || mediaInfo.fileSize),
+      ].filter(Boolean)
+    : [];
+  const poster = movie.posterUrl
+    ? `<img class="admin-preview-poster" src="${escapeHtml(movie.posterUrl)}" alt="" />`
+    : `<div class="admin-preview-poster admin-preview-poster-fallback">${escapeHtml(displayTitle(movie.title || '?')[0] || '?')}</div>`;
+  const overview = movie.overview
+    ? `<p class="admin-preview-overview">${escapeHtml(movie.overview)}</p>`
+    : `<p class="admin-preview-overview muted">No overview saved yet.</p>`;
+  const location = movie.locationPath || movie.file_path
+    ? `<p class="muted admin-preview-path"><strong>File:</strong> <code>${escapeHtml(movie.locationPath || movie.file_path)}</code></p>`
+    : '';
+
+  return `
+    <div class="admin-preview-meta">
+      ${poster}
+      <div class="admin-preview-meta-body">
+        <div class="admin-preview-facts">
+          ${facts.map((part) => `<span>${escapeHtml(String(part))}</span>`).join('')}
+          ${badge(status.text, status.kind)}
+        </div>
+        ${overview}
+        ${techBits.length ? `<p class="muted"><strong>Media:</strong> ${escapeHtml(techBits.join(' · '))}</p>` : `<p id="admin-preview-media-line" class="muted"><strong>Media:</strong> Checking file…</p>`}
+        ${location}
+      </div>
+    </div>
+  `;
+}
+
+function openMoviePreviewModal(id, title, { locationPath = '', movie = null } = {}) {
+  const baseMovie = {
+    id,
+    title,
+    locationPath,
+    ...(movie || {}),
+  };
+  openAdminModal(
+    `Preview — ${displayTitle(title)}`,
+    `
+      <p class="muted">Quick check whether this catalogue entry looks right. Use Delete if it belongs somewhere else or should be removed.</p>
+      <div id="admin-preview-info">${renderMoviePreviewInfo(baseMovie)}</div>
+      <div class="admin-preview-frame">
+        <video id="admin-preview-video" controls playsinline autoplay preload="auto" src="/media/movie/${id}"></video>
+      </div>
+      <p id="admin-preview-status" class="muted" style="margin-top: 10px;"></p>
+      <div class="queue-toolbar" style="margin-bottom: 0;">
+        <button id="modal-preview-delete" type="button" class="btn-danger">Delete movie…</button>
+        <button id="modal-preview-close" type="button" class="btn-secondary">Close</button>
+      </div>
+    `,
+    { wide: true },
+  );
+
+  const video = el('admin-preview-video');
+  const status = el('admin-preview-status');
+  const tryAutoplay = () => {
+    if (!video) return;
+    const attempt = video.play();
+    if (attempt && typeof attempt.catch === 'function') {
+      attempt.catch(() => {
+        // Some browsers block audible autoplay; retry muted so preview still starts.
+        video.muted = true;
+        void video.play().catch(() => {
+          /* ignore — user can still press play */
+        });
+      });
+    }
+  };
+  video?.addEventListener('error', () => {
+    if (status) {
+      status.textContent =
+        'Could not play this file in the browser (codec/container). Try opening it on Fire TV, or delete it if the match/path is wrong.';
+    }
+  });
+  video?.addEventListener('loadeddata', () => {
+    if (status) status.textContent = '';
+    tryAutoplay();
+  });
+  tryAutoplay();
+
+  el('modal-preview-close')?.addEventListener('click', closeAdminModal);
+  el('modal-preview-delete')?.addEventListener('click', () => {
+    stopAdminPreviewVideo();
+    openDeleteModal('movie', id, title, {
+      locationPath: locationPath || baseMovie.locationPath || '',
+    });
+  });
+
+  // Enrich with stream/tech details when available (non-blocking).
+  void fetch(`/api/tv/movies/${id}`)
+    .then(async (response) => {
+      if (!response.ok) return null;
+      return response.json();
+    })
+    .then((detail) => {
+      const info = el('admin-preview-info');
+      if (!info || !detail) {
+        const mediaLine = el('admin-preview-media-line');
+        if (mediaLine) mediaLine.textContent = 'Media: details unavailable';
+        return;
+      }
+      info.innerHTML = renderMoviePreviewInfo(
+        {
+          ...baseMovie,
+          ...detail,
+          locationPath: detail.filePath || detail.locationPath || baseMovie.locationPath,
+          posterUrl: detail.posterUrl || baseMovie.posterUrl,
+        },
+        detail.mediaInfo || null,
+      );
+    })
+    .catch(() => {
+      const mediaLine = el('admin-preview-media-line');
+      if (mediaLine) mediaLine.textContent = 'Media: details unavailable';
+    });
+}
+
+function openDeleteModal(kind, id, title, { defaultDeleteFiles = false, locationPath = '' } = {}) {
   const label = kind === 'series' ? 'TV series' : kind === 'episode' ? 'TV episode' : 'movie';
+  const locationNote = locationPath
+    ? `<p class="muted">Files live at:<br><code>${escapeHtml(locationPath)}</code></p>`
+    : '';
   openAdminModal(
     `Delete ${label}`,
     `
       <p>Remove <strong>${escapeHtml(title)}</strong> from the PicSee catalogue?</p>
+      ${locationNote}
+      <p class="muted">Catalogue removal is remembered so auto-scan will not re-import leftover files. Tick the box below if you also want the files erased from disk.</p>
       <label class="checkbox-row">
         <input id="modal-delete-files" type="checkbox"${defaultDeleteFiles ? ' checked' : ''} />
-        <span>Also permanently delete the video file(s) from disk</span>
+        <span>Also permanently delete the video file(s) from disk${kind === 'series' ? ' (show folder + episodes)' : ''}</span>
       </label>
       <div class="queue-toolbar" style="margin-bottom: 0;">
         <button id="modal-confirm-delete" type="button" class="btn-danger">Delete ${label}</button>
@@ -1922,7 +2279,19 @@ el('movie-search')?.addEventListener('input', () => {
   if (latest) renderLibrary(latest);
 });
 
+el('movie-location-filter')?.addEventListener('change', () => {
+  if (latest) renderLibrary(latest);
+});
+
+el('movie-sort')?.addEventListener('change', () => {
+  if (latest) renderLibrary(latest);
+});
+
 el('series-search')?.addEventListener('input', () => {
+  if (latest) renderTvLibrary(latest);
+});
+
+el('series-location-filter')?.addEventListener('change', () => {
   if (latest) renderTvLibrary(latest);
 });
 

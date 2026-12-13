@@ -65,8 +65,12 @@ import { ensureMediaFolders } from './services/ensureFolders.js';
 import { getOverview } from './services/systemStatus.js';
 import { DownloadMonitor } from './services/downloadMonitor.js';
 import { AutoLibraryService } from './services/autoLibrary.js';
-import { deleteStoppedDownload, getActiveDownloads } from './services/activeDownloads.js';
 import {
+  deleteStoppedDownload,
+  getCachedActiveDownloads,
+  startActiveDownloadsCache,
+  stopActiveDownloadsCache,
+} from './services/activeDownloads.js';import {
   browseWindowsFolder,
   deleteFireTvDevice,
   getAdbInfo,
@@ -887,7 +891,8 @@ async function main(): Promise<void> {
       paths,
     });
   });
-  app.get('/api/tv/downloads', async () => ({ items: await getActiveDownloads(paths) }));
+  // Fire TV polls this often — serve background cache only (never walk Z:\ here).
+  app.get('/api/tv/downloads', async () => ({ items: getCachedActiveDownloads() }));
   app.delete<{ Params: { id: string } }>('/api/downloads/:id', async (request, reply) => {
     try {
       return await deleteStoppedDownload(paths, request.params.id);
@@ -1107,8 +1112,10 @@ async function main(): Promise<void> {
 
   autoLibrary.start();
   monitor.start();
+  startActiveDownloadsCache(paths);
 
   const shutdown = async () => {
+    stopActiveDownloadsCache();
     monitor.stop();
     autoLibrary.stop();
     stopEpisodeAdvisorScheduler();

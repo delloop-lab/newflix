@@ -1,7 +1,7 @@
 import path from 'node:path';
 import type { AppPaths } from '../config/loadPaths.js';
 import { getDb } from '../db/database.js';
-import { getActiveDownloads } from './activeDownloads.js';
+import { getCachedActiveDownloads } from './activeDownloads.js';
 import { getDefaultProfileId } from './profiles.js';
 import {
   ensureBrowserRemux,
@@ -652,7 +652,8 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
       cardStyle: 'landscape' as const,
     }));
 
-  const downloading = paths ? await getActiveDownloads(paths) : [];
+  // Cache-only: never walk download NAS folders on the Fire TV home request path.
+  const downloading = paths ? getCachedActiveDownloads() : [];
 
   return {
     profileId: pid,
@@ -711,7 +712,7 @@ export async function getTvMovies(
       .all(pid) as MovieRow[]
   ).map((m) => mapMovie(m, paths));
   const downloading = paths
-    ? (await getActiveDownloads(paths)).filter((item) => item.type === 'movie')
+    ? getCachedActiveDownloads().filter((item) => item.type === 'movie')
     : [];
   return { items: movies, downloading };
 }
@@ -799,7 +800,7 @@ export async function getTvSeriesList(paths?: AppPaths) {
       .all() as SeriesRow[]
   ).map(mapSeries);
   const downloading = paths
-    ? (await getActiveDownloads(paths)).filter((item) => item.type === 'series')
+    ? getCachedActiveDownloads().filter((item) => item.type === 'series')
     : [];
   return { items: series, downloading };
 }

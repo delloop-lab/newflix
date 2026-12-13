@@ -17,6 +17,7 @@ import {
   searchTvShows,
 } from './tmdbTv.js';
 import { isUnderDirectory } from './fileOrganize.js';
+import { excludeMovieDeletion, excludeSeriesDeletion } from './libraryExclusions.js';
 
 function removeSubtitleRows(mediaType: 'movie' | 'episode', mediaId: number): void {
   const db = getDb();
@@ -65,30 +66,44 @@ export function deleteMovie(
     throw new Error('Movie not found');
   }
 
+  // Always remember the path so auto-scan does not re-import leftover files.
+  excludeMovieDeletion(movie);
+
   removeSubtitleRows('movie', id);
   db.prepare(`DELETE FROM profile_watch_state WHERE media_type = 'movie' AND media_id = ?`).run(id);
   db.prepare('DELETE FROM movies WHERE id = ?').run(id);
   removeFaultyItemFromHealthCache('movie', id);
 
   let deletedFiles = false;
-  const movieRoot = movie.file_path
-    ? getAllMovieFolders(paths).find((folder) => isUnderDirectory(movie.file_path, folder))
-    : undefined;
-  if (options.deleteFiles && movie.file_path && movieRoot) {
+  const allowedRoots = [
+    ...getAllMovieFolders(paths),
+    ...(movie.file_path ? [path.dirname(path.resolve(movie.file_path))] : []),
+  ].filter(Boolean);
+  if (
+    options.deleteFiles &&
+    movie.file_path &&
+    existsSync(movie.file_path) &&
+    isSafeLibraryDeletePath(movie.file_path, allowedRoots)
+  ) {
     const dir = path.dirname(movie.file_path);
-    if (existsSync(movie.file_path)) {
-      unlinkSync(movie.file_path);
-      deletedFiles = true;
-    }
+    unlinkSync(movie.file_path);
+    deletedFiles = true;
     const remux = movie.file_path.replace(/\.[^.]+$/, '.newflix.mp4');
-    if (remux !== movie.file_path && existsSync(remux)) {
+    if (
+      remux !== movie.file_path &&
+      existsSync(remux) &&
+      isSafeLibraryDeletePath(remux, allowedRoots)
+    ) {
       try {
         unlinkSync(remux);
       } catch {
         /* ignore */
       }
     }
-    cleanupEmptyDirTree(dir, movieRoot);
+    const movieRoot =
+      getAllMovieFolders(paths).find((folder) => isUnderDirectory(movie.file_path, folder)) ||
+      allowedRoots.find((root) => isUnderDirectory(dir, root));
+    if (movieRoot) cleanupEmptyDirTree(dir, movieRoot);
   }
 
   logActivity('info', 'library', `Deleted movie "${movie.title}"`, {
@@ -98,6 +113,31 @@ export function deleteMovie(
   });
 
   return { ok: true, title: movie.title, deletedFiles };
+}
+
+function isSafeLibraryDeletePath(filePath: string, allowedRoots: string[]): boolean {
+  const resolved = path.resolve(filePath);
+  // Never allow deleting a drive root (e.g. Z:\).
+  if (/^[a-zA-Z]:[\\/]?$/i.test(resolved)) return false;
+  return allowedRoots.some((root) => {
+    const resolvedRoot = path.resolve(root);
+    if (/^[a-zA-Z]:[\\/]?$/i.test(resolvedRoot)) return false;
+    return isUnderDirectory(resolved, resolvedRoot) || resolved.toLowerCase() === resolvedRoot.toLowerCase();
+  });
+}
+
+function seriesDeleteRoots(paths: AppPaths, folderPath: string | null | undefined): string[] {
+  const roots = new Set<string>();
+  if (paths.tv) roots.add(path.resolve(paths.tv));
+  if (paths.mediaRoot) roots.add(path.resolve(paths.mediaRoot));
+  if (folderPath) {
+    const showFolder = path.resolve(folderPath);
+    roots.add(showFolder);
+    // Allow season folders that live beside the show folder on archive drives.
+    const parent = path.dirname(showFolder);
+    if (parent && !/^[a-zA-Z]:[\\/]?$/i.test(parent)) roots.add(parent);
+  }
+  return [...roots];
 }
 
 export function deleteSeries(
@@ -117,6 +157,13 @@ export function deleteSeries(
     .prepare('SELECT id, file_path FROM episodes WHERE series_id = ?')
     .all(id) as Array<{ id: number; file_path: string }>;
 
+  // Always remember the show folder so auto-scan does not re-import leftover files.
+  excludeSeriesDeletion({
+    title: series.title,
+    folder_path: series.folder_path,
+    episodePaths: episodes.map((ep) => ep.file_path),
+  });
+
   for (const ep of episodes) {
     removeSubtitleRows('episode', ep.id);
     db.prepare(`DELETE FROM profile_watch_state WHERE media_type = 'episode' AND media_id = ?`).run(ep.id);
@@ -124,31 +171,37 @@ export function deleteSeries(
   }
 
   let deletedFiles = false;
+  const allowedRoots = seriesDeleteRoots(paths, series.folder_path);
   if (options.deleteFiles) {
     for (const ep of episodes) {
-      if (ep.file_path && isUnderDirectory(ep.file_path, paths.tv) && existsSync(ep.file_path)) {
+      if (!ep.file_path || !existsSync(ep.file_path)) continue;
+      if (!isSafeLibraryDeletePath(ep.file_path, allowedRoots)) continue;
+      try {
+        unlinkSync(ep.file_path);
+        deletedFiles = true;
+      } catch {
+        /* ignore */
+      }
+      const remux = ep.file_path.replace(/\.[^.]+$/, '.newflix.mp4');
+      if (remux !== ep.file_path && existsSync(remux) && isSafeLibraryDeletePath(remux, allowedRoots)) {
         try {
-          unlinkSync(ep.file_path);
-          deletedFiles = true;
+          unlinkSync(remux);
         } catch {
           /* ignore */
         }
-        const remux = ep.file_path.replace(/\.[^.]+$/, '.newflix.mp4');
-        if (remux !== ep.file_path && existsSync(remux)) {
-          try {
-            unlinkSync(remux);
-          } catch {
-            /* ignore */
-          }
+      }
+      for (const root of allowedRoots) {
+        if (isUnderDirectory(ep.file_path, root)) {
+          cleanupEmptyDirTree(path.dirname(ep.file_path), root);
+          break;
         }
-        cleanupEmptyDirTree(path.dirname(ep.file_path), paths.tv);
       }
     }
     if (
       series.folder_path &&
-      isUnderDirectory(series.folder_path, paths.tv) &&
-      path.resolve(series.folder_path).toLowerCase() !== path.resolve(paths.tv).toLowerCase() &&
-      existsSync(series.folder_path)
+      existsSync(series.folder_path) &&
+      isSafeLibraryDeletePath(series.folder_path, allowedRoots) &&
+      path.resolve(series.folder_path).toLowerCase() !== path.resolve(paths.tv).toLowerCase()
     ) {
       try {
         rmSync(series.folder_path, { recursive: true, force: true });
@@ -170,7 +223,6 @@ export function deleteSeries(
 
   return { ok: true, title: series.title, episodesRemoved: episodes.length, deletedFiles };
 }
-
 export function deleteEpisode(
   paths: AppPaths,
   id: number,
@@ -206,21 +258,37 @@ export function deleteEpisode(
   removeFaultyItemFromHealthCache('episode', id);
 
   let deletedFiles = false;
-  if (options.deleteFiles && episode.file_path && isUnderDirectory(episode.file_path, paths.tv)) {
+  const seriesFolder = db
+    .prepare('SELECT folder_path FROM series WHERE id = ?')
+    .get(episode.series_id) as { folder_path: string } | undefined;
+  const allowedRoots = seriesDeleteRoots(paths, seriesFolder?.folder_path);
+  if (
+    options.deleteFiles &&
+    episode.file_path &&
+    existsSync(episode.file_path) &&
+    isSafeLibraryDeletePath(episode.file_path, allowedRoots)
+  ) {
     const dir = path.dirname(episode.file_path);
-    if (existsSync(episode.file_path)) {
-      unlinkSync(episode.file_path);
-      deletedFiles = true;
-    }
+    unlinkSync(episode.file_path);
+    deletedFiles = true;
     const remux = episode.file_path.replace(/\.[^.]+$/, '.newflix.mp4');
-    if (remux !== episode.file_path && existsSync(remux)) {
+    if (
+      remux !== episode.file_path &&
+      existsSync(remux) &&
+      isSafeLibraryDeletePath(remux, allowedRoots)
+    ) {
       try {
         unlinkSync(remux);
       } catch {
         /* ignore */
       }
     }
-    cleanupEmptyDirTree(dir, paths.tv);
+    for (const root of allowedRoots) {
+      if (isUnderDirectory(dir, root) || path.resolve(dir).toLowerCase().startsWith(path.resolve(root).toLowerCase())) {
+        cleanupEmptyDirTree(dir, root);
+        break;
+      }
+    }
   }
 
   const epCode = `S${String(episode.season_number).padStart(2, '0')}E${String(episode.episode_number).padStart(2, '0')}`;

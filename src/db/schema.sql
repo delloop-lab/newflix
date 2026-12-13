@@ -216,6 +216,16 @@ CREATE TABLE IF NOT EXISTS torlnk_jobs (
   completed_at TEXT
 );
 
+-- Paths intentionally removed from the catalogue. Prevents auto-scan from
+-- re-importing leftover files after an admin "delete from catalogue" action.
+CREATE TABLE IF NOT EXISTS library_exclusions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  path_key TEXT NOT NULL UNIQUE,
+  title TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE INDEX IF NOT EXISTS idx_movies_title ON movies(sort_title, title);
 CREATE INDEX IF NOT EXISTS idx_movies_year ON movies(year);
 CREATE INDEX IF NOT EXISTS idx_episodes_series ON episodes(series_id, season_number, episode_number);

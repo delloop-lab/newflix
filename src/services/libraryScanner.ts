@@ -7,6 +7,7 @@ import { isVideoFile, parseMovieFilename } from './filenameParse.js';
 import { parseEpisodeFilename } from './tvFilenameParse.js';
 import { importEpisodeFromFile } from './importEpisode.js';
 import { importMovieFromFile } from './importMovie.js';
+import { isLibraryPathExcluded } from './libraryExclusions.js';
 
 export type LibraryScanResult = {
   scanned: number;
@@ -91,6 +92,7 @@ function loadCatalogSnapshot(): CatalogSnapshot {
 }
 
 function isCataloguedInSnapshot(filePath: string, snap: CatalogSnapshot): boolean {
+  if (isLibraryPathExcluded(filePath)) return true;
   if (snap.filePaths.has(path.resolve(filePath).toLowerCase())) return true;
 
   const episode = parseEpisodeFilename(filePath);

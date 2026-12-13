@@ -2,8 +2,9 @@ import { existsSync, readdirSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import type { AppPaths } from '../config/loadPaths.js';
-import { getDb } from '../db/database.js';
 import { pathStatus } from '../config/loadPaths.js';
+import { getDb } from '../db/database.js';
+import { isInArchiveFolder } from './freshness.js';
 import { getOpenSubtitlesStatus } from './subtitles.js';
 import { getLibraryScanProgress } from './libraryScanner.js';
 
@@ -103,9 +104,16 @@ export function getOverview(paths: AppPaths) {
   const mapMovieRow = (movie: Record<string, unknown>) => {
     const posterPath = typeof movie.poster_path === 'string' ? movie.poster_path : null;
     const posterFile = posterPath ? path.basename(posterPath) : null;
+    const filePath = typeof movie.file_path === 'string' ? movie.file_path : null;
+    const driveMatch = filePath?.match(/^([a-zA-Z]):[\\/]/);
+    const fileSize = typeof movie.file_size === 'number' ? movie.file_size : Number(movie.file_size) || null;
     return {
       ...movie,
+      file_size: fileSize && fileSize > 0 ? fileSize : null,
       posterUrl: posterFile ? `/artwork/${encodeURIComponent(posterFile)}` : null,
+      locationPath: filePath,
+      storageDrive: driveMatch ? `${driveMatch[1].toUpperCase()}:` : null,
+      isArchiveLocation: isInArchiveFolder(filePath, paths),
     };
   };
 
@@ -113,7 +121,7 @@ export function getOverview(paths: AppPaths) {
     db
       .prepare(
         `SELECT id, title, year, overview, genres, runtime_minutes, rating,
-                poster_path, date_added, watched, resume_position_seconds, file_path
+                poster_path, date_added, watched, resume_position_seconds, file_path, file_size
          FROM movies
          ORDER BY datetime(date_added) DESC
          LIMIT 12`,
@@ -125,21 +133,25 @@ export function getOverview(paths: AppPaths) {
     db
       .prepare(
         `SELECT id, title, year, overview, genres, runtime_minutes, rating,
-                poster_path, date_added, watched, resume_position_seconds, file_path
+                poster_path, date_added, watched, resume_position_seconds, file_path, file_size
          FROM movies
          ORDER BY sort_title COLLATE NOCASE ASC, title COLLATE NOCASE ASC`,
       )
       .all() as Array<Record<string, unknown>>
   ).map(mapMovieRow);
 
+  const primaryTvRoot = path.resolve(paths.tv).toLowerCase();
   const seriesLibrary = (
     db
       .prepare(
-        `SELECT s.id, s.title, s.year, s.overview, s.genres, s.poster_path, s.date_added, s.watched,
+        `SELECT s.id, s.title, s.year, s.overview, s.genres, s.poster_path, s.folder_path, s.date_added, s.watched,
                 (SELECT COUNT(*) FROM episodes e WHERE e.series_id = s.id) AS episode_count,
                 (SELECT COUNT(*) FROM episodes e WHERE e.series_id = s.id AND e.watched = 1) AS watched_count,
                 (SELECT COUNT(*) FROM episodes e
                  WHERE e.series_id = s.id AND e.resume_position_seconds > 0 AND e.watched = 0) AS in_progress_count,
+                (SELECT e.file_path FROM episodes e
+                 WHERE e.series_id = s.id AND e.file_path IS NOT NULL AND e.file_path != ''
+                 ORDER BY e.season_number ASC, e.episode_number ASC LIMIT 1) AS sample_file_path,
                 COALESCE(
                   (SELECT e.date_added FROM episodes e
                    WHERE e.series_id = s.id
@@ -147,15 +159,25 @@ export function getOverview(paths: AppPaths) {
                   s.date_added
                 ) AS latest_episode_added
          FROM series s
-         ORDER BY datetime(latest_episode_added) DESC, s.sort_title COLLATE NOCASE ASC`,
+         ORDER BY s.sort_title COLLATE NOCASE ASC, s.title COLLATE NOCASE ASC`,
       )
       .all() as Array<Record<string, unknown>>
   ).map((series) => {
     const posterPath = typeof series.poster_path === 'string' ? series.poster_path : null;
     const posterFile = posterPath ? path.basename(posterPath) : null;
+    const folderPath = typeof series.folder_path === 'string' ? series.folder_path : null;
+    const sampleFilePath = typeof series.sample_file_path === 'string' ? series.sample_file_path : null;
+    const locationPath = folderPath || sampleFilePath || null;
+    const driveMatch = locationPath?.match(/^([a-zA-Z]):[\\/]/);
+    const underPrimaryTv = Boolean(
+      locationPath && path.resolve(locationPath).toLowerCase().startsWith(primaryTvRoot),
+    );
     return {
       ...series,
       posterUrl: posterFile ? `/artwork/${encodeURIComponent(posterFile)}` : null,
+      locationPath,
+      storageDrive: driveMatch ? `${driveMatch[1].toUpperCase()}:` : null,
+      isArchiveLocation: Boolean(locationPath && !underPrimaryTv),
     };
   });
 

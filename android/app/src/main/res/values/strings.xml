@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Newflix</string>
-    <string name="browse_title">NEWFLIX</string>
+    <string name="app_name">PicSee</string>
+    <string name="browse_title">PICSEE</string>
     <string name="settings">Server settings</string>
     <string name="server_url">Server URL</string>
     <string name="server_url_summary">Example: http://10.245.222.7:8787</string>

@@ -10,6 +10,7 @@ import { isUnderDirectory } from './fileOrganize.js';
 import { getAllocatedBytes, isEffectivelyComplete } from './sparseFile.js';
 import { scanLibraryFolders, isLibraryScanRunning } from './libraryScanner.js';
 import { verifyMediaFile } from './mediaHealth.js';
+import { isLibraryPathExcluded } from './libraryExclusions.js';
 
 export class AutoLibraryService {
   private timer: NodeJS.Timeout | null = null;
@@ -91,7 +92,8 @@ export class AutoLibraryService {
     for (const root of this.autoRoots) {
       if (!existsSync(root)) continue;
       for (const filePath of this.listVideos(root)) {
-        if (!this.isFileStable(filePath)) continue;
+        if (isLibraryPathExcluded(filePath)) continue;
+        if (!(await this.isFileStable(filePath))) continue;
         if (this.isAlreadyInLibrary(filePath)) continue;
         const health = await verifyMediaFile(filePath);
         if (!health.ok) {
@@ -126,13 +128,13 @@ export class AutoLibraryService {
     return found;
   }
 
-  private isFileStable(filePath: string): boolean {
+  private async isFileStable(filePath: string): Promise<boolean> {
     try {
       const first = statSync(filePath);
       if (first.size <= 0) return false;
       // Skip brand-new files (< 45s) so we don't grab active downloads
       if (Date.now() - first.mtimeMs < 45_000) return false;
-      const allocated = getAllocatedBytes(filePath, first.size);
+      const allocated = await getAllocatedBytes(filePath, first.size);
       return isEffectivelyComplete(allocated, first.size);
     } catch {
       return false;
@@ -294,6 +296,13 @@ export class AutoLibraryService {
   private async processFile(
     filePath: string,
   ): Promise<{ ok: boolean; message: string; title?: string; kind: string }> {
+    if (isLibraryPathExcluded(filePath)) {
+      return {
+        ok: false,
+        message: 'Skipped — this title was removed from the catalogue and is excluded from auto-import',
+        kind: 'excluded',
+      };
+    }
     const episodeParsed = parseEpisodeFilename(filePath);
     if (episodeParsed) {
       const result = await importEpisodeFromFile(this.paths, filePath, {

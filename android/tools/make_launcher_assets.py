@@ -1,11 +1,12 @@
-"""Build Fire TV 16:9 banner + transparent 1:1 mipmap icons from public/newflix_logo_16_9.png."""
+"""Build Fire TV 16:9 banner + transparent 1:1 mipmap icons from public/picsee_logo.png."""
 from pathlib import Path
 
 from PIL import Image, ImageFilter
 
-logo_16_9 = Path(r"C:\projects\newflix\public\newflix_logo_16_9.png")
+logo_src = Path(r"C:\projects\newflix\public\picsee_logo.png")
 logo_fallback = Path(r"C:\projects\newflix\public\newflix_logo.png")
 res_dir = Path(r"C:\projects\newflix\android\app\src\main\res")
+public_dir = Path(r"C:\projects\newflix\public")
 out_dir = res_dir / "drawable-nodpi"
 out_dir.mkdir(parents=True, exist_ok=True)
 bg = (0, 0, 0, 255)
@@ -13,7 +14,9 @@ bg = (0, 0, 0, 255)
 
 def fit_16_9(src_img: Image.Image, size: tuple[int, int]) -> Image.Image:
     canvas = Image.new("RGBA", size, bg)
-    scale = min(size[0] / src_img.width, size[1] / src_img.height)
+    # Leave a little margin so the wordmark breathes on the Fire TV apps rail.
+    pad = 0.86
+    scale = min((size[0] * pad) / src_img.width, (size[1] * pad) / src_img.height)
     nw = max(1, int(round(src_img.width * scale)))
     nh = max(1, int(round(src_img.height * scale)))
     resized = src_img.resize((nw, nh), Image.Resampling.LANCZOS)
@@ -53,9 +56,9 @@ def make_transparent_square_icon(
     cropped: Image.Image,
     size: int,
     *,
-    fill_ratio: float = 0.94,
+    fill_ratio: float = 0.92,
 ) -> Image.Image:
-    """1:1 transparent PNG with subtle dark drop-shadow so it blends seamlessly on Fire TV tiles."""
+    """1:1 transparent PNG with subtle dark drop-shadow so it blends on Fire TV tiles."""
     canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     max_w = int(size * fill_ratio)
     max_h = int(size * fill_ratio)
@@ -66,7 +69,6 @@ def make_transparent_square_icon(
     x = (size - nw) // 2
     y = (size - nh) // 2
 
-    # Soft drop shadow for crisp readability on Fire TV's dark charcoal tile
     alpha = resized.getchannel("A")
     shadow_layer = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     shadow_alpha = alpha.point(lambda a: int(a * 0.55))
@@ -81,11 +83,21 @@ def make_transparent_square_icon(
     return canvas
 
 
-src_path = logo_16_9 if logo_16_9.exists() else logo_fallback
+src_path = logo_src if logo_src.exists() else logo_fallback
+if not src_path.exists():
+    raise SystemExit(f"Missing logo source: {logo_src}")
+
 src = Image.open(src_path).convert("RGBA")
 keyed = remove_black_bg(src)
 bbox = keyed.getbbox()
 cropped = keyed.crop(bbox) if bbox else keyed
+
+# Keep public 16:9 + splash-friendly logos in sync with PicSee branding.
+banner_1280 = fit_16_9(src, (1280, 720))
+banner_1280.save(public_dir / "newflix_logo_16_9.png", optimize=True)
+banner_1280.save(out_dir / "newflix_logo.png", optimize=True)
+# Also keep a transparent wordmark copy for web/splash reuse.
+cropped.save(public_dir / "picsee_logo_wordmark.png", optimize=True)
 
 # 1. 16:9 Android TV / Leanback banners + transparent square app_icon
 for folder, banner_size, icon_size in [
@@ -98,11 +110,11 @@ for folder, banner_size, icon_size in [
     d = res_dir / folder
     d.mkdir(parents=True, exist_ok=True)
     fit_16_9(src, banner_size).save(d / "app_banner.png", optimize=True)
-    make_transparent_square_icon(cropped, icon_size, fill_ratio=0.94).save(
+    make_transparent_square_icon(cropped, icon_size, fill_ratio=0.92).save(
         d / "app_icon.png", optimize=True
     )
 
-# 2. Full mipmap-* densities: transparent 1:1 ic_launcher (avoids grey pillarbox seams on Fire OS 7)
+# 2. Full mipmap-* densities: transparent 1:1 ic_launcher
 for folder, legacy_px in [
     ("mipmap-mdpi", 96),
     ("mipmap-hdpi", 144),
@@ -112,20 +124,11 @@ for folder, legacy_px in [
 ]:
     d = res_dir / folder
     d.mkdir(parents=True, exist_ok=True)
-    make_transparent_square_icon(cropped, legacy_px, fill_ratio=0.94).save(
+    make_transparent_square_icon(cropped, legacy_px, fill_ratio=0.92).save(
         d / "ic_launcher.png", optimize=True
     )
     fg = d / "ic_launcher_foreground.png"
     if fg.exists():
         fg.unlink()
 
-# Remove adaptive-icon XML so Fire OS 7 renders the transparent PNG directly without a black square box
-anydpi_xml = res_dir / "mipmap-anydpi-v26" / "ic_launcher.xml"
-if anydpi_xml.exists():
-    anydpi_xml.unlink()
-bg_xml = res_dir / "values" / "ic_launcher_background.xml"
-if bg_xml.exists():
-    bg_xml.unlink()
-
-fit_16_9(src, (1280, 720)).save(out_dir / "newflix_logo.png", optimize=True)
-print(f"Built 16:9 banners + transparent 1:1 mipmap icons from {src_path.name}")
+print("PicSee Fire TV launcher assets written from", src_path)

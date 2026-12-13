@@ -1,18 +1,24 @@
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 
 /**
  * For sparse torrent files, Node's size is the *logical* final size.
  * Real progress is allocated on-disk bytes (Windows: fsutil sparse queryrange).
+ *
+ * Must stay async — sync fsutil on NAS/SMB paths freezes the whole server
+ * (Fire TV / admin UI stop responding while downloads are scanned).
  */
-export function getAllocatedBytes(filePath: string, logicalSize: number): number {
+export async function getAllocatedBytes(filePath: string, logicalSize: number): Promise<number> {
   if (process.platform !== 'win32') return logicalSize;
   try {
-    const output = execFileSync('fsutil', ['sparse', 'queryrange', filePath], {
+    const { stdout } = await execFileAsync('fsutil', ['sparse', 'queryrange', filePath], {
       encoding: 'utf8',
       windowsHide: true,
-      timeout: 2500,
+      timeout: 800,
     });
-    const matches = [...output.matchAll(/Length:\s*(0x[0-9a-fA-F]+|\d+)/gi)];
+    const matches = [...String(stdout).matchAll(/Length:\s*(0x[0-9a-fA-F]+|\d+)/gi)];
     if (!matches.length) {
       // Not sparse / no ranges reported — treat as fully allocated.
       return logicalSize;

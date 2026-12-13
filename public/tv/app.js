@@ -1243,10 +1243,11 @@ function stopDownloadRefresh() {
 
 function startDownloadRefresh(refreshFn) {
   stopDownloadRefresh();
+  // Rare refresh only — live download progress must not hammer the server on Fire TV.
   downloadRefreshTimer = window.setInterval(() => {
     if (document.hidden) return;
     void refreshFn();
-  }, 8000);
+  }, 60000);
 }
 
 let activeHeroPreviewCleanup = null;
@@ -1276,10 +1277,14 @@ function initHeroPreview(root) {
   let disposed = false;
   let started = false;
   let finished = false;
+  let playAttempts = 0;
   let stopTimer = null;
   let releaseTimer = null;
   let retryTimer = null;
+  let playRetryTimer = null;
   const abortCtrl = new AbortController();
+  const MAX_READY_ATTEMPTS = 20;
+  const MAX_PLAY_ATTEMPTS = 6;
 
   const ensureBackdropPanRunning = () => {
     if (art) {
@@ -1291,6 +1296,7 @@ function initHeroPreview(root) {
     try {
       video.pause();
       video.removeAttribute('src');
+      video.removeAttribute('autoplay');
       video.load();
     } catch {
       /* ignore */
@@ -1303,6 +1309,10 @@ function initHeroPreview(root) {
     if (stopTimer) {
       clearTimeout(stopTimer);
       stopTimer = null;
+    }
+    if (playRetryTimer) {
+      clearTimeout(playRetryTimer);
+      playRetryTimer = null;
     }
     video.classList.remove('is-visible');
     ensureBackdropPanRunning();
@@ -1319,35 +1329,56 @@ function initHeroPreview(root) {
     }
   };
 
-  const onCanPlay = () => {
-    if (disposed || started || finished || document.hidden || !video.isConnected) return;
-    started = true;
-    video.muted = true;
-    video.playsInline = true;
-    video.currentTime = 0;
-
-    const playPromise = video.play();
-    if (playPromise && typeof playPromise.then === 'function') {
-      playPromise
-        .then(() => {
-          if (disposed || finished || !video.isConnected) {
-            releaseVideo();
-            return;
-          }
-          video.classList.add('is-visible');
-          stopTimer = window.setTimeout(() => fadeBackToBackdrop(), 5000);
-        })
-        .catch(() => {
-          fadeBackToBackdrop({ immediate: true });
-        });
-    } else {
-      video.classList.add('is-visible');
+  const markPlaying = () => {
+    if (disposed || finished || !video.isConnected) {
+      releaseVideo();
+      return;
+    }
+    video.classList.add('is-visible');
+    if (!stopTimer) {
       stopTimer = window.setTimeout(() => fadeBackToBackdrop(), 5000);
     }
   };
 
+  const tryPlay = () => {
+    if (disposed || started || finished || document.hidden || !video.isConnected) return;
+    if (video.readyState < 2) return;
+
+    started = true;
+    video.muted = true;
+    video.defaultMuted = true;
+    video.playsInline = true;
+    video.autoplay = true;
+    try {
+      video.currentTime = 0;
+    } catch {
+      /* ignore seek errors before metadata */
+    }
+
+    const playPromise = video.play();
+    if (playPromise && typeof playPromise.then === 'function') {
+      playPromise.then(markPlaying).catch(() => {
+        started = false;
+        playAttempts += 1;
+        if (disposed || finished) return;
+        if (playAttempts >= MAX_PLAY_ATTEMPTS) {
+          fadeBackToBackdrop({ immediate: true });
+          return;
+        }
+        // Autoplay can be blocked until a later remote/keyboard gesture on TV WebViews.
+        playRetryTimer = window.setTimeout(() => tryPlay(), 700 * playAttempts);
+      });
+    } else {
+      markPlaying();
+    }
+  };
+
+  const onReadyToPlay = () => tryPlay();
   const onEnded = () => fadeBackToBackdrop();
   const onError = () => fadeBackToBackdrop({ immediate: true });
+  const onUserGesture = () => {
+    if (!started && !finished && !disposed) tryPlay();
+  };
 
   const cleanup = () => {
     if (disposed) return;
@@ -1356,8 +1387,12 @@ function initHeroPreview(root) {
     if (stopTimer) clearTimeout(stopTimer);
     if (releaseTimer) clearTimeout(releaseTimer);
     if (retryTimer) clearTimeout(retryTimer);
+    if (playRetryTimer) clearTimeout(playRetryTimer);
     document.removeEventListener('visibilitychange', onVisibilityChange);
-    video.removeEventListener('canplay', onCanPlay);
+    document.removeEventListener('keydown', onUserGesture, true);
+    document.removeEventListener('pointerdown', onUserGesture, true);
+    video.removeEventListener('loadeddata', onReadyToPlay);
+    video.removeEventListener('canplay', onReadyToPlay);
     video.removeEventListener('ended', onEnded);
     video.removeEventListener('error', onError);
     video.classList.remove('is-visible');
@@ -1367,7 +1402,10 @@ function initHeroPreview(root) {
 
   activeHeroPreviewCleanup = cleanup;
   document.addEventListener('visibilitychange', onVisibilityChange);
-  video.addEventListener('canplay', onCanPlay, { once: true });
+  document.addEventListener('keydown', onUserGesture, true);
+  document.addEventListener('pointerdown', onUserGesture, true);
+  video.addEventListener('loadeddata', onReadyToPlay);
+  video.addEventListener('canplay', onReadyToPlay);
   video.addEventListener('ended', onEnded, { once: true });
   video.addEventListener('error', onError, { once: true });
 
@@ -1380,12 +1418,19 @@ function initHeroPreview(root) {
       if (disposed || finished || document.hidden || !video.isConnected) return;
       if (info.ready) {
         video.muted = true;
+        video.defaultMuted = true;
         video.playsInline = true;
+        video.autoplay = true;
+        video.setAttribute('muted', '');
+        video.setAttribute('autoplay', '');
+        video.setAttribute('playsinline', '');
         video.src = previewUrl;
         video.load();
+        // Some WebViews fire ready events before listeners settle; nudge playback.
+        if (video.readyState >= 2) tryPlay();
         return;
       }
-      if (info.status === 'generating' && attempt < 5) {
+      if (info.status === 'generating' && attempt < MAX_READY_ATTEMPTS) {
         retryTimer = window.setTimeout(() => {
           void startLoadingWhenReady(attempt + 1);
         }, 2000);
@@ -4383,7 +4428,7 @@ navMenuBtn?.addEventListener('click', () => {
   }
 });
 
-// Keep the top-menu download alert pill fresh across every page without interrupting focus.
+// Keep the top-menu download alert pill fresh, but rarely — downloads must not slow Fire TV browsing.
 window.setInterval(async () => {
   if (document.hidden || isProfileGateOpen()) return;
   try {
@@ -4392,7 +4437,7 @@ window.setInterval(async () => {
   } catch {
     /* ignore transient errors */
   }
-}, 10000);
+}, 60000);
 
 profileGateBack?.addEventListener('click', () => {
   if (profileGateAllowCancel) closeProfileGate();

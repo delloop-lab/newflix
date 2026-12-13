@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>PicSee Admin</title>
     <link rel="icon" type="image/png" href="/picsee_p.png?v=20261213i" />
-    <link rel="stylesheet" href="/styles.css?v=20261213d" />
+    <link rel="stylesheet" href="/styles.css?v=20261213f" />
     <link rel="stylesheet" href="/glass-buttons.css?v=20261213l" />
   </head>
   <body>
@@ -76,9 +76,32 @@
           </div>
           <div class="card">
             <h2>Movies in catalogue</h2>
-            <p class="muted">Click any title to expand its poster, overview, Fix Match, and Delete controls.</p>
+            <p class="muted">Expand a title to Preview it in a small window, Fix Match, or Delete (catalogue and optional disk files — including archive drives).</p>
             <div class="input-action-row" style="margin-bottom: 14px;">
-              <input id="movie-search" type="text" placeholder="Filter movies by title, genre, or year…" />
+              <input id="movie-search" type="text" placeholder="Filter by title, genre, year, drive, or path…" />
+              <select id="movie-location-filter" aria-label="Filter by storage location">
+                <option value="all">All locations</option>
+                <option value="primary">Primary movies folder</option>
+                <option value="archive">Other / archive drives</option>
+              </select>
+              <select id="movie-sort" aria-label="Sort movies">
+                <option value="title-asc">Sort: Title A–Z</option>
+                <option value="title-desc">Sort: Title Z–A</option>
+                <option value="year-desc">Sort: Year (newest)</option>
+                <option value="year-asc">Sort: Year (oldest)</option>
+                <option value="added-desc">Sort: Date added (newest)</option>
+                <option value="added-asc">Sort: Date added (oldest)</option>
+                <option value="runtime-desc">Sort: Runtime (longest)</option>
+                <option value="runtime-asc">Sort: Runtime (shortest)</option>
+                <option value="rating-desc">Sort: Rating (high)</option>
+                <option value="rating-asc">Sort: Rating (low)</option>
+                <option value="size-desc">Sort: Size (largest)</option>
+                <option value="size-asc">Sort: Size (smallest)</option>
+                <option value="drive">Sort: Drive / path</option>
+                <option value="missing-overview">Sort: Missing overview first</option>
+                <option value="odd-title">Sort: Odd / short titles first</option>
+                <option value="unwatched">Sort: Unwatched first</option>
+              </select>
               <span id="movie-count-label" class="muted" style="white-space: nowrap;"></span>
               <button id="movie-duplicates-btn" type="button" class="btn-secondary">Find Duplicates</button>
               <button id="movie-health-btn" type="button" class="btn-secondary">Check Health</button>
@@ -90,9 +113,14 @@
         <section id="panel-tv-library" class="panel">
           <div class="card">
             <h2>Series in catalogue</h2>
-            <p class="muted">Click any show to expand its poster, overview, Fix Match, and Delete controls.</p>
+            <p class="muted">Click any show to expand its poster, path, Fix Match, and Delete controls. Check “delete files” to remove video data from disk too (including archive drives).</p>
             <div class="input-action-row" style="margin-bottom: 14px;">
-              <input id="series-search" type="text" placeholder="Filter TV shows by title or genre…" />
+              <input id="series-search" type="text" placeholder="Filter by title, genre, drive, or folder path…" />
+              <select id="series-location-filter" aria-label="Filter by storage location">
+                <option value="all">All locations</option>
+                <option value="primary">Primary TV folder</option>
+                <option value="archive">Other / archive drives</option>
+              </select>
               <span id="series-count-label" class="muted" style="white-space: nowrap;"></span>
               <button id="series-health-btn" type="button" class="btn-secondary">Check Health</button>
             </div>
@@ -516,6 +544,6 @@
         <div id="modal-body"></div>
       </div>
     </div>
-    <script src="/app.js?v=20261213g"></script>
+    <script src="/app.js?v=20261213o"></script>
   </body>
 </html>

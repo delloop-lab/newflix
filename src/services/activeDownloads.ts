@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync, rmSync, statSync, unlinkSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync, unlinkSync } from 'node:fs';
+import { readdir as readdirAsync, stat as statAsync } from 'node:fs/promises';
 import path from 'node:path';
 import type { AppPaths } from '../config/loadPaths.js';
 import { getDb, logActivity } from '../db/database.js';
@@ -10,6 +11,19 @@ import { pickBestMatch, searchMovies, getTmdbConfig } from './tmdb.js';
 import { pickBestTvMatch, searchTvShows } from './tmdbTv.js';
 import { getAllocatedBytes, isEffectivelyComplete } from './sparseFile.js';
 import { getTorlnkDownloads } from './torlnk.js';
+
+/** How often the background refresher walks download folders. */
+const DOWNLOADS_REFRESH_MS = 8_000;
+/** Serve cached results to TV/admin for this long even if a refresh is overdue. */
+const DOWNLOADS_CACHE_TTL_MS = 30_000;
+let downloadsCache: { at: number; value: ActiveDownloadItem[] } | null = null;
+let downloadsInflight: Promise<ActiveDownloadItem[]> | null = null;
+let downloadsCacheTimer: NodeJS.Timeout | null = null;
+let downloadsCachePaths: AppPaths | null = null;
+
+function yieldEventLoop(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
 
 export type ActiveDownloadItem = {
   id: string;
@@ -50,24 +64,30 @@ function downloadIdFor(filePath: string): string {
   return createHash('sha1').update(filePath.toLowerCase()).digest('hex').slice(0, 12);
 }
 
-function listVideos(root: string): string[] {
-  if (!existsSync(root)) return [];
+async function listVideos(root: string): Promise<string[]> {
   const found: string[] = [];
-  const walk = (dir: string, depth: number) => {
+  let visited = 0;
+  const walk = async (dir: string, depth: number) => {
     if (depth > 5) return;
     let entries;
     try {
-      entries = readdirSync(dir, { withFileTypes: true });
+      entries = await readdirAsync(dir, { withFileTypes: true });
     } catch {
       return;
     }
     for (const entry of entries) {
       const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) walk(full, depth + 1);
-      else if (entry.isFile() && isVideoFile(full)) found.push(full);
+      if (entry.isDirectory()) {
+        await walk(full, depth + 1);
+      } else if (entry.isFile() && isVideoFile(full)) {
+        found.push(full);
+      }
+      visited += 1;
+      // Keep HTTP / Fire TV responsive while walking slow NAS folders.
+      if (visited % 25 === 0) await yieldEventLoop();
     }
   };
-  walk(root, 0);
+  await walk(root, 0);
   return found;
 }
 
@@ -316,7 +336,60 @@ function mapDownload(
   };
 }
 
+/**
+ * Instant read for Fire TV / home paths — never walks Z:\ on the request thread.
+ * Returns [] until the first background refresh completes.
+ */
+export function getCachedActiveDownloads(): ActiveDownloadItem[] {
+  return downloadsCache?.value ?? [];
+}
+
+export function startActiveDownloadsCache(paths: AppPaths): void {
+  downloadsCachePaths = paths;
+  if (downloadsCacheTimer) clearInterval(downloadsCacheTimer);
+  const tick = () => {
+    if (!downloadsCachePaths) return;
+    void refreshActiveDownloadsCache(downloadsCachePaths).catch(() => {
+      /* keep last good cache */
+    });
+  };
+  tick();
+  downloadsCacheTimer = setInterval(tick, DOWNLOADS_REFRESH_MS);
+  // Unref so this timer alone cannot keep the process alive during tests/shutdown races.
+  downloadsCacheTimer.unref?.();
+}
+
+export function stopActiveDownloadsCache(): void {
+  if (downloadsCacheTimer) clearInterval(downloadsCacheTimer);
+  downloadsCacheTimer = null;
+  downloadsCachePaths = null;
+}
+
+async function refreshActiveDownloadsCache(paths: AppPaths): Promise<ActiveDownloadItem[]> {
+  if (downloadsInflight) return downloadsInflight;
+  downloadsInflight = computeActiveDownloads(paths)
+    .then((value) => {
+      downloadsCache = { at: Date.now(), value };
+      return value;
+    })
+    .finally(() => {
+      downloadsInflight = null;
+    });
+  return downloadsInflight;
+}
+
+/**
+ * Prefer cache; only compute inline if cache is cold/expired (e.g. admin right after boot).
+ */
 export async function getActiveDownloads(paths: AppPaths): Promise<ActiveDownloadItem[]> {
+  const now = Date.now();
+  if (downloadsCache && now - downloadsCache.at < DOWNLOADS_CACHE_TTL_MS) {
+    return downloadsCache.value;
+  }
+  return refreshActiveDownloadsCache(paths);
+}
+
+async function computeActiveDownloads(paths: AppPaths): Promise<ActiveDownloadItem[]> {
   const roots = [
     ...new Set([
       ...paths.downloadWatchFolders,
@@ -332,7 +405,8 @@ export async function getActiveDownloads(paths: AppPaths): Promise<ActiveDownloa
     [];
 
   for (const root of roots) {
-    for (const filePath of listVideos(root)) {
+    const videos = await listVideos(root);
+    for (const filePath of videos) {
       const key = path.normalize(filePath).toLowerCase();
       if (seen.has(key) || knownLibrary.has(key)) continue;
       const identity = identityKeyForFile(filePath);
@@ -342,7 +416,7 @@ export async function getActiveDownloads(paths: AppPaths): Promise<ActiveDownloa
       let sizeBytes = 0;
       let mtimeMs = 0;
       try {
-        const st = statSync(filePath);
+        const st = await statAsync(filePath);
         sizeBytes = st.size;
         mtimeMs = st.mtimeMs;
       } catch {
@@ -350,7 +424,12 @@ export async function getActiveDownloads(paths: AppPaths): Promise<ActiveDownloa
       }
       if (sizeBytes <= 0) continue;
 
-      const allocatedBytes = getAllocatedBytes(filePath, sizeBytes);
+      // Reuse recent allocated bytes so we don't fsutil every poll on NAS paths.
+      const previous = sizeHistory.get(filePath);
+      const allocatedBytes =
+        previous && Date.now() - previous.seenAt < DOWNLOADS_CACHE_TTL_MS && previous.sizeBytes === sizeBytes
+          ? previous.allocatedBytes
+          : await getAllocatedBytes(filePath, sizeBytes);
       const sample = updateSample(filePath, sizeBytes, allocatedBytes, mtimeMs);
       const episode = parseEpisodeFilename(filePath);
       const movie = parseMovieFilename(filePath);
@@ -360,6 +439,7 @@ export async function getActiveDownloads(paths: AppPaths): Promise<ActiveDownloa
         title: episode ? episode.showTitle : movie.title,
         year: episode?.year ?? movie.year,
       });
+      if (pendingEnrich.length % 10 === 0) await yieldEventLoop();
     }
   }
 
@@ -651,7 +731,7 @@ export async function deleteStoppedDownload(
     if (!existsSync(dir)) continue;
     const root = findContainingDownloadRoot(dir, roots);
     if (!root || path.resolve(dir).toLowerCase() === root.toLowerCase()) continue;
-    const remainingVideos = listVideos(dir);
+    const remainingVideos = await listVideos(dir);
     if (remainingVideos.length === 0) {
       rmSync(dir, { recursive: true, force: true });
       removed.push(dir);

@@ -69,8 +69,12 @@ export class DownloadMonitor {
       depth: 4,
     });
 
-    this.watcher.on('add', (filePath) => this.onMaybeVideo(filePath, 'add'));
-    this.watcher.on('change', (filePath) => this.onMaybeVideo(filePath, 'change'));
+    this.watcher.on('add', (filePath) => {
+      void this.onMaybeVideo(filePath, 'add');
+    });
+    this.watcher.on('change', (filePath) => {
+      void this.onMaybeVideo(filePath, 'change');
+    });
     this.watcher.on('unlink', (filePath) => this.onRemoved(filePath));
     this.watcher.on('error', (error: unknown) => {
       logActivity('warn', 'downloads', 'Download folder watcher error (continuing with periodic scan)', {
@@ -81,17 +85,18 @@ export class DownloadMonitor {
     this.timer = setInterval(() => {
       this.tickCount += 1;
       if (this.tickCount % 3 === 0 && this.watchFolders.length) {
-        this.seedExistingVideos(this.watchFolders);
+        void this.seedExistingVideos(this.watchFolders);
       }
-      this.checkStability();
+      void this.checkStability();
     }, 10_000);
-    this.seedExistingVideos(folders);
+    void this.seedExistingVideos(folders);
     logActivity('info', 'downloads', 'Download monitor started', { folders, polling: true });
   }
 
   /** Track videos already present so stability/import still works after restart. */
-  private seedExistingVideos(folders: string[]): void {
-    const walk = (dir: string, depth: number) => {
+  private async seedExistingVideos(folders: string[]): Promise<void> {
+    let visited = 0;
+    const walk = async (dir: string, depth: number) => {
       if (depth > 4 || !existsSync(dir)) return;
       let entries;
       try {
@@ -101,11 +106,18 @@ export class DownloadMonitor {
       }
       for (const entry of entries) {
         const full = path.join(dir, entry.name);
-        if (entry.isDirectory()) walk(full, depth + 1);
-        else if (entry.isFile()) this.onMaybeVideo(full, 'add');
+        if (entry.isDirectory()) {
+          await walk(full, depth + 1);
+        } else if (entry.isFile()) {
+          await this.onMaybeVideo(full, 'add');
+        }
+        visited += 1;
+        if (visited % 20 === 0) {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        }
       }
     };
-    for (const folder of folders) walk(folder, 0);
+    for (const folder of folders) await walk(folder, 0);
   }
 
   stop(): void {
@@ -123,7 +135,7 @@ export class DownloadMonitor {
     return VIDEO_EXTENSIONS.has(path.extname(lower));
   }
 
-  private onMaybeVideo(filePath: string, eventType: 'add' | 'change'): void {
+  private async onMaybeVideo(filePath: string, eventType: 'add' | 'change'): Promise<void> {
     if (!this.isVideoCandidate(filePath)) return;
 
     let size = 0;
@@ -133,7 +145,7 @@ export class DownloadMonitor {
       return;
     }
 
-    const allocated = getAllocatedBytes(filePath, size);
+    const allocated = await getAllocatedBytes(filePath, size);
     const existing = this.tracked.get(filePath);
     if (!existing) {
       this.tracked.set(filePath, {
@@ -162,7 +174,7 @@ export class DownloadMonitor {
     }
   }
 
-  private checkStability(): void {
+  private async checkStability(): Promise<void> {
     for (const tracked of this.tracked.values()) {
       if (!existsSync(tracked.path)) {
         this.tracked.delete(tracked.path);
@@ -175,7 +187,7 @@ export class DownloadMonitor {
       } catch {
         continue;
       }
-      const allocated = getAllocatedBytes(tracked.path, size);
+      const allocated = await getAllocatedBytes(tracked.path, size);
 
       if (isFileActiveInTorlnk(tracked.path)) {
         tracked.stableChecks = 0;
