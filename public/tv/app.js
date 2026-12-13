@@ -1385,10 +1385,10 @@ function initHeroPreview(root) {
         video.load();
         return;
       }
-      if (info.status === 'generating' && attempt < 3) {
+      if (info.status === 'generating' && attempt < 5) {
         retryTimer = window.setTimeout(() => {
           void startLoadingWhenReady(attempt + 1);
-        }, 2200);
+        }, 2000);
       }
     } catch {
       /* never block hero UI if preview check fails or is aborted */

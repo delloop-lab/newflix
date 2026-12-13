@@ -48,25 +48,22 @@ function resolveSourceMedia(type: HeroPreviewType, id: number): { filePath: stri
       return { filePath, durationSeconds: dur };
     }
 
-    const ep = db
+    const episodes = db
       .prepare(
-        `SELECT id, runtime_minutes, duration_seconds
+        `SELECT id, runtime_minutes
          FROM episodes
          WHERE series_id = ?
-         ORDER BY season_number ASC, episode_number ASC
-         LIMIT 1`,
+         ORDER BY season_number ASC, episode_number ASC`,
       )
-      .get(id) as { id: number; runtime_minutes?: number | null; duration_seconds?: number | null } | undefined;
-    if (!ep) return null;
-    const filePath = getEpisodeFilePath(ep.id);
-    if (!filePath || !existsSync(filePath)) return null;
-    const dur =
-      ep.duration_seconds && ep.duration_seconds > 0
-        ? ep.duration_seconds
-        : ep.runtime_minutes && ep.runtime_minutes > 0
-          ? ep.runtime_minutes * 60
-          : null;
-    return { filePath, durationSeconds: dur };
+      .all(id) as Array<{ id: number; runtime_minutes?: number | null }>;
+    for (const ep of episodes) {
+      const filePath = getEpisodeFilePath(ep.id);
+      if (!filePath || !existsSync(filePath)) continue;
+      const dur =
+        ep.runtime_minutes && ep.runtime_minutes > 0 ? ep.runtime_minutes * 60 : null;
+      return { filePath, durationSeconds: dur };
+    }
+    return null;
   } catch {
     return null;
   }

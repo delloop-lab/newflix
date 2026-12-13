@@ -383,8 +383,8 @@ body.firetv .topnav-right [data-tooltip]::after {
 }
 
 .genre-select.is-filtered {
-  border-color: rgba(229, 9, 20, 0.72);
-  background-color: rgba(229, 9, 20, 0.22);
+  border-color: rgba(248, 138, 104, 0.72);
+  background-color: rgba(253, 85, 118, 0.18);
 }
 
 .genre-menu-backdrop {
@@ -823,10 +823,26 @@ body.firetv .genre-option {
   padding: 6px 12px;
   font-size: 0.74rem;
   font-weight: 600;
-  background-color: rgba(255, 255, 255, 0.06);
+  background-color: rgba(15, 19, 28, 0.54);
   border-color: rgba(255, 255, 255, 0.13);
-  color: rgba(241, 245, 249, 0.86);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 3px 10px rgba(0, 0, 0, 0.28);
+  color: rgba(241, 245, 249, 0.88);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.11), 0 3px 10px rgba(0, 0, 0, 0.3);
+}
+
+.hero-actions .btn-secondary:hover:not(:disabled),
+.hero-actions .btn-secondary:focus,
+.hero-actions .btn-secondary:focus-visible {
+  background-color: var(--glass-bg-hover);
+  border-color: var(--glass-border-hover);
+  box-shadow: var(--glass-shadow-hover);
+  color: #ffffff;
+}
+
+.hero-actions .btn-secondary:focus,
+.hero-actions .btn-secondary:focus-visible {
+  background-color: var(--glass-bg-focus);
+  border-color: var(--glass-border-focus);
+  box-shadow: var(--glass-shadow-focus);
 }
 
 .hero-actions .btn-secondary svg {
@@ -871,8 +887,8 @@ body.firetv .genre-option {
   width: 5px;
   height: 5px;
   border-radius: 999px;
-  background: var(--accent);
-  opacity: 0.9;
+  background: #f87b68;
+  opacity: 0.88;
   flex: 0 0 auto;
 }
 
@@ -1045,17 +1061,24 @@ body.firetv .genre-option {
   left: 10px;
   top: 10px;
   z-index: 2;
-  padding: 2px 7px;
-  border-radius: 5px;
-  background: rgba(155, 18, 28, 0.84);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  color: rgba(255, 255, 255, 0.94);
-  font-size: 0.56rem;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: rgba(10, 14, 20, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: rgba(248, 250, 252, 0.94);
+  font-size: 0.58rem;
   font-weight: 700;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   white-space: nowrap;
   backdrop-filter: blur(6px);
+  transition: border-color 0.16s ease, color 0.16s ease;
+}
+
+.billboard:hover .billboard-badge,
+.billboard:focus .billboard-badge {
+  border-color: rgba(248, 138, 104, 0.65);
+  color: #ffffff;
 }
 
 .billboard-watched {
@@ -1135,17 +1158,24 @@ body.firetv .genre-option {
   left: 8px;
   top: 8px;
   z-index: 2;
-  padding: 2px 7px;
-  border-radius: 5px;
-  background: rgba(155, 18, 28, 0.84);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  color: rgba(255, 255, 255, 0.95);
-  font-size: 0.56rem;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: rgba(10, 14, 20, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: rgba(248, 250, 252, 0.94);
+  font-size: 0.58rem;
   font-weight: 700;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   backdrop-filter: blur(6px);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  transition: border-color 0.16s ease, color 0.16s ease;
+}
+
+.poster:hover .poster-new-badge,
+.poster:focus .poster-new-badge {
+  border-color: rgba(248, 138, 104, 0.65);
+  color: #ffffff;
 }
 
 .poster-watched-badge {
@@ -1370,7 +1400,7 @@ body.firetv .genre-option {
 .detail-poster-progress-fill {
   height: 100%;
   border-radius: 999px;
-  background: #e50914;
+  background: var(--brand-gradient, linear-gradient(90deg, #fd5576, #f2a35e));
 }
 
 .detail-main {
@@ -1479,9 +1509,25 @@ body.firetv .genre-option {
 }
 
 .detail-actions .btn-secondary {
-  background-color: rgba(255, 255, 255, 0.06);
+  background-color: rgba(15, 19, 28, 0.54);
   border-color: rgba(255, 255, 255, 0.13);
   color: rgba(241, 245, 249, 0.88);
+}
+
+.detail-actions .btn-secondary:hover:not(:disabled),
+.detail-actions .btn-secondary:focus,
+.detail-actions .btn-secondary:focus-visible {
+  background-color: var(--glass-bg-hover);
+  border-color: var(--glass-border-hover);
+  box-shadow: var(--glass-shadow-hover);
+  color: #ffffff;
+}
+
+.detail-actions .btn-secondary:focus,
+.detail-actions .btn-secondary:focus-visible {
+  background-color: var(--glass-bg-focus);
+  border-color: var(--glass-border-focus);
+  box-shadow: var(--glass-shadow-focus);
 }
 
 /* Balanced 2-column metadata panels: Credits & Cast (left) + Release & Technical Specs (right) */
@@ -1808,16 +1854,17 @@ html.firetv .detail-badge {
 
 .category-pill:hover,
 .category-pill:focus {
-  background: rgba(255, 255, 255, 0.16);
-  border-color: rgba(255, 255, 255, 0.34);
+  background: rgba(253, 85, 118, 0.14);
+  border-color: rgba(248, 138, 104, 0.62);
   color: #ffffff;
-  transform: scale(1.08);
+  transform: scale(1.06);
 }
 
 .category-pill.is-active {
-  background: rgba(255, 255, 255, 0.9);
-  border-color: #ffffff;
-  color: #0b0f17;
+  background: var(--brand-gradient, linear-gradient(135deg, #fd5576 0%, #f87b68 52%, #f2a35e 100%));
+  border-color: rgba(255, 214, 188, 0.65);
+  color: #120b0e;
+  font-weight: 700;
 }
 
 .category-count {
@@ -2101,16 +2148,16 @@ html.firetv .detail-badge {
 
 .nf-facet-pill:hover,
 .nf-facet-pill:focus {
-  background: rgba(255, 255, 255, 0.16);
-  border-color: rgba(255, 255, 255, 0.34);
+  background: rgba(253, 85, 118, 0.14);
+  border-color: rgba(248, 138, 104, 0.62);
   color: #ffffff;
   transform: scale(1.06);
 }
 
 .nf-facet-pill.is-active {
-  background: rgba(229, 9, 20, 0.88);
-  border-color: rgba(248, 113, 113, 0.6);
-  color: #ffffff;
+  background: rgba(253, 85, 118, 0.22);
+  border-color: rgba(248, 152, 112, 0.78);
+  color: #fff4ef;
 }
 
 .nf-facet-pill.is-active .nf-facet-count {
@@ -2665,8 +2712,9 @@ html.firetv .profile-nav-chip {
   display: inline-block;
   padding: 3px 8px;
   border-radius: 4px;
-  background: rgba(229, 9, 20, 0.88);
-  color: #ffffff;
+  background: rgba(253, 85, 118, 0.18);
+  border: 1px solid rgba(248, 138, 104, 0.5);
+  color: #ffd8c4;
   font-size: 0.66rem;
   font-weight: 800;
   letter-spacing: 0.05em;
@@ -2930,12 +2978,15 @@ html.firetv .trailer-shell.is-fullscreen .trailer-modal-info {
   width: 48px;
   height: 48px;
   border-radius: 999px;
-  background: rgba(229, 9, 20, 0.9);
-  color: #ffffff;
+  background: rgba(12, 16, 24, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: rgba(248, 250, 252, 0.92);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   display: grid;
   place-items: center;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5);
-  transition: transform 0.16s ease, background 0.16s ease;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  transition: transform 0.16s ease, background 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
 }
 
 .trailer-card-play svg {
@@ -2987,14 +3038,17 @@ html.firetv .trailer-shell.is-fullscreen .trailer-modal-info {
 .trailer-card:hover .trailer-card-frame,
 .trailer-card:focus .trailer-card-frame {
   transform: scale(1.04);
-  border-color: var(--focus);
-  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.55);
+  border-color: rgba(248, 138, 104, 0.72);
+  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.55), 0 0 18px rgba(248, 123, 104, 0.2);
 }
 
 .trailer-card:hover .trailer-card-play,
 .trailer-card:focus .trailer-card-play {
   transform: translate(-50%, -50%) scale(1.1);
-  background: #e50914;
+  background: var(--brand-gradient, linear-gradient(135deg, #fd5576 0%, #f87b68 52%, #f2a35e 100%));
+  border-color: rgba(255, 224, 204, 0.8);
+  color: #120b0e;
+  box-shadow: 0 8px 22px rgba(248, 123, 104, 0.42);
 }
 
 html.firetv .rail.rail-trailers {
@@ -3233,7 +3287,7 @@ html.firetv .nav-download-dot {
 .pick-card-art-fallback {
   width: 100%;
   height: 100%;
-  background: radial-gradient(circle at 30% 30%, rgba(229, 9, 20, 0.25), rgba(16, 21, 31, 0.95));
+  background: radial-gradient(circle at 30% 30%, rgba(248, 123, 104, 0.22), rgba(16, 21, 31, 0.95));
 }
 
 .pick-card-shade {
@@ -3333,8 +3387,8 @@ html.firetv .nav-download-dot {
   gap: 8px;
   padding: 6px 13px;
   border-radius: 999px;
-  background: rgba(229, 9, 20, 0.16);
-  border: 1px solid rgba(229, 9, 20, 0.42);
+  background: rgba(253, 85, 118, 0.14);
+  border: 1px solid rgba(248, 138, 104, 0.44);
   color: #f8fafc;
   font-size: 0.76rem;
   font-weight: 600;
@@ -3343,7 +3397,7 @@ html.firetv .nav-download-dot {
 .nf-collection-chip svg {
   width: 14px;
   height: 14px;
-  color: #f87171;
+  color: #f89870;
 }
 
 .detail-collection-row {
@@ -3351,8 +3405,8 @@ html.firetv .nav-download-dot {
 }
 
 .poster.is-current-collection .poster-frame {
-  border-color: rgba(229, 9, 20, 0.85);
-  box-shadow: 0 0 0 2px rgba(229, 9, 20, 0.35);
+  border-color: rgba(248, 138, 104, 0.85);
+  box-shadow: 0 0 0 2px rgba(248, 123, 104, 0.32);
 }
 
 .poster-viewing-badge {
@@ -3362,10 +3416,10 @@ html.firetv .nav-download-dot {
   z-index: 3;
   padding: 2px 7px;
   border-radius: 5px;
-  background: rgba(229, 9, 20, 0.9);
-  color: #ffffff;
+  background: var(--brand-gradient, linear-gradient(135deg, #fd5576 0%, #f2a35e 100%));
+  color: #120b0e;
   font-size: 0.56rem;
-  font-weight: 700;
+  font-weight: 800;
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
@@ -3423,17 +3477,17 @@ html.firetv .nav-download-dot {
 
 .rating-pill:hover,
 .rating-pill:focus {
-  background: rgba(255, 255, 255, 0.16);
-  border-color: rgba(255, 255, 255, 0.42);
+  background: rgba(253, 85, 118, 0.14);
+  border-color: rgba(248, 138, 104, 0.62);
   color: #ffffff;
   transform: scale(1.06);
 }
 
 .rating-pill.is-active {
-  background: #e50914;
-  border-color: #ff4757;
-  color: #ffffff;
-  box-shadow: 0 6px 18px rgba(229, 9, 20, 0.35);
+  background: rgba(253, 85, 118, 0.22);
+  border-color: rgba(248, 152, 112, 0.82);
+  color: #fff4ef;
+  box-shadow: 0 6px 18px rgba(248, 123, 104, 0.26);
 }
 
 /* End-of-Video Overlay (Rate This Title + Up Next) */
@@ -3552,21 +3606,21 @@ html.firetv .nav-download-dot {
 
 .end-rate-btn:hover,
 .end-rate-btn:focus {
-  background: rgba(255, 255, 255, 0.15);
-  border-color: rgba(255, 255, 255, 0.45);
+  background: rgba(253, 85, 118, 0.14);
+  border-color: rgba(248, 138, 104, 0.62);
   transform: scale(1.05);
 }
 
 .end-rate-btn.is-active {
-  background: rgba(229, 9, 20, 0.22);
-  border-color: #e50914;
-  box-shadow: 0 10px 28px rgba(229, 9, 20, 0.32);
+  background: rgba(253, 85, 118, 0.18);
+  border-color: rgba(248, 152, 112, 0.82);
+  box-shadow: 0 10px 28px rgba(248, 123, 104, 0.26);
 }
 
 .end-rate-btn.is-active .end-rate-icon {
-  background: #e50914;
-  border-color: #ff6b78;
-  color: #ffffff;
+  background: var(--brand-gradient, linear-gradient(135deg, #fd5576 0%, #f2a35e 100%));
+  border-color: rgba(255, 224, 204, 0.8);
+  color: #120b0e;
 }
 
 .player-end-upnext {

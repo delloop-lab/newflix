@@ -4,23 +4,40 @@
    ========================================================================== */
 
 :root {
-  --glass-bg: rgba(255, 255, 255, 0.08);
-  --glass-bg-scrim: linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(11, 15, 23, 0.26) 100%);
-  --glass-bg-hover: rgba(255, 255, 255, 0.16);
-  --glass-bg-focus: rgba(255, 255, 255, 0.24);
-  --glass-border: rgba(255, 255, 255, 0.16);
-  --glass-border-hover: rgba(255, 255, 255, 0.35);
-  --glass-text: #f8fafc;
-  --glass-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 4px 14px rgba(0, 0, 0, 0.35);
-  --glass-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 8px 20px rgba(0, 0, 0, 0.44);
-  --glass-shadow-focus: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 10px 26px rgba(0, 0, 0, 0.52), 0 0 18px rgba(255, 255, 255, 0.22);
+  /* PicSee "see" brand palette: warm coral-pink (#FD5576) -> coral-orange (#F87B68) -> golden-orange (#F2A35E) */
+  --brand-coral: #fd5576;
+  --brand-mid: #f87b68;
+  --brand-orange: #f2a35e;
+  --brand-gradient: linear-gradient(135deg, #fd5576 0%, #f87b68 52%, #f2a35e 100%);
+  --brand-gradient-hover: linear-gradient(135deg, #ff6987 0%, #fa8b77 52%, #f7b374 100%);
+  --brand-tint: rgba(253, 85, 118, 0.14);
+  --brand-tint-focus: rgba(248, 123, 104, 0.22);
+  --brand-border: rgba(248, 138, 104, 0.56);
+  --brand-border-focus: rgba(248, 152, 112, 0.82);
+  --brand-glow: rgba(248, 123, 104, 0.34);
+  --brand-glow-strong: rgba(248, 123, 104, 0.46);
 
-  --glass-primary-bg: rgba(255, 255, 255, 0.88);
-  --glass-primary-bg-hover: rgba(255, 255, 255, 0.98);
-  --glass-primary-border: rgba(255, 255, 255, 0.65);
-  --glass-primary-text: #0b0f17;
-  --glass-primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 4px 16px rgba(0, 0, 0, 0.36);
-  --glass-primary-shadow-hover: inset 0 1px 0 #ffffff, 0 0 22px rgba(255, 255, 255, 0.42), 0 8px 22px rgba(0, 0, 0, 0.44);
+  /* Calm dark translucent secondary glass controls */
+  --glass-bg: rgba(15, 19, 28, 0.56);
+  --glass-bg-scrim: linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0%, rgba(10, 13, 20, 0.32) 100%);
+  --glass-bg-hover: rgba(253, 85, 118, 0.14);
+  --glass-bg-focus: rgba(248, 123, 104, 0.22);
+  --glass-border: rgba(255, 255, 255, 0.14);
+  --glass-border-hover: rgba(248, 138, 104, 0.58);
+  --glass-border-focus: rgba(248, 152, 112, 0.84);
+  --glass-text: #eef2f7;
+  --glass-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 4px 14px rgba(0, 0, 0, 0.34);
+  --glass-shadow-hover: inset 0 1px 0 rgba(255, 214, 194, 0.22), 0 8px 20px rgba(0, 0, 0, 0.44), 0 0 16px rgba(248, 123, 104, 0.22);
+  --glass-shadow-focus: inset 0 1px 0 rgba(255, 220, 202, 0.3), 0 10px 26px rgba(0, 0, 0, 0.5), 0 0 20px rgba(248, 123, 104, 0.32);
+
+  /* Primary CTA: warm coral-to-orange brand gradient with crisp dark ink (>7:1 WCAG AA/AAA contrast) */
+  --glass-primary-bg: #f87b68;
+  --glass-primary-bg-hover: #fa8b77;
+  --glass-primary-border: rgba(255, 214, 188, 0.58);
+  --glass-primary-border-hover: rgba(255, 232, 214, 0.88);
+  --glass-primary-text: #120b0e;
+  --glass-primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42), 0 6px 18px rgba(248, 123, 104, 0.28), 0 3px 10px rgba(0, 0, 0, 0.36);
+  --glass-primary-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 0.58), 0 8px 24px rgba(248, 123, 104, 0.44), 0 6px 18px rgba(0, 0, 0, 0.42);
 
   --glass-danger-bg: rgba(229, 9, 20, 0.14);
   --glass-danger-bg-hover: rgba(229, 9, 20, 0.28);
@@ -111,13 +128,13 @@
   color: #ffffff;
 }
 
-/* 2. Primary / Active Glass Button (Play, Pause, primary submit actions) */
+/* 2. Primary / Active Glass Button (Play, Resume, primary submit actions) */
 .glass-btn--primary,
 .btn-primary,
 .card button[type="submit"],
 .modal-card button[type="submit"] {
   background-color: var(--glass-primary-bg);
-  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.35) 0%, rgba(255, 255, 255, 0) 100%);
+  background-image: var(--brand-gradient);
   border-color: var(--glass-primary-border);
   box-shadow: var(--glass-primary-shadow);
   color: var(--glass-primary-text);
@@ -130,10 +147,11 @@
 .card button[type="submit"]:hover:not(:disabled),
 .modal-card button[type="submit"]:hover:not(:disabled) {
   background-color: var(--glass-primary-bg-hover);
-  border-color: rgba(255, 255, 255, 0.95);
+  background-image: var(--brand-gradient-hover);
+  border-color: var(--glass-primary-border-hover);
   box-shadow: var(--glass-primary-shadow-hover);
   transform: translateY(-1px) scale(1.04);
-  color: #0b0f17;
+  color: var(--glass-primary-text);
 }
 
 /* 3. Danger Glass Button (Delete / Remove destructive actions) */
@@ -185,7 +203,7 @@
   outline: none;
   z-index: 2;
   background-color: var(--glass-bg-focus);
-  border-color: rgba(255, 255, 255, 0.42);
+  border-color: var(--glass-border-focus);
   box-shadow: var(--glass-shadow-focus);
   color: #ffffff;
   transform: scale(1.1);
@@ -201,10 +219,11 @@
 .modal-card button[type="submit"]:focus-visible {
   outline: none;
   z-index: 2;
-  background-color: #ffffff;
-  border-color: #ffffff;
+  background-color: var(--glass-primary-bg-hover);
+  background-image: var(--brand-gradient-hover);
+  border-color: var(--glass-primary-border-hover);
   box-shadow: var(--glass-primary-shadow-hover);
-  color: #0b0f17;
+  color: var(--glass-primary-text);
   transform: scale(1.1);
 }
 
@@ -226,7 +245,7 @@
   outline: none;
   z-index: 2;
   background-color: var(--glass-bg-focus);
-  border-color: rgba(255, 255, 255, 0.42);
+  border-color: var(--glass-border-focus);
   box-shadow: var(--glass-shadow-focus);
   color: #ffffff;
   transform: scale(1.18);
@@ -313,8 +332,8 @@
 .player-chrome #player-back:focus,
 .player-chrome .player-cc:hover:not(:disabled),
 .player-chrome .player-cc:focus {
-  background-color: rgba(255, 255, 255, 0.24);
-  border-color: rgba(255, 255, 255, 0.48);
+  background-color: rgba(248, 123, 104, 0.22);
+  border-color: rgba(248, 152, 112, 0.78);
 }
 
 .player-chrome #player-back,

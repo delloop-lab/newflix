@@ -952,7 +952,16 @@ async function main(): Promise<void> {
       return { ok: true, ...setMediaRating('movie', id, valid, pid) };
     },
   );
-  app.get('/api/tv/series', async () => getTvSeriesList(paths));
+  app.get('/api/tv/series', async () => {
+    const data = await getTvSeriesList(paths);
+    const featured =
+      (data.items || []).find((item) => Boolean(item.backdropUrl) && Number(item.id) > 0) ||
+      (data.items || []).find((item) => Number(item.id) > 0);
+    if (featured) {
+      prewarmHeroPreview(paths, 'series', featured.id);
+    }
+    return data;
+  });
   app.get<{ Params: { id: string } }>('/api/tv/series/:id', async (request, reply) => {
     const series = getTvSeries(Number(request.params.id), reqProfileId(request));
     if (!series) return reply.code(404).send({ error: 'Series not found' });
