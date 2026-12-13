@@ -7,8 +7,8 @@ import os from 'node:os';
 const execFileAsync = promisify(execFile);
 
 /**
- * Windows mapped SMB drives (Z:\, W:\) can wedge Node forever on existsSync /
- * readdirSync / even fs.promises — a single stuck call freezes admin + Fire TV.
+ * Sync calls (existsSync / readdirSync / copyFileSync) on a slow or stalled mapped
+ * SMB drive (Z:\, W:\) block the main thread — admin and Fire TV stop responding.
  *
  * Rules:
  * - Never touch remote paths with sync fs on the HTTP thread.
@@ -46,14 +46,13 @@ export async function probePathReachable(targetPath: string, timeoutMs = 2500): 
     }
   }
 
-  if (process.platform !== 'win32') return true;
-
   try {
-    // `dir /b` forces a real directory listing through cmd; timeout kills the child.
-    await execFileAsync('cmd.exe', ['/d', '/s', '/c', `dir /b "${targetPath}" >nul 2>&1`], {
-      windowsHide: true,
-      timeout: timeoutMs,
-    });
+    // A real directory listing in a throwaway Node process; the timeout kills it if SMB hangs.
+    await execFileAsync(
+      process.execPath,
+      ['-e', 'require("node:fs").readdirSync(process.argv[1])', targetPath],
+      { windowsHide: true, timeout: timeoutMs },
+    );
     return true;
   } catch {
     return false;

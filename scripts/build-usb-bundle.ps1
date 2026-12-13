@@ -207,6 +207,8 @@ cd /d "%~dp0"
 title Newflix Media Manager
 set "PATH=%~dp0tools\node;%~dp0tools\ffmpeg;%~dp0tools\platform-tools;%PATH%"
 set "NEWFLIX_SUPERVISED=1"
+rem Extra libuv threads so slow NAS reads/copies never starve web requests.
+set "UV_THREADPOOL_SIZE=16"
 
 echo ============================================
 echo   Newflix Media Manager
@@ -248,8 +250,15 @@ if "%EXITCODE%"=="42" (
   timeout /t 2 /nobreak >nul
   goto loop
 )
+if not "%EXITCODE%"=="0" (
+  echo.
+  echo Newflix stopped unexpectedly (exit code %EXITCODE%^). Restarting in 5 seconds...
+  echo Close this window to stop Newflix.
+  timeout /t 5 /nobreak >nul
+  goto loop
+)
 echo.
-echo Newflix server stopped (exit code %EXITCODE%).
+echo Newflix server stopped.
 pause
 '@
 Set-Content -Path (Join-Path $AppDest "START-NEWFLIX.bat") -Value $startBat -Encoding ASCII

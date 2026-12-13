@@ -71,7 +71,8 @@ import {
   startActiveDownloadsCache,
   stopActiveDownloadsCache,
 } from './services/activeDownloads.js';
-import { isLikelyRemotePath, probePathReachable, waitForRemotePath } from './services/nasGuard.js';import {
+import { isLikelyRemotePath, probePathReachable, waitForRemotePath } from './services/nasGuard.js';
+import {
   browseWindowsFolder,
   deleteFireTvDevice,
   getAdbInfo,
@@ -928,7 +929,7 @@ async function main(): Promise<void> {
     const movie = getTvMovie(movieId, reqProfileId(request));
     if (!movie) return reply.code(404).send({ error: 'Movie not found' });
     const filePath = getMovieFilePath(movieId);
-    const mediaInfo = filePath ? probeDetailedMediaInfo(filePath) : null;
+    const mediaInfo = filePath ? await probeDetailedMediaInfo(filePath) : null;
     let extra = null;
     if (movie.tmdbId) {
       extra = await Promise.race([
@@ -1143,6 +1144,7 @@ async function main(): Promise<void> {
 
   // Listen first so health/admin/TV never wait on NAS download scans at boot.
   await app.listen({ port: PORT, host: HOST });
+  startEventLoopStallMonitor();
 
   // Torlnk stages on local SSD — safe to start without touching Z:\.
   setTimeout(() => {
@@ -1216,6 +1218,36 @@ async function main(): Promise<void> {
   console.log('Auto-organise: ON after NAS probe (stable downloads → movies/tv library)');
   console.log('');
 }
+
+/**
+ * Any synchronous NAS/ffmpeg call on the main thread freezes admin + Fire TV.
+ * Log stalls so the next one shows up in Activity instead of looking like a crash.
+ */
+function startEventLoopStallMonitor(): void {
+  const intervalMs = 1000;
+  const stallThresholdMs = 2000;
+  let expected = Date.now() + intervalMs;
+  const timer = setInterval(() => {
+    const now = Date.now();
+    const lagMs = now - expected;
+    expected = now + intervalMs;
+    if (lagMs < stallThresholdMs) return;
+    const seconds = (lagMs / 1000).toFixed(1);
+    console.warn(`[stall] Event loop was blocked for ${seconds}s`);
+    try {
+      logActivity('warn', 'system', `Server was unresponsive for ${seconds}s (blocking work on main thread)`, {
+        lagMs,
+      });
+    } catch {
+      /* DB unavailable */
+    }
+  }, intervalMs);
+  timer.unref();
+}
+
+process.on('unhandledRejection', (reason) => {
+  console.error('[unhandledRejection]', reason);
+});
 
 main().catch((error: unknown) => {
   console.error('Failed to start PicSee Media Manager');

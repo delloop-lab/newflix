@@ -1,7 +1,41 @@
-import { existsSync, mkdirSync, statSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { mkdir, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
-import { logActivity } from '../db/database.js';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
+
+/*
+ * ffprobe/ffmpeg read media straight off the NAS. They must always run as async
+ * child processes with a timeout — a sync spawn blocks every HTTP request
+ * (admin + Fire TV) until the probe finishes.
+ */
+async function runTool(
+  command: 'ffprobe' | 'ffmpeg',
+  args: string[],
+  timeoutMs: number,
+): Promise<string | null> {
+  try {
+    const { stdout } = await execFileAsync(command, args, {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: timeoutMs,
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    return stdout;
+  } catch {
+    return null;
+  }
+}
+
+async function fileMtimeMs(filePath: string): Promise<number | null> {
+  try {
+    return (await stat(filePath)).mtimeMs;
+  } catch {
+    return null;
+  }
+}
 
 const BROWSER_AUDIO = new Set(['aac', 'mp3', 'opus', 'vorbis', 'flac']);
 const BROWSER_VIDEO = new Set(['h264', 'avc1', 'vp8', 'vp9', 'av1']);
@@ -31,34 +65,26 @@ export type DetailedMediaInfo = {
 };
 
 const streamProbeCache = new Map<string, { mtimeMs: number; probe: StreamProbe }>();
+const streamProbeInFlight = new Map<string, Promise<StreamProbe>>();
+const EMPTY_PROBE: StreamProbe = { videoCodec: null, audioCodec: null, hasSubtitles: false, durationSeconds: null };
 
-function runFfprobeJson(filePath: string): Record<string, unknown> | null {
-  const result = spawnSync(
+export async function probeMediaFile(filePath: string): Promise<StreamProbe> {
+  const mtimeMs = await fileMtimeMs(filePath);
+  if (mtimeMs == null) return EMPTY_PROBE;
+  const cached = streamProbeCache.get(filePath);
+  if (cached && cached.mtimeMs === mtimeMs) return cached.probe;
+
+  const stdout = await runTool(
     'ffprobe',
     ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name:format=duration', '-of', 'json', filePath],
-    { encoding: 'utf8', windowsHide: true, timeout: 8000 },
+    8000,
   );
-  if (result.status !== 0 || !result.stdout) return null;
+  let json: Record<string, unknown> | null = null;
   try {
-    return JSON.parse(result.stdout) as Record<string, unknown>;
+    json = stdout ? (JSON.parse(stdout) as Record<string, unknown>) : null;
   } catch {
-    return null;
+    json = null;
   }
-}
-
-export function probeMediaFile(filePath: string): StreamProbe {
-  let mtimeMs = 0;
-  try {
-    mtimeMs = statSync(filePath).mtimeMs;
-    const cached = streamProbeCache.get(filePath);
-    if (cached && cached.mtimeMs === mtimeMs) {
-      return cached.probe;
-    }
-  } catch {
-    return { videoCodec: null, audioCodec: null, hasSubtitles: false, durationSeconds: null };
-  }
-
-  const json = runFfprobeJson(filePath);
   const streams = (json?.streams as Array<{ codec_type?: string; codec_name?: string }> | undefined) || [];
   const video = streams.find((stream) => stream.codec_type === 'video');
   const audio = streams.find((stream) => stream.codec_type === 'audio');
@@ -70,10 +96,20 @@ export function probeMediaFile(filePath: string): StreamProbe {
     hasSubtitles,
     durationSeconds: durationRaw ? Number(durationRaw) : null,
   };
-  if (mtimeMs > 0) {
-    streamProbeCache.set(filePath, { mtimeMs, probe });
-  }
+  if (json) streamProbeCache.set(filePath, { mtimeMs, probe });
   return probe;
+}
+
+/**
+ * Instant, filesystem-free lookup for request handlers. Returns the last probe
+ * (if any) and refreshes it in the background so the next request is accurate.
+ */
+export function getCachedStreamProbe(filePath: string): StreamProbe | null {
+  if (!streamProbeInFlight.has(filePath)) {
+    const task = probeMediaFile(filePath).finally(() => streamProbeInFlight.delete(filePath));
+    streamProbeInFlight.set(filePath, task);
+  }
+  return streamProbeCache.get(filePath)?.probe ?? null;
 }
 
 export function isBrowserPlayableCodecs(probe: StreamProbe): boolean {
@@ -163,20 +199,16 @@ function friendlyLang(raw?: string): string | null {
   return LANG_NAMES[code] || code.toUpperCase();
 }
 
-export function probeDetailedMediaInfo(filePath: string): DetailedMediaInfo | null {
-  if (!filePath || !existsSync(filePath)) return null;
-  let mtimeMs = 0;
-  try {
-    mtimeMs = statSync(filePath).mtimeMs;
-  } catch {
-    return null;
-  }
+export async function probeDetailedMediaInfo(filePath: string): Promise<DetailedMediaInfo | null> {
+  if (!filePath) return null;
+  const mtimeMs = await fileMtimeMs(filePath);
+  if (mtimeMs == null) return null;
   const cached = detailedProbeCache.get(filePath);
   if (cached && cached.mtimeMs === mtimeMs) {
     return cached.info;
   }
 
-  const result = spawnSync(
+  const stdout = await runTool(
     'ffprobe',
     [
       '-v', 'error',
@@ -185,12 +217,12 @@ export function probeDetailedMediaInfo(filePath: string): DetailedMediaInfo | nu
       '-of', 'json',
       filePath,
     ],
-    { encoding: 'utf8', windowsHide: true, timeout: 2500 },
+    2500,
   );
-  if (result.status !== 0 || !result.stdout) return null;
+  if (!stdout) return null;
 
   try {
-    const parsed = JSON.parse(result.stdout) as {
+    const parsed = JSON.parse(stdout) as {
       streams?: Array<{
         codec_type?: string;
         codec_name?: string;
@@ -257,77 +289,12 @@ export function resolvePlayablePath(filePath: string): string {
   return filePath;
 }
 
-/**
- * Remux/copy video and convert audio to AAC for Chrome/Silk preview.
- * Returns sidecar path on success, null on failure.
- */
-export function ensureBrowserRemux(filePath: string): string | null {
-  if (!existsSync(filePath)) return null;
-  const sidecar = browserSidecarPath(filePath);
-  if (existsSync(sidecar)) {
-    const probe = probeMediaFile(sidecar);
-    if (isBrowserPlayableCodecs(probe)) return sidecar;
-  }
-
-  const probe = probeMediaFile(filePath);
-  // If codecs are already Chrome-safe, keep the original (even inside MKV).
-  if (isBrowserPlayableCodecs(probe)) {
-    return filePath;
-  }
-
-  mkdirSync(path.dirname(sidecar), { recursive: true });
-  const args = [
-    '-y',
-    '-err_detect',
-    'ignore_err',
-    '-i',
-    filePath,
-    '-map',
-    '0:v:0',
-    '-map',
-    '0:a:0?',
-    '-c:v',
-    'copy',
-    '-c:a',
-    'aac',
-    '-b:a',
-    '192k',
-    '-ac',
-    '2',
-    '-movflags',
-    '+faststart',
-    sidecar,
-  ];
-
-  const result = spawnSync('ffmpeg', args, { encoding: 'utf8', windowsHide: true });
-  if (result.status !== 0 || !existsSync(sidecar)) {
-    logActivity('warn', 'media', 'Browser remux failed', {
-      filePath,
-      status: result.status,
-      stderr: (result.stderr || '').slice(-500),
-    });
-    return null;
-  }
-
-  const outProbe = probeMediaFile(sidecar);
-  if (!isBrowserPlayableCodecs(outProbe)) {
-    logActivity('warn', 'media', 'Browser remux produced incompatible codecs', {
-      filePath,
-      outProbe,
-    });
-    return null;
-  }
-
-  logActivity('info', 'media', 'Created browser remux', { filePath, sidecar });
-  return sidecar;
-}
-
 /** Extract the first English (or first) text subtitle stream to an SRT file. */
-export function extractEmbeddedSubtitleSrt(videoPath: string, outputSrt: string): boolean {
-  if (!existsSync(videoPath)) return false;
-  mkdirSync(path.dirname(outputSrt), { recursive: true });
+export async function extractEmbeddedSubtitleSrt(videoPath: string, outputSrt: string): Promise<boolean> {
+  if ((await fileMtimeMs(videoPath)) == null) return false;
+  await mkdir(path.dirname(outputSrt), { recursive: true });
 
-  const probe = spawnSync(
+  const probeOut = await runTool(
     'ffprobe',
     [
       '-v',
@@ -340,13 +307,13 @@ export function extractEmbeddedSubtitleSrt(videoPath: string, outputSrt: string)
       'json',
       videoPath,
     ],
-    { encoding: 'utf8', windowsHide: true },
+    15_000,
   );
-  if (probe.status !== 0 || !probe.stdout) return false;
+  if (!probeOut) return false;
 
   let streams: Array<{ index?: number; tags?: { language?: string } }> = [];
   try {
-    streams = ((JSON.parse(probe.stdout) as { streams?: typeof streams }).streams || []);
+    streams = ((JSON.parse(probeOut) as { streams?: typeof streams }).streams || []);
   } catch {
     return false;
   }
@@ -357,11 +324,11 @@ export function extractEmbeddedSubtitleSrt(videoPath: string, outputSrt: string)
   const streamIndex = chosen.index;
   if (streamIndex == null) return false;
 
-  // Map by absolute stream index: 0:N
-  const result = spawnSync(
+  // Map by absolute stream index: 0:N. Subtitle extraction reads the whole file, so allow time.
+  const result = await runTool(
     'ffmpeg',
-    ['-y', '-i', videoPath, '-map', `0:${streamIndex}`, '-c:s', 'srt', outputSrt],
-    { encoding: 'utf8', windowsHide: true },
+    ['-y', '-v', 'error', '-i', videoPath, '-map', `0:${streamIndex}`, '-c:s', 'srt', outputSrt],
+    180_000,
   );
-  return result.status === 0 && existsSync(outputSrt);
+  return result !== null && (await fileMtimeMs(outputSrt)) != null;
 }

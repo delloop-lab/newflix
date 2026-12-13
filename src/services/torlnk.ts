@@ -1,16 +1,21 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import {
-  copyFileSync,
   existsSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
+import {
+  access,
+  copyFile,
+  mkdir,
+  readdir,
+  rename,
+  rm,
+  stat,
+  unlink,
+} from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -763,28 +768,43 @@ export function stopManagedTorlnkServe(): void {
   managedStagingDir = null;
 }
 
-/**
- * Safe cross-drive file move: tries atomic renameSync first (same drive),
- * then falls back to copying to `<dest>.picsee-part` + atomic rename + unlink
- * so DownloadMonitor never touches a half-copied file on SMB/NAS drives.
+/*
+ * Staging -> NAS moves copy multi-GB files across SMB. Every filesystem call here
+ * must be async (libuv threadpool) — a single sync copy freezes the whole server
+ * for minutes, which is what made admin and Fire TV look "crashed".
  */
-function uniqueDestPath(destDir: string, baseName: string): string {
+async function pathExists(target: string): Promise<boolean> {
+  try {
+    await access(target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function uniqueDestPath(destDir: string, baseName: string): Promise<string> {
   const candidate = path.join(destDir, baseName);
-  if (!existsSync(candidate)) return candidate;
+  if (!(await pathExists(candidate))) return candidate;
   const ext = path.extname(baseName);
   const stem = ext ? baseName.slice(0, -ext.length) : baseName;
   for (let i = 1; i <= 50; i += 1) {
     const alt = path.join(destDir, `${stem} (${i})${ext}`);
-    if (!existsSync(alt)) return alt;
+    if (!(await pathExists(alt))) return alt;
   }
   return path.join(destDir, `${stem}-${Date.now()}${ext}`);
 }
 
-function moveFileSafely(srcFile: string, destDir: string, fileName?: string): string {
-  mkdirSync(destDir, { recursive: true });
-  const target = uniqueDestPath(destDir, fileName || path.basename(srcFile));
+/**
+ * Tries an atomic rename first (same drive), then copies to `<dest>.picsee-part`,
+ * renames into place and removes the source, so DownloadMonitor never sees a
+ * half-copied file. A leftover part file that already matches the source size
+ * (copy finished but the process was killed before the rename) is reused.
+ */
+async function moveFileSafely(srcFile: string, destDir: string, fileName?: string): Promise<string> {
+  await mkdir(destDir, { recursive: true });
+  const target = await uniqueDestPath(destDir, fileName || path.basename(srcFile));
   try {
-    renameSync(srcFile, target);
+    await rename(srcFile, target);
     return target;
   } catch (err) {
     const code = (err as NodeJS.ErrnoException)?.code;
@@ -792,70 +812,78 @@ function moveFileSafely(srcFile: string, destDir: string, fileName?: string): st
       throw err;
     }
   }
+
   const partTarget = `${target}.picsee-part`;
+  const srcSize = (await stat(srcFile)).size;
   try {
-    copyFileSync(srcFile, partTarget);
-    renameSync(partTarget, target);
-    unlinkSync(srcFile);
+    const partSize = await stat(partTarget).then(
+      (st) => st.size,
+      () => -1,
+    );
+    if (partSize !== srcSize) {
+      await copyFile(srcFile, partTarget);
+      const copiedSize = (await stat(partTarget)).size;
+      if (copiedSize !== srcSize) {
+        throw new Error(`Copy verification failed (${copiedSize} of ${srcSize} bytes)`);
+      }
+    }
+    await rename(partTarget, target);
+    await unlink(srcFile);
     return target;
   } catch (err) {
-    try {
-      if (existsSync(partTarget)) unlinkSync(partTarget);
-    } catch {
-      /* ignore cleanup error */
-    }
+    await unlink(partTarget).catch(() => {});
     throw err;
   }
 }
 
-function moveEntryToIncoming(srcPath: string, incomingDir: string): number {
-  if (!existsSync(srcPath)) return 0;
-  const st = statSync(srcPath);
+async function moveEntryToIncoming(srcPath: string, incomingDir: string): Promise<number> {
+  let st;
+  try {
+    st = await stat(srcPath);
+  } catch {
+    return 0;
+  }
   if (st.isFile()) {
-    moveFileSafely(srcPath, incomingDir);
+    await moveFileSafely(srcPath, incomingDir);
     return 1;
   }
   if (!st.isDirectory()) return 0;
 
-  const destFolder = uniqueDestPath(incomingDir, path.basename(srcPath));
+  const destFolder = await uniqueDestPath(incomingDir, path.basename(srcPath));
   try {
-    renameSync(srcPath, destFolder);
+    await rename(srcPath, destFolder);
     return 1;
   } catch {
     /* cross-drive directory move below */
   }
 
   let moved = 0;
-  const walkAndMove = (currentSrc: string, currentDest: string) => {
-    mkdirSync(currentDest, { recursive: true });
-    for (const entry of readdirSync(currentSrc, { withFileTypes: true })) {
+  const walkAndMove = async (currentSrc: string, currentDest: string) => {
+    await mkdir(currentDest, { recursive: true });
+    for (const entry of await readdir(currentSrc, { withFileTypes: true })) {
       const childSrc = path.join(currentSrc, entry.name);
       const childDest = path.join(currentDest, entry.name);
       if (entry.isDirectory()) {
-        walkAndMove(childSrc, childDest);
+        await walkAndMove(childSrc, childDest);
       } else if (entry.isFile()) {
-        moveFileSafely(childSrc, currentDest, entry.name);
+        await moveFileSafely(childSrc, currentDest, entry.name);
         moved += 1;
       }
     }
   };
-  walkAndMove(srcPath, destFolder);
-  try {
-    rmSync(srcPath, { recursive: true, force: true });
-  } catch {
-    /* ignore */
-  }
+  await walkAndMove(srcPath, destFolder);
+  await rm(srcPath, { recursive: true, force: true }).catch(() => {});
   return moved;
 }
 
-function findMatchingStagingEntry(stagingDir: string, itemName: string): string | null {
-  if (!stagingDir || !existsSync(stagingDir) || !itemName) return null;
+async function findMatchingStagingEntry(stagingDir: string, itemName: string): Promise<string | null> {
+  if (!stagingDir || !itemName) return null;
   const direct = path.join(stagingDir, itemName);
-  if (existsSync(direct)) return direct;
+  if (await pathExists(direct)) return direct;
 
   const normTarget = normalizeTitleKey(itemName);
   try {
-    for (const entry of readdirSync(stagingDir)) {
+    for (const entry of await readdir(stagingDir)) {
       if (entry.endsWith('.picsee-part')) continue;
       if (entry.toLowerCase() === itemName.toLowerCase()) {
         return path.join(stagingDir, entry);
@@ -868,6 +896,14 @@ function findMatchingStagingEntry(stagingDir: string, itemName: string): string 
     /* ignore */
   }
   return null;
+}
+
+/** Copies to the NAS run one at a time so they never saturate SMB or the threadpool. */
+let moveQueue: Promise<unknown> = Promise.resolve();
+function enqueueMove<T>(task: () => Promise<T>): Promise<T> {
+  const run = moveQueue.then(task, task);
+  moveQueue = run.catch(() => {});
+  return run;
 }
 
 async function transferCompletedItemFromStaging(id: string, name: string): Promise<void> {
@@ -884,12 +920,15 @@ async function transferCompletedItemFromStaging(id: string, name: string): Promi
   try {
     // Brief settle delay so Windows releases the last handle after torlnk removes the torrent.
     await sleep(600);
-    const srcPath = findMatchingStagingEntry(managedStagingDir, name);
+    const stagingDir = managedStagingDir;
+    const incomingDir = targetIncomingDir;
+    if (!stagingDir || !incomingDir) return;
+    const srcPath = await findMatchingStagingEntry(stagingDir, name);
     if (!srcPath) {
       updateTorlnkJobStatus(id, 'completed', 100, null);
       return;
     }
-    const movedCount = moveEntryToIncoming(srcPath, targetIncomingDir);
+    const movedCount = await enqueueMove(() => moveEntryToIncoming(srcPath, incomingDir));
     updateTorlnkJobStatus(id, 'completed', 100, null);
     if (movedCount > 0) {
       logActivity('info', 'torlnk', `Moved completed download from SSD staging to ${targetIncomingDir}: ${name}`);
@@ -904,33 +943,40 @@ async function transferCompletedItemFromStaging(id: string, name: string): Promi
   }
 }
 
+let sweepInFlight = false;
+
 /**
  * Sweep any leftover completed files in local SSD staging once torlnk has zero active downloads.
+ * Runs in the background; the supervisor never waits on it.
  */
-function sweepIdleStagingOrphans(): void {
-  if (!managedStagingDir || !targetIncomingDir) return;
+async function sweepIdleStagingOrphans(): Promise<void> {
+  const stagingDir = managedStagingDir;
+  const incomingDir = targetIncomingDir;
+  if (!stagingDir || !incomingDir || sweepInFlight) return;
   if (movingJobIds.size > 0 || activeTorlnkNames.size > 0) return;
-  if (!existsSync(managedStagingDir)) return;
-  if (path.resolve(managedStagingDir).toLowerCase() === path.resolve(targetIncomingDir).toLowerCase()) return;
+  if (path.resolve(stagingDir).toLowerCase() === path.resolve(incomingDir).toLowerCase()) return;
 
-  const now = Date.now();
+  sweepInFlight = true;
   try {
-    for (const entry of readdirSync(managedStagingDir)) {
+    const now = Date.now();
+    for (const entry of await readdir(stagingDir)) {
       if (entry.endsWith('.picsee-part') || entry.startsWith('.')) continue;
-      const fullPath = path.join(managedStagingDir, entry);
-      const st = statSync(fullPath);
-      if (now - st.mtimeMs < 5000) continue;
+      const fullPath = path.join(stagingDir, entry);
       try {
-        const count = moveEntryToIncoming(fullPath, targetIncomingDir);
+        const st = await stat(fullPath);
+        if (now - st.mtimeMs < 5000) continue;
+        const count = await enqueueMove(() => moveEntryToIncoming(fullPath, incomingDir));
         if (count > 0) {
-          logActivity('info', 'torlnk', `Swept finished staging item to ${targetIncomingDir}: ${entry}`);
+          logActivity('info', 'torlnk', `Swept finished staging item to ${incomingDir}: ${entry}`);
         }
       } catch {
         /* retry on next pass */
       }
     }
   } catch {
-    /* ignore */
+    /* staging dir missing or unreadable */
+  } finally {
+    sweepInFlight = false;
   }
 }
 
@@ -1777,7 +1823,7 @@ async function runSupervisorPass(): Promise<void> {
 
     // 3. Sweep any completed files left in local SSD staging once idle
     if (!items.length && !seeds.length) {
-      sweepIdleStagingOrphans();
+      void sweepIdleStagingOrphans();
     }
   } catch {
     /* never crash supervisor on transient polling errors */

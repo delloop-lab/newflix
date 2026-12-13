@@ -1,14 +1,5 @@
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  renameSync,
-  rmSync,
-  statSync,
-  unlinkSync,
-  readdirSync,
-  rmdirSync,
-} from 'node:fs';
+import { existsSync, rmSync, readdirSync, rmdirSync } from 'node:fs';
+import { access, constants, copyFile, mkdir, rename, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { isVideoFile } from './filenameParse.js';
 
@@ -16,31 +7,40 @@ export function safeFileName(value: string): string {
   return value.replace(/[<>:"/\\|?*]/g, '').replace(/\s+/g, ' ').trim();
 }
 
-/** Move when possible; otherwise copy then remove source after size verify. Never overwrite. */
-export function relocateMediaFile(sourcePath: string, destinationPath: string): string {
-  if (!existsSync(sourcePath)) {
+/**
+ * Move when possible; otherwise copy then remove source after size verify. Never overwrite.
+ * Async on purpose: cross-drive fallbacks copy whole movies over SMB.
+ */
+export async function relocateMediaFile(sourcePath: string, destinationPath: string): Promise<string> {
+  let sourceSize: number;
+  try {
+    sourceSize = (await stat(sourcePath)).size;
+  } catch {
     throw new Error(`Source missing: ${sourcePath}`);
   }
   if (path.resolve(sourcePath) === path.resolve(destinationPath)) {
     return destinationPath;
   }
-  if (existsSync(destinationPath)) {
+  const destinationExists = await access(destinationPath).then(
+    () => true,
+    () => false,
+  );
+  if (destinationExists) {
     throw new Error(`Destination already exists (will not overwrite): ${destinationPath}`);
   }
 
-  mkdirSync(path.dirname(destinationPath), { recursive: true });
-  const sourceSize = statSync(sourcePath).size;
+  await mkdir(path.dirname(destinationPath), { recursive: true });
 
   try {
-    renameSync(sourcePath, destinationPath);
+    await rename(sourcePath, destinationPath);
   } catch {
-    copyFileSync(sourcePath, destinationPath);
-    const destSize = statSync(destinationPath).size;
+    await copyFile(sourcePath, destinationPath, constants.COPYFILE_EXCL);
+    const destSize = (await stat(destinationPath)).size;
     if (destSize !== sourceSize) {
-      unlinkSync(destinationPath);
+      await unlink(destinationPath);
       throw new Error('Copy verification failed — sizes do not match');
     }
-    unlinkSync(sourcePath);
+    await unlink(sourcePath);
   }
 
   cleanupEmptyParents(path.dirname(sourcePath));

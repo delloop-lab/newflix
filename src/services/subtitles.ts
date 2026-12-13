@@ -631,7 +631,7 @@ export async function syncSubtitlesForMedia(
     const stem = `${options.mediaType}-${options.mediaId}-en-embedded`;
     const srtPath = path.join(paths.subtitlesCache, `${stem}.srt`);
     try {
-      if (extractEmbeddedSubtitleSrt(options.videoPath, srtPath)) {
+      if (await extractEmbeddedSubtitleSrt(options.videoPath, srtPath)) {
         const vttPath = ensureVttCopy(paths, srtPath, stem);
         const id = upsertSubtitle({
           mediaType: options.mediaType,

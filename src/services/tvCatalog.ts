@@ -4,9 +4,8 @@ import { getDb } from '../db/database.js';
 import { getCachedActiveDownloads } from './activeDownloads.js';
 import { getDefaultProfileId } from './profiles.js';
 import {
-  ensureBrowserRemux,
+  getCachedStreamProbe,
   isBrowserPlayableCodecs,
-  probeMediaFile,
   resolvePlayablePath,
 } from './mediaCompat.js';
 import {
@@ -128,11 +127,12 @@ function mediaContainer(filePath: string, container?: string | null): string {
   return path.extname(filePath).replace('.', '').toLowerCase();
 }
 
-function browserPlayableFor(filePath: string, _container?: string | null): boolean {
+/** Uses the cached ffprobe result; the first request falls back to the container guess. */
+function browserPlayableFor(filePath: string, container?: string | null): boolean {
   const playablePath = resolvePlayablePath(filePath);
-  const probe = probeMediaFile(playablePath);
-  if (probe.audioCodec || probe.videoCodec) return isBrowserPlayableCodecs(probe);
-  return false;
+  const probe = getCachedStreamProbe(playablePath);
+  if (probe && (probe.audioCodec || probe.videoCodec)) return isBrowserPlayableCodecs(probe);
+  return fastBrowserPlayable(playablePath, playablePath === filePath ? container : null);
 }
 
 function mapMovie(movie: MovieRow, paths?: AppPaths) {
@@ -1085,11 +1085,6 @@ export function getEpisodeFilePath(id: number): string | null {
     | undefined;
   if (!row?.file_path) return null;
   return resolvePlayablePath(row.file_path);
-}
-
-/** Create/refresh a browser-friendly remux (AAC audio) for Chrome/Silk preview. */
-export function prepareBrowserPlayback(filePath: string): string | null {
-  return ensureBrowserRemux(filePath);
 }
 
 function normalizeProgress(

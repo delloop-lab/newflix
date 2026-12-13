@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, copyFileSync, statSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, statSync, unlinkSync } from 'node:fs';
+import { copyFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { AppPaths } from '../config/loadPaths.js';
 import { getDb, logActivity } from '../db/database.js';
@@ -152,9 +153,12 @@ export async function importEpisodeFromFile(
         }
       }
     } else {
-      finalPath = moveSource
-        ? relocateMediaFile(filePath, targetPath)
-        : (copyFileSync(filePath, targetPath), targetPath);
+      if (moveSource) {
+        finalPath = await relocateMediaFile(filePath, targetPath);
+      } else {
+        await copyFile(filePath, targetPath);
+        finalPath = targetPath;
+      }
     }
   }
 
