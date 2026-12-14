@@ -4510,8 +4510,8 @@ html.firetv .nav-clock {
   box-sizing: border-box;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 10px 24px;
+  gap: 10px;
+  padding: 5px 18px;
   overflow: hidden;
   background: linear-gradient(0deg, rgba(5, 8, 14, 0.96), rgba(8, 12, 18, 0.82));
   border-top: 1px solid rgba(255, 255, 255, 0.08);
@@ -4523,38 +4523,42 @@ html.firetv .nav-clock {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 0.82rem;
-  letter-spacing: 0.03em;
-  color: rgba(226, 232, 240, 0.88);
+  font-size: 0.72rem;
+  letter-spacing: 0.02em;
+  color: rgba(226, 232, 240, 0.86);
+  line-height: 1.25;
 }
 
 .wx-ticker-item {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 .wx-ticker-item .wx-temp-pill {
-  font-size: 0.72rem;
-  padding: 1px 6px;
-  min-width: 1.9em;
+  font-size: 0.64rem;
+  padding: 0 5px;
+  min-width: 1.7em;
+  line-height: 1.35;
 }
 
 .wx-ticker-dot {
   display: inline-block;
-  margin: 0 10px;
-  color: rgba(148, 163, 184, 0.7);
+  margin: 0 7px;
+  color: rgba(148, 163, 184, 0.65);
 }
 
 .weather-ticker-actions {
   display: flex;
-  gap: 8px;
+  gap: 6px;
   flex-shrink: 0;
 }
 
 #weather-back-movies {
   flex-shrink: 0;
   white-space: nowrap;
+  padding: 4px 10px;
+  font-size: 0.7rem;
 }
 
 html.firetv .weather-topbar,

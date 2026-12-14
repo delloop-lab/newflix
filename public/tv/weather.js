@@ -59,8 +59,8 @@
   const MUSIC_PREF_KEY = 'picsee.weatherMusic';
   const HOME_CITY_KEY = 'picsee.weatherHomeCity';
   const MUSIC_VOLUME = 0.22;
-  const LOCAL_RADIUS_KM = 200;
-  const LOCAL_MIN_SEP_KM = 55;
+  const LOCAL_RADIUS_KM = 110;
+  const LOCAL_MIN_SEP_KM = 25;
   const LOCAL_NEARBY_COUNT = 7;
   let musicEnabled = localStorage.getItem(MUSIC_PREF_KEY) !== 'false';
   /** @type {AudioContext | null} */
@@ -422,7 +422,7 @@
       label: 'Local Area',
       headerLabel: `LOCAL AREA — ${origin.name}`,
       center: [origin.lat, origin.lon],
-      zoom: 7.5,
+      zoom: 10,
       cities,
       dynamic: true,
       _localName: origin.name,
@@ -931,7 +931,8 @@
       const layer = L.tileLayer(`${radarHost}${path}/512/{z}/{x}/{y}/4/1_1.png`, {
         pane: 'wxRadar',
         opacity: 0,
-        maxZoom: 8,
+        maxNativeZoom: 8,
+        maxZoom: 14,
         minZoom: 2,
         tileSize: 512,
         zoomOffset: -1,
@@ -1267,7 +1268,7 @@
     L.tileLayer(TILE_URL, {
       attribution: TILE_ATTR,
       className: 'wx-basemap',
-      maxZoom: 8,
+      maxZoom: 14,
       minZoom: 2,
       keepBuffer: 1,
     }).addTo(map);

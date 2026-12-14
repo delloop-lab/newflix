@@ -44,7 +44,7 @@ export const WEATHER_REGION_CATALOG: WeatherRegion[] = [
     id: 'local-area',
     label: 'Local Area',
     center: [51.5, -0.12],
-    zoom: 7.5,
+    zoom: 10,
     cities: [],
     dynamic: true,
   },
