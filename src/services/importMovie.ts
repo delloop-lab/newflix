@@ -5,7 +5,7 @@ import type { AppPaths } from '../config/loadPaths.js';
 import { getDb, logActivity } from '../db/database.js';
 import { parseMovieFilename, isVideoFile } from './filenameParse.js';
 import {
-  searchMovies,
+  searchMoviesFlexible,
   pickBestMatch,
   getMovieDetails,
   downloadPoster,
@@ -74,7 +74,10 @@ export async function importMovieFromFile(
   }
 
   const parsed = parseMovieFilename(filePath);
-  const searchResults = await searchMovies(parsed.title, parsed.year);
+  const { results: searchResults, matchedWithYear } = await searchMoviesFlexible(
+    parsed.title,
+    parsed.year,
+  );
   const best = pickBestMatch(searchResults, parsed.title, parsed.year);
 
   if (!best) {
@@ -86,6 +89,16 @@ export async function importMovieFromFile(
       year: parsed.year,
       message: `No TMDB match for "${parsed.title}"${parsed.year ? ` (${parsed.year})` : ''}`,
     };
+  }
+
+  if (parsed.year && !matchedWithYear) {
+    logActivity('info', 'import', 'TMDB match found after dropping filename year filter', {
+      filePath,
+      parsedYear: parsed.year,
+      tmdbId: best.id,
+      tmdbTitle: best.title,
+      tmdbYear: best.release_date?.slice(0, 4) ?? null,
+    });
   }
 
   const details = await getMovieDetails(best.id);

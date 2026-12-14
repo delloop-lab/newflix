@@ -254,14 +254,39 @@ export function pickBestMatch(
     let score = 0;
     if (resultTitle === normalised) score += 100;
     else if (resultTitle.includes(normalised) || normalised.includes(resultTitle)) score += 40;
-    if (year && resultYear === year) score += 50;
+    if (year && resultYear != null) {
+      const yearDelta = Math.abs(resultYear - year);
+      // Scene releases often use the wrong nearby year (e.g. 2025 vs 2026).
+      if (yearDelta === 0) score += 50;
+      else if (yearDelta === 1) score += 30;
+      else if (yearDelta === 2) score += 10;
+    }
     if (result.poster_path) score += 5;
     score += (result.vote_average ?? 0) / 10;
     return { result, score };
   });
 
   scored.sort((a, b) => b.score - a.score);
-  return scored[0]?.result ?? null;
+  const best = scored[0];
+  // Require a real title hit so a year-only coincidence can't win.
+  if (!best || best.score < 40) return null;
+  return best.result;
+}
+
+/**
+ * TMDB's `year=` filter is strict. Scene filenames often have the wrong year for
+ * new titles, so retry without a year when the filtered search comes up empty.
+ */
+export async function searchMoviesFlexible(
+  title: string,
+  year?: number | null,
+): Promise<{ results: TmdbMovieResult[]; matchedWithYear: boolean }> {
+  if (year) {
+    const withYear = await searchMovies(title, year);
+    if (withYear.length) return { results: withYear, matchedWithYear: true };
+  }
+  const open = await searchMovies(title, null);
+  return { results: open, matchedWithYear: false };
 }
 
 async function downloadTmdbImage(

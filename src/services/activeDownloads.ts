@@ -17,7 +17,9 @@ import { isLikelyRemotePath } from './nasGuard.js';
 /** How often the background refresher walks download folders. */
 const DOWNLOADS_REFRESH_MS = 8_000;
 /** Serve cached results to TV/admin for this long even if a refresh is overdue. */
-const DOWNLOADS_CACHE_TTL_MS = 30_000;
+const DOWNLOADS_CACHE_TTL_MS = 12_000;
+/** First scan after watchers start — keep short so Admin isn't empty for ages. */
+const DOWNLOADS_FIRST_SCAN_DELAY_MS = 3_000;
 let downloadsCache: { at: number; value: ActiveDownloadItem[] } | null = null;
 let downloadsInflight: Promise<ActiveDownloadItem[]> | null = null;
 let downloadsCacheTimer: NodeJS.Timeout | null = null;
@@ -26,6 +28,16 @@ let downloadsCachePaths: AppPaths | null = null;
 function yieldEventLoop(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
 }
+
+export type ActiveDownloadPart = {
+  id: string;
+  label: string;
+  filePath: string;
+  progressPercent: number;
+  status: 'downloading' | 'stopped' | 'finalizing';
+  growing: boolean;
+  sizeLabel: string;
+};
 
 export type ActiveDownloadItem = {
   id: string;
@@ -39,10 +51,16 @@ export type ActiveDownloadItem = {
   allocatedBytes: number;
   expectedBytes: number | null;
   growing: boolean;
-  status: 'downloading' | 'stopped' | 'finalizing';
+  status: 'downloading' | 'stopped' | 'finalizing' | 'mixed';
   progressPercent: number;
+  /** True when we only know "MB so far" (no torrent total) — UI should not show a fake %. */
+  progressUnknown?: boolean;
   posterUrl: string | null;
   isDownloading: true;
+  /** Where this row came from — Admin "Files on disk" only shows disk. */
+  source?: 'disk' | 'torlnk';
+  /** Per-file breakdown when several episodes/files are grouped under one show. */
+  parts?: ActiveDownloadPart[];
 };
 
 type SizeSample = {
@@ -66,6 +84,18 @@ function downloadIdFor(filePath: string): string {
   return createHash('sha1').update(filePath.toLowerCase()).digest('hex').slice(0, 12);
 }
 
+/** Strip trailing `.picsee-part` so parsers/extensions see the real video name. */
+function effectiveDownloadPath(filePath: string): string {
+  return filePath.toLowerCase().endsWith('.picsee-part')
+    ? filePath.slice(0, -'.picsee-part'.length)
+    : filePath;
+}
+
+function isDownloadVideoCandidate(filePath: string): boolean {
+  const effective = effectiveDownloadPath(filePath);
+  return isVideoFile(effective);
+}
+
 async function listVideos(root: string): Promise<string[]> {
   const found: string[] = [];
   let visited = 0;
@@ -81,7 +111,7 @@ async function listVideos(root: string): Promise<string[]> {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
         await walk(full, depth + 1);
-      } else if (entry.isFile() && isVideoFile(full)) {
+      } else if (entry.isFile() && isDownloadVideoCandidate(full)) {
         found.push(full);
       }
       visited += 1;
@@ -103,41 +133,6 @@ function libraryFilePaths(): Set<string> {
       .filter(Boolean)
       .map((value) => path.normalize(value).toLowerCase()),
   );
-}
-
-function libraryIdentityKeys(): Set<string> {
-  const db = getDb();
-  const keys = new Set<string>();
-  const movies = db.prepare('SELECT title, year FROM movies').all() as Array<{
-    title: string;
-    year: number | null;
-  }>;
-  for (const movie of movies) {
-    keys.add(`movie:${movie.title.trim().toLowerCase()}:${movie.year ?? ''}`);
-  }
-  const episodes = db
-    .prepare(
-      `SELECT s.title AS show_title, e.season_number, e.episode_number
-       FROM episodes e
-       JOIN series s ON s.id = e.series_id`,
-    )
-    .all() as Array<{ show_title: string; season_number: number; episode_number: number }>;
-  for (const episode of episodes) {
-    keys.add(
-      `series:${episode.show_title.trim().toLowerCase()}:s${episode.season_number}:e${episode.episode_number}`,
-    );
-  }
-  return keys;
-}
-
-function identityKeyForFile(filePath: string): string | null {
-  const episode = parseEpisodeFilename(filePath);
-  if (episode) {
-    return `series:${episode.showTitle.trim().toLowerCase()}:s${episode.season}:e${episode.episode}`;
-  }
-  const movie = parseMovieFilename(filePath);
-  if (!movie.title) return null;
-  return `movie:${movie.title.trim().toLowerCase()}:${movie.year ?? ''}`;
 }
 
 /** Best-effort total size from a nearby .torrent (bencode length fields). */
@@ -239,9 +234,18 @@ function updateSample(
 }
 
 function progressPercentFor(sample: SizeSample, growing: boolean): number {
-  const total = sample.expectedBytes && sample.expectedBytes > 0 ? sample.expectedBytes : sample.sizeBytes;
-  if (total <= 0) return growing ? 1 : 100;
-  const exact = Math.round((sample.allocatedBytes / total) * 100);
+  // Prefer a real final size (from .torrent). If expected == current size, qBit is
+  // still growing the file — don't report a fake 100%.
+  const knownFinal =
+    sample.expectedBytes != null && sample.expectedBytes > sample.peakBytes + 1024 * 1024
+      ? sample.expectedBytes
+      : null;
+  if (!knownFinal) {
+    if (growing) return 1;
+    return 100;
+  }
+  if (knownFinal <= 0) return growing ? 1 : 100;
+  const exact = Math.round((sample.allocatedBytes / knownFinal) * 100);
   if (!growing && exact >= 98) return 100;
   return Math.max(1, Math.min(99, exact));
 }
@@ -301,25 +305,40 @@ function mapDownload(
   growing: boolean,
   nearlyComplete: boolean,
 ): ActiveDownloadItem {
-  const episode = parseEpisodeFilename(filePath);
-  const movie = parseMovieFilename(filePath);
+  const effective = effectiveDownloadPath(filePath);
+  const isPart = filePath.toLowerCase().endsWith('.picsee-part');
+  const episode = parseEpisodeFilename(effective);
+  const movie = parseMovieFilename(effective);
   const type: 'movie' | 'series' = episode ? 'series' : 'movie';
   const title = episode ? episode.showTitle : movie.title;
   const year = episode?.year ?? movie.year;
-  const percent = progressPercentFor(sample, growing);
+  const percent = isPart ? Math.max(1, progressPercentFor(sample, false)) : progressPercentFor(sample, growing);
   const haveMb = Math.round(sample.allocatedBytes / (1024 * 1024));
-  const totalMb = Math.round((sample.expectedBytes || sample.sizeBytes) / (1024 * 1024));
-  const sizeLabel = totalMb > 0 ? `${haveMb} / ${totalMb} MB` : `${haveMb} MB`;
-  const subtitle = episode
-    ? `S${String(episode.season).padStart(2, '0')}E${String(episode.episode).padStart(2, '0')} · ${sizeLabel}`
-    : year
-      ? `${year} · ${sizeLabel}`
-      : sizeLabel;
-  const status: 'downloading' | 'stopped' | 'finalizing' = nearlyComplete
-    ? 'finalizing'
-    : growing
-      ? 'downloading'
-      : 'stopped';
+  const knownFinal =
+    sample.expectedBytes != null && sample.expectedBytes > sample.peakBytes + 1024 * 1024
+      ? sample.expectedBytes
+      : null;
+  const totalMb = knownFinal ? Math.round(knownFinal / (1024 * 1024)) : 0;
+  const sizeLabel =
+    totalMb > 0 ? `${haveMb} / ${totalMb} MB` : growing ? `${haveMb} MB so far` : `${haveMb} MB`;
+  const epLabel = episode
+    ? `S${String(episode.season).padStart(2, '0')}E${String(episode.episode).padStart(2, '0')}`
+    : null;
+  const subtitle = [
+    epLabel,
+    year && !episode ? String(year) : null,
+    sizeLabel,
+    isPart ? 'incomplete copy' : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const status: 'downloading' | 'stopped' | 'finalizing' = isPart
+    ? 'stopped'
+    : nearlyComplete
+      ? 'finalizing'
+      : growing
+        ? 'downloading'
+        : 'stopped';
 
   return {
     id: downloadIdFor(filePath),
@@ -335,8 +354,10 @@ function mapDownload(
     growing,
     status,
     progressPercent: percent,
+    progressUnknown: Boolean(growing && !knownFinal),
     posterUrl: sample.posterUrl,
     isDownloading: true,
+    source: 'disk',
   };
 }
 
@@ -357,12 +378,12 @@ export function startActiveDownloadsCache(paths: AppPaths): void {
       /* keep last good cache */
     });
   };
-  // Do not walk Z:\downloads on boot — wait until the HTTP server has been healthy for a bit.
+  // Short delay so HTTP is up first, without leaving Active downloads blank for ~20s+.
   downloadsCacheTimer = setTimeout(() => {
     tick();
     downloadsCacheTimer = setInterval(tick, DOWNLOADS_REFRESH_MS);
     downloadsCacheTimer.unref?.();
-  }, 20_000);
+  }, DOWNLOADS_FIRST_SCAN_DELAY_MS);
   downloadsCacheTimer.unref?.();
 }
 
@@ -373,6 +394,12 @@ export function stopActiveDownloadsCache(): void {
   }
   downloadsCacheTimer = null;
   downloadsCachePaths = null;
+}
+
+/** Ask the background walker to refresh ASAP (Admin open / manual Refresh). */
+export function kickActiveDownloadsRefresh(): void {
+  if (!downloadsCachePaths || downloadsInflight) return;
+  void refreshActiveDownloadsCache(downloadsCachePaths).catch(() => {});
 }
 
 async function refreshActiveDownloadsCache(paths: AppPaths): Promise<ActiveDownloadItem[]> {
@@ -409,7 +436,6 @@ async function computeActiveDownloads(paths: AppPaths): Promise<ActiveDownloadIt
   ];
 
   const knownLibrary = libraryFilePaths();
-  const knownIdentities = libraryIdentityKeys();
   const seen = new Set<string>();
   const pendingEnrich: Array<{ filePath: string; sample: SizeSample; title: string; year: number | null }> =
     [];
@@ -418,9 +444,9 @@ async function computeActiveDownloads(paths: AppPaths): Promise<ActiveDownloadIt
     const videos = await listVideos(root);
     for (const filePath of videos) {
       const key = path.normalize(filePath).toLowerCase();
+      // Only skip the exact library file path — keep incoming copies / leftovers visible
+      // even when the same episode already exists elsewhere in the library.
       if (seen.has(key) || knownLibrary.has(key)) continue;
-      const identity = identityKeyForFile(filePath);
-      if (identity && knownIdentities.has(identity)) continue;
       seen.add(key);
 
       let sizeBytes = 0;
@@ -441,8 +467,9 @@ async function computeActiveDownloads(paths: AppPaths): Promise<ActiveDownloadIt
           ? previous.allocatedBytes
           : await getAllocatedBytes(filePath, sizeBytes);
       const sample = updateSample(filePath, sizeBytes, allocatedBytes, mtimeMs);
-      const episode = parseEpisodeFilename(filePath);
-      const movie = parseMovieFilename(filePath);
+      const effective = effectiveDownloadPath(filePath);
+      const episode = parseEpisodeFilename(effective);
+      const movie = parseMovieFilename(effective);
       pendingEnrich.push({
         filePath,
         sample,
@@ -470,38 +497,50 @@ async function computeActiveDownloads(paths: AppPaths): Promise<ActiveDownloadIt
   );
 
   const now = Date.now();
-  const active = pendingEnrich
-    .map(({ filePath, sample }) => {
-      const nearlyComplete = isEffectivelyComplete(
-        sample.allocatedBytes,
-        sample.expectedBytes || sample.sizeBytes,
-      );
-      const recentlyModified = now - sample.mtimeMs < STABLE_MS;
-      const growing =
-        !nearlyComplete &&
-        (recentlyModified || (now - sample.seenAt < STABLE_MS && sample.stableTicks < 2));
-      return { item: mapDownload(filePath, sample, growing, nearlyComplete), nearlyComplete, growing };
-    })
-    // Once the file is fully on disk, drop it from Home "Downloading".
-    .filter(({ nearlyComplete, growing }) => growing || !nearlyComplete)
-    .map(({ item }) => item);
+  // Keep every watch-folder video that isn't already the library file path — including
+  // finished leftovers (Gold Rush) and interrupted `.picsee-part` copies (Nocturne).
+  const active = pendingEnrich.map(({ filePath, sample }) => {
+    const isPart = filePath.toLowerCase().endsWith('.picsee-part');
+    // qBittorrent often grows logical size with the download (allocated ≈ size every
+    // poll). That is NOT "done" — only treat as complete when we know a larger final
+    // size from a .torrent, or the file has stopped changing.
+    const knownFinalBytes =
+      sample.expectedBytes != null && sample.expectedBytes > sample.peakBytes + 1024 * 1024
+        ? sample.expectedBytes
+        : null;
+    const filledKnownFinal = knownFinalBytes
+      ? isEffectivelyComplete(sample.allocatedBytes, knownFinalBytes)
+      : false;
+    const recentlyModified = now - sample.mtimeMs < STABLE_MS;
+    const stillSettling = now - sample.seenAt < STABLE_MS && sample.stableTicks < 3;
+    const activelyChanging = !isPart && (recentlyModified || stillSettling);
+    const nearlyComplete =
+      isPart || filledKnownFinal || (!activelyChanging && sample.stableTicks >= 3);
+    const growing = activelyChanging && !filledKnownFinal && !isPart;
+    return mapDownload(filePath, sample, growing, nearlyComplete);
+  });
 
   // One poster per show (or movie) — never one card per episode file.
-  const diskCollapsed = collapseDownloadsByShow(active);
+  const diskCollapsed = collapseDownloadsByShow(active).map((item) => ({
+    ...item,
+    source: 'disk' as const,
+  }));
 
-  // Also include live downloads managed by local torlnk serve (with exact % and speed!)
+  // Live PicSee/torlnk jobs (Admin lists these separately under "PicSee downloads").
   const torlnkItems = await mapLiveTorlnkDownloads();
   if (!torlnkItems.length) {
     return diskCollapsed.sort((a, b) => b.allocatedBytes - a.allocatedBytes);
   }
 
-  const torlnkCollapsed = collapseDownloadsByShow(torlnkItems);
-  const torlnkKeys = new Set(torlnkCollapsed.map(downloadGroupKey));
-  const merged = [
-    ...torlnkCollapsed,
-    ...diskCollapsed.filter((item) => !torlnkKeys.has(downloadGroupKey(item))),
-  ];
-  return merged.sort((a, b) => b.progressPercent - a.progressPercent || b.allocatedBytes - a.allocatedBytes);
+  const torlnkCollapsed = collapseDownloadsByShow(torlnkItems).map((item) => ({
+    ...item,
+    source: 'torlnk' as const,
+  }));
+  // Drop disk rows already covered by an active PicSee torrent so Admin/TV aren't doubled.
+  const diskOnly = diskCollapsed.filter((item) => !diskCoveredByTorlnk(item, torlnkItems));
+  return [...torlnkCollapsed, ...diskOnly].sort(
+    (a, b) => b.progressPercent - a.progressPercent || b.allocatedBytes - a.allocatedBytes,
+  );
 }
 
 function lookupLocalPosterUrl(type: 'movie' | 'series', title: string): string | null {
@@ -601,6 +640,7 @@ async function mapLiveTorlnkDownloads(): Promise<ActiveDownloadItem[]> {
         progressPercent: Math.max(1, pct),
         posterUrl,
         isDownloading: true,
+        source: 'torlnk',
       });
     }
     return results;
@@ -614,6 +654,67 @@ function downloadGroupKey(item: ActiveDownloadItem): string {
     return `series:${item.title.trim().toLowerCase()}`;
   }
   return `movie:${item.title.trim().toLowerCase()}:${item.year ?? ''}`;
+}
+
+function normalizeDownloadTitle(title: string): string {
+  return String(title || '')
+    .toLowerCase()
+    .replace(/www[\w.-]*\.(?:com|org|net|to)/gi, ' ')
+    .replace(/torrenting/gi, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
+function episodeIdentityKey(filePathOrName: string): string | null {
+  const ep = parseEpisodeFilename(filePathOrName);
+  if (!ep?.showTitle || ep.season == null || ep.episode == null) return null;
+  return `${normalizeDownloadTitle(ep.showTitle)}|s${ep.season}e${ep.episode}`;
+}
+
+function pathBasenames(item: ActiveDownloadItem): string[] {
+  const paths = item.filePaths?.length ? item.filePaths : [item.filePath];
+  return paths.map((p) => path.basename(p).toLowerCase()).filter(Boolean);
+}
+
+/** True when a disk row is already represented by an active PicSee/torlnk job. */
+function diskCoveredByTorlnk(disk: ActiveDownloadItem, torlnkItems: ActiveDownloadItem[]): boolean {
+  if (!torlnkItems.length) return false;
+  const diskBases = new Set(pathBasenames(disk));
+  const diskEpisodeKeys = new Set(
+    (disk.filePaths?.length ? disk.filePaths : [disk.filePath])
+      .map(episodeIdentityKey)
+      .filter((k): k is string => Boolean(k)),
+  );
+  const diskTitle = normalizeDownloadTitle(disk.title);
+
+  for (const job of torlnkItems) {
+    for (const base of pathBasenames(job)) {
+      if (diskBases.has(base)) return true;
+      for (const diskBase of diskBases) {
+        if (diskBase.includes(base) || base.includes(diskBase)) return true;
+      }
+    }
+    const jobPaths = job.filePaths?.length ? job.filePaths : [job.filePath];
+    for (const jobPath of jobPaths) {
+      const key = episodeIdentityKey(jobPath) || episodeIdentityKey(job.title);
+      if (key && diskEpisodeKeys.has(key)) return true;
+      // Same show title after stripping site prefixes (www.Torrenting.com - The Twelve ≈ The Twelve)
+      const jobEp = parseEpisodeFilename(jobPath) || parseEpisodeFilename(String(job.title || ''));
+      if (jobEp && disk.type === 'series') {
+        const jobTitle = normalizeDownloadTitle(jobEp.showTitle);
+        if (
+          jobTitle &&
+          diskTitle &&
+          (jobTitle === diskTitle || jobTitle.includes(diskTitle) || diskTitle.includes(jobTitle))
+        ) {
+          // Cover whole show group when any torlnk job is for this show (Admin lists jobs separately).
+          return true;
+        }
+      }
+    }
+  }
+  return false;
 }
 
 function collapseDownloadsByShow(items: ActiveDownloadItem[]): ActiveDownloadItem[] {
@@ -630,43 +731,114 @@ function collapseDownloadsByShow(items: ActiveDownloadItem[]): ActiveDownloadIte
 
     const allocatedBytes = group.reduce((sum, item) => sum + item.allocatedBytes, 0);
     const sizeBytes = group.reduce((sum, item) => sum + item.sizeBytes, 0);
-    const expectedBytes = group.reduce(
-      (sum, item) => sum + (item.expectedBytes || item.sizeBytes),
-      0,
-    );
+    // Only trust expectedBytes when it is meaningfully larger than the current file
+    // (qBit growing files often report expected == size and look like 100%).
+    const expectedBytes = group.reduce((sum, item) => {
+      const expected = item.expectedBytes;
+      if (expected != null && expected > item.sizeBytes + 1024 * 1024) return sum + expected;
+      return sum;
+    }, 0);
+    const knownFinalTotal = expectedBytes > 0;
     const growing = group.some((item) => item.growing);
     const anyStopped = group.some((item) => item.status === 'stopped');
-    const status: 'downloading' | 'stopped' | 'finalizing' = growing
-      ? 'downloading'
-      : anyStopped
-        ? 'stopped'
-        : 'finalizing';
-    const progressPercent =
-      expectedBytes > 0
-        ? Math.round((allocatedBytes / expectedBytes) * 100)
-        : Math.round(group.reduce((sum, item) => sum + (item.progressPercent || 0), 0) / group.length);
+    const anyFinalizing = group.some((item) => item.status === 'finalizing');
+    const allStopped = group.every((item) => item.status === 'stopped');
+    const allFinalizing = group.every((item) => item.status === 'finalizing');
+    const mixed = growing && anyStopped;
+    const status: ActiveDownloadItem['status'] = mixed
+      ? 'mixed'
+      : growing
+        ? 'downloading'
+        : allFinalizing || (anyFinalizing && !anyStopped)
+          ? 'finalizing'
+          : allStopped
+            ? 'stopped'
+            : 'finalizing';
+    const progressUnknown = growing && !knownFinalTotal;
+    let progressPercent = knownFinalTotal
+      ? Math.round((allocatedBytes / expectedBytes) * 100)
+      : Math.round(group.reduce((sum, item) => sum + (item.progressPercent || 0), 0) / group.length);
+    // Without a known torrent total, don't invent a tiny fake % (looked like "1% of 3.7 GB").
+    if (progressUnknown) progressPercent = 0;
+    else if (growing) progressPercent = Math.max(1, Math.min(99, progressPercent));
     const haveMb = Math.round(allocatedBytes / (1024 * 1024));
-    const totalMb = Math.round(expectedBytes / (1024 * 1024));
-    const sizeLabel =
-      totalMb > 0 ? `${haveMb} / ${totalMb} MB` : haveMb > 0 ? `${haveMb} MB` : `${progressPercent}%`;
-    const primary = [...group].sort((a, b) => b.progressPercent - a.progressPercent || b.allocatedBytes - a.allocatedBytes)[0];
+    const totalMb = knownFinalTotal ? Math.round(expectedBytes / (1024 * 1024)) : 0;
+    const sizeLabel = totalMb > 0
+      ? `${haveMb} / ${totalMb} MB`
+      : growing
+        ? `${haveMb} MB so far`
+        : haveMb > 0
+          ? `${haveMb} MB`
+          : `${progressPercent}%`;
+    const sorted = [...group].sort(
+      (a, b) =>
+        Number(b.growing) - Number(a.growing) ||
+        b.progressPercent - a.progressPercent ||
+        b.allocatedBytes - a.allocatedBytes,
+    );
+    const primary = sorted[0];
+    const downloadingCount = group.filter((item) => item.status === 'downloading').length;
+    const stalledCount = group.filter((item) => item.status === 'stopped').length;
     const countLabel =
       primary.type === 'series'
         ? `${group.length} episodes · ${sizeLabel}`
         : `${group.length} files · ${sizeLabel}`;
+    const stateHint = mixed
+      ? ` · ${downloadingCount} active · ${stalledCount} stalled`
+      : stalledCount === group.length
+        ? ' · all stalled'
+        : '';
+
+    const parts: ActiveDownloadPart[] = sorted.map((item) => {
+      const episode = parseEpisodeFilename(item.filePath);
+      // Prefer allocated bytes; fall back to size when sparse/NAS allocation reads as 0.
+      const haveBytes = item.allocatedBytes > 0 ? item.allocatedBytes : item.sizeBytes;
+      const knownPartFinal =
+        item.expectedBytes != null && item.expectedBytes > item.sizeBytes + 1024 * 1024
+          ? item.expectedBytes
+          : null;
+      const have = Math.round(haveBytes / (1024 * 1024));
+      const total = knownPartFinal ? Math.round(knownPartFinal / (1024 * 1024)) : 0;
+      const partSize = total > 0
+        ? `${have} / ${total} MB`
+        : item.growing
+          ? `${have} MB so far`
+          : have > 0
+            ? `${have} MB`
+            : `${item.progressPercent}%`;
+      const label = episode
+        ? `S${String(episode.season).padStart(2, '0')}E${String(episode.episode).padStart(2, '0')}`
+        : path.basename(item.filePath);
+      const partStatus: ActiveDownloadPart['status'] =
+        item.status === 'stopped' || item.status === 'finalizing' ? item.status : 'downloading';
+      return {
+        id: item.id,
+        label,
+        filePath: item.filePath,
+        progressPercent: item.progressPercent,
+        status: partStatus,
+        growing: item.growing,
+        sizeLabel: partSize,
+      };
+    });
 
     return {
       ...primary,
       id: createHash('sha1').update(key).digest('hex').slice(0, 12),
-      subtitle: countLabel,
+      subtitle: `${countLabel}${stateHint}`,
       filePaths: group.flatMap((item) => item.filePaths),
       sizeBytes,
       allocatedBytes,
-      expectedBytes,
+      expectedBytes: knownFinalTotal ? expectedBytes : null,
       growing,
       status,
-      progressPercent: Math.max(1, Math.min(growing ? 99 : 100, progressPercent)),
+      progressPercent: progressUnknown
+        ? 0
+        : Math.max(1, Math.min(growing ? 99 : 100, progressPercent)),
+      progressUnknown,
       posterUrl: group.find((item) => item.posterUrl)?.posterUrl ?? primary.posterUrl,
+      source: primary.source || (group.some((item) => item.source === 'torlnk') ? 'torlnk' : 'disk'),
+      parts,
     };
   });
 }

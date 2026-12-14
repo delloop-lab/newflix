@@ -128,13 +128,23 @@ export function getOverview(paths: AppPaths) {
     };
   };
 
+  // Watch state lives in profile_watch_state (per profile). Legacy movies/episodes.watched
+  // columns are no longer updated by the TV player — Admin must read the profile table.
   const recentMovies = (
     db
       .prepare(
-        `SELECT id, title, year, overview, genres, runtime_minutes, rating,
-                poster_path, date_added, watched, resume_position_seconds, file_path, file_size
-         FROM movies
-         ORDER BY datetime(date_added) DESC
+        `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
+                m.poster_path, m.date_added, m.file_path, m.file_size,
+                CASE WHEN EXISTS (
+                  SELECT 1 FROM profile_watch_state w
+                  WHERE w.media_type = 'movie' AND w.media_id = m.id AND w.watched = 1
+                ) THEN 1 ELSE 0 END AS watched,
+                COALESCE((
+                  SELECT MAX(w.resume_position_seconds) FROM profile_watch_state w
+                  WHERE w.media_type = 'movie' AND w.media_id = m.id AND w.watched = 0
+                ), 0) AS resume_position_seconds
+         FROM movies m
+         ORDER BY datetime(m.date_added) DESC
          LIMIT 12`,
       )
       .all() as Array<Record<string, unknown>>
@@ -143,10 +153,18 @@ export function getOverview(paths: AppPaths) {
   const movieLibrary = (
     db
       .prepare(
-        `SELECT id, title, year, overview, genres, runtime_minutes, rating,
-                poster_path, date_added, watched, resume_position_seconds, file_path, file_size
-         FROM movies
-         ORDER BY sort_title COLLATE NOCASE ASC, title COLLATE NOCASE ASC`,
+        `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
+                m.poster_path, m.date_added, m.file_path, m.file_size,
+                CASE WHEN EXISTS (
+                  SELECT 1 FROM profile_watch_state w
+                  WHERE w.media_type = 'movie' AND w.media_id = m.id AND w.watched = 1
+                ) THEN 1 ELSE 0 END AS watched,
+                COALESCE((
+                  SELECT MAX(w.resume_position_seconds) FROM profile_watch_state w
+                  WHERE w.media_type = 'movie' AND w.media_id = m.id AND w.watched = 0
+                ), 0) AS resume_position_seconds
+         FROM movies m
+         ORDER BY m.sort_title COLLATE NOCASE ASC, m.title COLLATE NOCASE ASC`,
       )
       .all() as Array<Record<string, unknown>>
   ).map(mapMovieRow);
@@ -155,11 +173,30 @@ export function getOverview(paths: AppPaths) {
   const seriesLibrary = (
     db
       .prepare(
-        `SELECT s.id, s.title, s.year, s.overview, s.genres, s.poster_path, s.folder_path, s.date_added, s.watched,
+        `SELECT s.id, s.title, s.year, s.overview, s.genres, s.poster_path, s.folder_path, s.date_added,
                 (SELECT COUNT(*) FROM episodes e WHERE e.series_id = s.id) AS episode_count,
-                (SELECT COUNT(*) FROM episodes e WHERE e.series_id = s.id AND e.watched = 1) AS watched_count,
-                (SELECT COUNT(*) FROM episodes e
-                 WHERE e.series_id = s.id AND e.resume_position_seconds > 0 AND e.watched = 0) AS in_progress_count,
+                (SELECT COUNT(DISTINCT e.id)
+                 FROM episodes e
+                 JOIN profile_watch_state w
+                   ON w.media_type = 'episode' AND w.media_id = e.id AND w.watched = 1
+                 WHERE e.series_id = s.id) AS watched_count,
+                (SELECT COUNT(DISTINCT e.id)
+                 FROM episodes e
+                 JOIN profile_watch_state w
+                   ON w.media_type = 'episode' AND w.media_id = e.id
+                      AND w.watched = 0 AND w.resume_position_seconds > 0
+                 WHERE e.series_id = s.id) AS in_progress_count,
+                CASE
+                  WHEN (SELECT COUNT(*) FROM episodes e WHERE e.series_id = s.id) > 0
+                   AND (SELECT COUNT(*) FROM episodes e WHERE e.series_id = s.id) = (
+                     SELECT COUNT(DISTINCT e.id)
+                     FROM episodes e
+                     JOIN profile_watch_state w
+                       ON w.media_type = 'episode' AND w.media_id = e.id AND w.watched = 1
+                     WHERE e.series_id = s.id
+                   )
+                  THEN 1 ELSE 0
+                END AS watched,
                 (SELECT e.file_path FROM episodes e
                  WHERE e.series_id = s.id AND e.file_path IS NOT NULL AND e.file_path != ''
                  ORDER BY e.season_number ASC, e.episode_number ASC LIMIT 1) AS sample_file_path,

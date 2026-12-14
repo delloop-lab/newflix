@@ -22,11 +22,13 @@ export function ensureMediaFolders(paths: AppPaths): FolderWarning[] {
   );
 
   const warnings: FolderWarning[] = [];
+  const created: string[] = [];
 
   for (const folder of folders) {
     if (existsSync(folder)) continue;
     try {
       mkdirSync(folder, { recursive: true });
+      created.push(folder);
     } catch (error) {
       warnings.push({
         folder,
@@ -38,8 +40,8 @@ export function ensureMediaFolders(paths: AppPaths): FolderWarning[] {
   try {
     if (warnings.length) {
       logActivity('warn', 'system', 'Some media folders could not be created automatically', { warnings });
-    } else {
-      logActivity('info', 'system', 'Verified media folders exist', { folders });
+    } else if (created.length) {
+      logActivity('info', 'system', 'Created missing media folders', { created });
     }
   } catch {
     /* database may not be ready yet */

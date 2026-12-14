@@ -3,6 +3,7 @@ const playerShell = document.getElementById('player-shell');
 const player = document.getElementById('player');
 const playerTitle = document.getElementById('player-title');
 const playerBack = document.getElementById('player-back');
+const playerSeeMore = document.getElementById('player-see-more');
 const playerCc = document.getElementById('player-cc');
 const playerError = document.getElementById('player-error');
 const playerEndOverlay = document.getElementById('player-end-overlay');
@@ -643,6 +644,8 @@ function posterButton(item, { showNewBadge = false, layout = 'poster' } = {}) {
   const captionExtra = downloading
     ? subtitle
     : [subtitle, resume].filter(Boolean).join(' · ');
+  const progressUnknown =
+    Boolean(item.progressUnknown) || String(item.subtitle || '').includes('so far');
   const percent = Math.max(0, Math.min(100, Math.round(Number(item.progressPercent) || 0)));
   const badgeText = isStopped ? 'STOPPED' : item.status === 'finalizing' ? 'Almost ready' : 'Downloading';
   // Keep badges low-clutter: reserve corner highlight for standout NEW EPISODE, WATCHED, or active downloads.
@@ -657,18 +660,25 @@ function posterButton(item, { showNewBadge = false, layout = 'poster' } = {}) {
         : showExplicitNew
           ? `<span class="poster-new-badge">New</span>`
           : '';
+  const progressLabel = isStopped
+    ? progressUnknown
+      ? 'STOPPED'
+      : `STOPPED · ${percent}%`
+    : progressUnknown
+      ? 'Downloading…'
+      : `${percent}%`;
   const progress = downloading
-    ? `<div class="poster-download-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}" aria-label="${isStopped ? `Download stopped at ${percent} percent` : `Download ${percent} percent`}">
+    ? `<div class="poster-download-bar${progressUnknown ? ' is-indeterminate' : ''}" role="progressbar" aria-valuemin="0" aria-valuemax="100" ${progressUnknown ? '' : `aria-valuenow="${percent}"`} aria-label="${isStopped ? 'Download stopped' : progressUnknown ? 'Download in progress' : `Download ${percent} percent`}">
          <div class="poster-download-bar-track">
-           <div class="poster-download-bar-fill" style="width:${percent}%"></div>
+           <div class="poster-download-bar-fill" style="width:${progressUnknown ? 35 : percent}%"></div>
          </div>
-         <div class="poster-download-bar-label">${isStopped ? `STOPPED · ${percent}%` : `${percent}%`}</div>
+         <div class="poster-download-bar-label">${progressLabel}</div>
        </div>`
     : '';
 
   if (downloading) {
     return `
-      <button class="poster is-downloading ${isStopped ? 'is-stopped' : ''}" type="button" data-download-id="${escapeHtml(String(item.id))}" tabindex="0" title="${isStopped ? `STOPPED (${percent}%)` : `Downloading ${percent}%`}">
+      <button class="poster is-downloading ${isStopped ? 'is-stopped' : ''}" type="button" data-download-id="${escapeHtml(String(item.id))}" tabindex="0" title="${isStopped ? 'STOPPED' : progressUnknown ? 'Downloading…' : `Downloading ${percent}%`}">
         <div class="poster-frame">
           ${badge}
           ${posterMarkup(item)}
@@ -1265,6 +1275,83 @@ async function openProfileGate({ allowCancel = false, skipReload = false } = {})
   renderProfileGateTiles();
 }
 
+function openMediaDetails(type, id) {
+  if (type === 'movie') {
+    void showMovie(id).catch((error) => {
+      console.error('See More movie failed', error);
+    });
+    return;
+  }
+  if (type === 'series') {
+    void showSeries(id).catch((error) => {
+      console.error('See More series failed', error);
+    });
+  }
+}
+
+/** Exposed for Fire TV native player → WebView "See More". */
+window.__picseeSeeMore = (type, id) => {
+  const kind = type === 'series' ? 'series' : 'movie';
+  const mediaId = Number(id);
+  if (!Number.isFinite(mediaId) || mediaId <= 0) return;
+  openMediaDetails(kind, mediaId);
+};
+
+/**
+ * Fire TV Back: dismiss overlays / leave detail before the native layer asks to exit.
+ * Returns true when handled in-app (app must NOT quit).
+ */
+window.__picseeHandleBack = () => {
+  if (typeof window.isPicSeeWeatherOpen === 'function' && window.isPicSeeWeatherOpen()) {
+    window.closePicSeeWeather?.();
+    return true;
+  }
+  if (isTrailerOpen()) {
+    if (trailerIsFullscreen) {
+      trailerIsFullscreen = false;
+      syncTrailerControlLabels();
+      trailerFullscreenToggle?.focus();
+    } else {
+      closeTrailer();
+    }
+    return true;
+  }
+  if (!playerShell.classList.contains('hidden')) {
+    closePlayer();
+    return true;
+  }
+  if (isPickForMeOpen()) {
+    closePickForMeModal({ restoreFocus: true });
+    return true;
+  }
+  if (isFilterMenuOpen()) {
+    closeFilterMenu({ restoreFocus: true });
+    return true;
+  }
+  if (isGenreMenuOpen()) {
+    closeGenreMenu({ restoreFocus: true });
+    return true;
+  }
+  if (isProfileGateOpen() && profileGateAllowCancel) {
+    closeProfileGate();
+    return true;
+  }
+  if (screen?.querySelector('.detail')) {
+    const backBtn = document.getElementById('detail-back');
+    if (backBtn) {
+      backBtn.click();
+      return true;
+    }
+    void showHome();
+    return true;
+  }
+  if (currentNav && currentNav !== 'home') {
+    void showHome();
+    return true;
+  }
+  return false;
+};
+
 function bindPosterClicks(root) {
   if (!root) return;
   root.querySelectorAll('[data-open-type]').forEach((button) => {
@@ -1276,27 +1363,23 @@ function bindPosterClicks(root) {
       const type = button.dataset.openType;
       const id = Number(button.dataset.openId);
       if (!type || !Number.isFinite(id) || id <= 0) return;
+      // Movies & episodes: play immediately. Series still opens the detail page.
       if (type === 'movie') {
-        void showMovie(id).catch((error) => {
-          console.error('More Info movie failed', error);
+        void playMovie(id).catch((error) => {
+          console.error('Play movie failed', error);
         });
         return;
       }
       if (type === 'series') {
         void showSeries(id).catch((error) => {
-          console.error('More Info series failed', error);
+          console.error('Open series failed', error);
         });
         return;
       }
       if (type === 'episode') {
-        const seriesId = Number(button.dataset.openSeriesId);
-        if (seriesId > 0) {
-          void showSeries(seriesId).catch((error) => {
-            console.error('More Info episode series failed', error);
-          });
-        } else {
-          void resumeEpisode(id);
-        }
+        void resumeEpisode(id).catch((error) => {
+          console.error('Play episode failed', error);
+        });
       }
     });
   });
@@ -2031,38 +2114,49 @@ function renderRows(rows) {
     .join('');
 }
 
-function countDownloadFiles(items = []) {
-  return (Array.isArray(items) ? items : []).reduce((sum, item) => {
-    const paths = item?.filePaths;
-    if (Array.isArray(paths) && paths.length) return sum + paths.length;
-    return sum + 1;
-  }, 0);
-}
-
 function updateNavDownloadAlert(items = []) {
   if (!navDownloadsAlert || !navDownloadsLabel) return;
   const list = Array.isArray(items) ? items : [];
   if (!list.length) {
     navDownloadsAlert.hidden = true;
     navDownloadsAlert.classList.remove('is-stopped');
+    navDownloadsAlert.removeAttribute('aria-label');
     return;
   }
 
   const active = list.filter((i) => i.status !== 'stopped');
   const allStopped = active.length === 0;
-  const fileCount = countDownloadFiles(allStopped ? list : active);
+  // Count show/movie cards (matches the Downloading rail), not raw episode files.
+  const shown = allStopped ? list : active;
+  const cardCount = shown.length;
   navDownloadsAlert.classList.toggle('is-stopped', allStopped);
-
-  if (fileCount === 1) {
-    const pct = Math.max(0, Math.min(100, Math.round(Number(list[0].progressPercent) || 0)));
-    navDownloadsLabel.textContent = allStopped ? `1 Stopped · ${pct}%` : `Downloading · ${pct}%`;
-  } else if (allStopped) {
-    navDownloadsLabel.textContent = `${fileCount} Stopped`;
-  } else {
-    navDownloadsLabel.textContent = `${fileCount} Downloading`;
-  }
+  navDownloadsLabel.textContent = String(cardCount);
+  navDownloadsAlert.setAttribute(
+    'aria-label',
+    allStopped
+      ? `${cardCount} stopped download${cardCount === 1 ? '' : 's'}`
+      : `${cardCount} downloading`
+  );
+  navDownloadsAlert.title = allStopped
+    ? `${cardCount} stopped — jump to downloads`
+    : `${cardCount} downloading — jump to downloads`;
 
   navDownloadsAlert.hidden = false;
+}
+
+function formatNavClock(date = new Date()) {
+  return date.toLocaleString(undefined, {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function updateNavClock() {
+  const el = document.getElementById('nav-clock');
+  if (el) el.textContent = formatNavClock();
 }
 
 function jumpToDownloadingRow() {
@@ -2104,14 +2198,25 @@ function updateDownloadCardsInPlace(downloading = []) {
 
     const percent = Math.max(0, Math.min(100, Math.round(Number(item.progressPercent) || 0)));
     const isStopped = item.status === 'stopped';
+    const isMixed = item.status === 'mixed';
+    const progressUnknown =
+      Boolean(item.progressUnknown) || String(item.subtitle || '').includes('so far');
     const badgeText = isStopped
       ? 'STOPPED'
-      : item.status === 'finalizing'
-        ? 'Almost ready'
-        : 'Downloading';
+      : isMixed
+        ? 'Mixed'
+        : item.status === 'finalizing'
+          ? 'Almost ready'
+          : 'Downloading';
 
     card.classList.toggle('is-stopped', isStopped);
-    card.title = isStopped ? `STOPPED (${percent}%)` : `Downloading ${percent}%`;
+    card.title = isStopped
+      ? 'STOPPED'
+      : progressUnknown
+        ? 'Downloading…'
+        : isMixed
+          ? `Mixed progress (${percent}%)`
+          : `Downloading ${percent}%`;
 
     const badge = card.querySelector('.poster-download-badge');
     if (badge) {
@@ -2121,17 +2226,37 @@ function updateDownloadCardsInPlace(downloading = []) {
 
     const bar = card.querySelector('.poster-download-bar');
     if (bar) {
-      bar.setAttribute('aria-valuenow', String(percent));
+      bar.classList.toggle('is-indeterminate', progressUnknown && !isStopped);
+      if (progressUnknown) bar.removeAttribute('aria-valuenow');
+      else bar.setAttribute('aria-valuenow', String(percent));
+      bar.setAttribute(
+        'aria-label',
+        isStopped
+          ? 'Download stopped'
+          : progressUnknown
+            ? 'Download in progress'
+            : `Download ${percent} percent`
+      );
     }
 
     const fill = card.querySelector('.poster-download-bar-fill');
-    if (fill) fill.style.width = `${percent}%`;
+    if (fill) fill.style.width = progressUnknown && !isStopped ? '35%' : `${percent}%`;
 
     const label = card.querySelector('.poster-download-bar-label');
-    if (label) label.textContent = isStopped ? `STOPPED · ${percent}%` : `${percent}%`;
+    if (label) {
+      label.textContent = isStopped
+        ? 'STOPPED'
+        : progressUnknown
+          ? 'Downloading…'
+          : `${percent}%`;
+    }
 
     const sub = card.querySelector('.poster-caption span');
-    if (sub) sub.textContent = item.subtitle || (isStopped ? 'Stopped' : `${percent}% complete`);
+    if (sub) {
+      sub.textContent =
+        item.subtitle ||
+        (isStopped ? 'Stopped' : progressUnknown ? 'Downloading…' : `${percent}% complete`);
+    }
   }
 
   // If the Downloading row has zero cards left, remove the whole row cleanly.
@@ -3990,25 +4115,35 @@ function showPlayerEndOverlay(ctx, { standalone = false } = {}) {
         nextEp
           ? `<div class="player-end-upnext">
                <div class="player-end-upnext-copy">
-                 <span class="player-end-upnext-kicker" id="player-end-countdown">Up Next in ${secondsLeft}s</span>
+                 <span class="player-end-upnext-kicker" id="player-end-countdown">Playing next in ${secondsLeft}s…</span>
                  <strong class="player-end-upnext-title">${escapeHtml(nextCode)}${nextEp.title ? ` · ${escapeHtml(nextEp.title)}` : ''}</strong>
                  ${nextEp.overview ? `<p class="player-end-upnext-overview">${escapeHtml(nextEp.overview.slice(0, 140))}${nextEp.overview.length > 140 ? '…' : ''}</p>` : ''}
                </div>
-               <button id="player-end-play-next" class="btn btn-primary" type="button" tabindex="0">
-                 <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
-                 Play ${escapeHtml(nextCode)}
-               </button>
+               <div class="player-end-upnext-actions">
+                 <button id="player-end-play-next" class="btn btn-primary" type="button" tabindex="0">
+                   <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
+                   Play ${escapeHtml(nextCode)} Now
+                 </button>
+                 <button id="player-end-cancel-next" class="btn btn-secondary" type="button" tabindex="0">
+                   Cancel autoplay
+                 </button>
+               </div>
              </div>`
           : nextCol
             ? `<div class="player-end-upnext">
                  <div class="player-end-upnext-copy">
-                   <span class="player-end-upnext-kicker">Next in ${escapeHtml(ctx.collectionName || 'Collection')}</span>
+                   <span class="player-end-upnext-kicker" id="player-end-countdown">Playing next in ${secondsLeft}s…</span>
                    <strong class="player-end-upnext-title">${escapeHtml(displayTitle(nextCol.title))}${nextCol.year ? ` (${nextCol.year})` : ''}</strong>
                  </div>
-                 <button id="player-end-play-next-movie" class="btn btn-primary" type="button" tabindex="0">
-                   <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
-                   Play Next Movie
-                 </button>
+                 <div class="player-end-upnext-actions">
+                   <button id="player-end-play-next-movie" class="btn btn-primary" type="button" tabindex="0">
+                     <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
+                     Play Next Movie Now
+                   </button>
+                   <button id="player-end-cancel-next" class="btn btn-secondary" type="button" tabindex="0">
+                     Cancel autoplay
+                   </button>
+                 </div>
                </div>`
             : ''
       }
@@ -4031,17 +4166,16 @@ function showPlayerEndOverlay(ctx, { standalone = false } = {}) {
 
   const statusEl = document.getElementById('player-end-rating-status');
   const countdownEl = document.getElementById('player-end-countdown');
+  const hasMovieAutoNext = Boolean(nextCol);
 
-  const pauseCountdown = () => {
-    if (endCountdownTimer) {
-      clearEndCountdown();
-      if (countdownEl) countdownEl.textContent = 'Up Next';
-    }
+  const stopAutoNext = (label = 'Autoplay cancelled') => {
+    clearEndCountdown();
+    if (countdownEl) countdownEl.textContent = label;
   };
 
   bindRatingContainer(playerEndOverlay.querySelector('.player-end-ratings'), {
     onSaved: (val) => {
-      pauseCountdown();
+      // Keep countdown running — rating should not cancel next episode.
       ctx.userRating = val;
       if (statusEl) {
         const label = RATING_OPTIONS.find((o) => o.value === val)?.label;
@@ -4060,12 +4194,18 @@ function showPlayerEndOverlay(ctx, { standalone = false } = {}) {
     });
   };
 
-  document.getElementById('player-end-play-next')?.addEventListener('click', launchNextEpisode);
-
-  document.getElementById('player-end-play-next-movie')?.addEventListener('click', () => {
+  const launchNextMovie = () => {
     clearEndCountdown();
     hidePlayerEndOverlay();
     if (nextCol) void playMovie(nextCol.id, null, { fromStart: true });
+  };
+
+  document.getElementById('player-end-play-next')?.addEventListener('click', launchNextEpisode);
+  document.getElementById('player-end-play-next-movie')?.addEventListener('click', launchNextMovie);
+
+  document.getElementById('player-end-cancel-next')?.addEventListener('click', () => {
+    stopAutoNext('Autoplay cancelled — stay here');
+    document.getElementById('player-end-done')?.focus({ preventScroll: true });
   });
 
   document.getElementById('player-end-replay')?.addEventListener('click', () => {
@@ -4076,22 +4216,28 @@ function showPlayerEndOverlay(ctx, { standalone = false } = {}) {
   });
 
   document.getElementById('player-end-done')?.addEventListener('click', () => {
+    clearEndCountdown();
     closePlayer();
   });
 
-  if (hasAutoNext) {
+  if (hasAutoNext || hasMovieAutoNext) {
     endCountdownTimer = window.setInterval(() => {
       secondsLeft -= 1;
-      if (countdownEl) countdownEl.textContent = `Up Next in ${Math.max(0, secondsLeft)}s`;
+      if (countdownEl) {
+        countdownEl.textContent = `Playing next in ${Math.max(0, secondsLeft)}s…`;
+      }
       if (secondsLeft <= 0) {
-        launchNextEpisode();
+        if (hasAutoNext) launchNextEpisode();
+        else launchNextMovie();
       }
     }, 1000);
   }
 
+  // Default focus: Play Next (Yes) so remote OK starts next; Cancel is one move away.
   const initialFocus =
-    playerEndOverlay.querySelector('.end-rate-btn--good') ||
     document.getElementById('player-end-play-next') ||
+    document.getElementById('player-end-play-next-movie') ||
+    playerEndOverlay.querySelector('.end-rate-btn--good') ||
     document.getElementById('player-end-done');
   initialFocus?.focus({ preventScroll: true });
 }
@@ -4136,6 +4282,29 @@ document.addEventListener('visibilitychange', () => {
   })();
 });
 
+function syncPlayerSeeMore(options = {}) {
+  if (!playerSeeMore) return;
+  const movieId = Number(options.movieId) || 0;
+  const seriesId = Number(options.seriesId) || 0;
+  if (movieId > 0) {
+    playerSeeMore.hidden = false;
+    playerSeeMore.dataset.openType = 'movie';
+    playerSeeMore.dataset.openId = String(movieId);
+    playerSeeMore.textContent = 'See More';
+    return;
+  }
+  if (seriesId > 0) {
+    playerSeeMore.hidden = false;
+    playerSeeMore.dataset.openType = 'series';
+    playerSeeMore.dataset.openId = String(seriesId);
+    playerSeeMore.textContent = 'See More';
+    return;
+  }
+  playerSeeMore.hidden = true;
+  delete playerSeeMore.dataset.openType;
+  delete playerSeeMore.dataset.openId;
+}
+
 function openPlayer(title, src, options = {}) {
   teardownHeroPreview();
   hidePlayerEndOverlay();
@@ -4149,6 +4318,9 @@ function openPlayer(title, src, options = {}) {
   if (window.NewflixNative && typeof window.NewflixNative.play === 'function') {
     const kind = options.episodeId ? 'episode' : 'movie';
     const id = options.episodeId || options.movieId || 0;
+    const seeMoreId = options.episodeId
+      ? Number(options.seriesId) || 0
+      : Number(options.movieId) || 0;
     pendingNativePlayback = {
       ...activePlaybackContext,
       startedAt: Date.now(),
@@ -4159,12 +4331,14 @@ function openPlayer(title, src, options = {}) {
       kind,
       String(id),
       Number(options.startAt || 0) || 0,
+      String(seeMoreId || 0),
     );
     return;
   }
 
   lastFocus = document.activeElement;
   playerTitle.textContent = title;
+  syncPlayerSeeMore(options);
   hidePlayerError();
   clearSubtitleTracks();
   playerShell.classList.remove('hidden');
@@ -4359,6 +4533,11 @@ function closePlayer() {
   player.removeAttribute('src');
   player.load();
   hidePlayerError();
+  if (playerSeeMore) {
+    playerSeeMore.hidden = true;
+    delete playerSeeMore.dataset.openType;
+    delete playerSeeMore.dataset.openId;
+  }
   playerShell.classList.add('hidden');
   playerShell.setAttribute('aria-hidden', 'true');
   if (lastFocus && typeof lastFocus.focus === 'function') lastFocus.focus();
@@ -4400,6 +4579,14 @@ document.querySelectorAll('[data-nav]').forEach((el) => {
 });
 
 playerBack.addEventListener('click', closePlayer);
+
+playerSeeMore?.addEventListener('click', () => {
+  const type = playerSeeMore.dataset.openType;
+  const id = Number(playerSeeMore.dataset.openId);
+  if (!type || !Number.isFinite(id) || id <= 0) return;
+  closePlayer();
+  openMediaDetails(type, id);
+});
 
 trailerBack?.addEventListener('click', closeTrailer);
 trailerShell?.addEventListener('click', (event) => {
@@ -4718,10 +4905,9 @@ navDownloadsAlert?.addEventListener('click', () => {
 });
 
 navMenuBtn?.addEventListener('click', () => {
+  // Fire TV only: clock doubles as App Menu / Settings. Never reload the page.
   if (window.NewflixNative && typeof window.NewflixNative.openMenu === 'function') {
     window.NewflixNative.openMenu();
-  } else {
-    window.location.reload();
   }
 });
 
@@ -4772,8 +4958,15 @@ async function boot() {
   if (window.NewflixNative) {
     document.documentElement.classList.add('firetv');
     document.body?.classList.add('firetv');
-    document.querySelector('.preview-tag')?.remove();
+    // Clock doubles as Settings / App Menu on Fire TV only.
+    if (navMenuBtn) {
+      navMenuBtn.setAttribute('aria-label', 'App Menu');
+      navMenuBtn.setAttribute('data-tooltip', 'App Menu');
+    }
   }
+
+  updateNavClock();
+  window.setInterval(updateNavClock, 30_000);
 
   // Warm-load profiles in parallel during silent PicSee splash
   const profilesPromise = loadProfiles().catch(() => []);

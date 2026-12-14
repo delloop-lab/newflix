@@ -20,6 +20,9 @@ import android.webkit.WebViewClient
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.FragmentActivity
 
 /**
@@ -36,13 +39,37 @@ class MainActivity : FragmentActivity() {
     private lateinit var loading: ProgressBar
     private lateinit var errorView: TextView
     private var pageLoadedOnce = false
+    private var exitDialog: AlertDialog? = null
+    private var backHandling = false
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    private val playerLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode != RESULT_OK) return@registerForActivityResult
+            val data = result.data ?: return@registerForActivityResult
+            val kind = data.getStringExtra(PlayerActivity.EXTRA_SEE_MORE_KIND) ?: return@registerForActivityResult
+            val id = data.getLongExtra(PlayerActivity.EXTRA_SEE_MORE_ID, -1L)
+            if (id <= 0L) return@registerForActivityResult
+            val safeKind = if (kind == "series") "series" else "movie"
+            val js =
+                "window.__picseeSeeMore && window.__picseeSeeMore('${safeKind}', $id);"
+            web.evaluateJavascript(js, null)
+        }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         applyServerUrlFromIntent(intent)
         setContentView(R.layout.activity_home)
+
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    requestBackNavigation()
+                }
+            },
+        )
 
         web = findViewById(R.id.web)
         loading = findViewById(R.id.loading)
@@ -164,12 +191,16 @@ class MainActivity : FragmentActivity() {
                   var kind = options.episodeId ? 'episode' : 'movie';
                   var id = options.episodeId || options.movieId || 0;
                   var startAt = options.startAt || 0;
+                  var seeMoreId = options.episodeId
+                    ? (options.seriesId || 0)
+                    : (options.movieId || 0);
                   NewflixNative.play(
                     String(title || ''),
                     String(src || ''),
                     kind,
                     String(id),
-                    Number(startAt) || 0
+                    Number(startAt) || 0,
+                    String(seeMoreId || 0)
                   );
                 };
               }
@@ -204,14 +235,69 @@ class MainActivity : FragmentActivity() {
             startActivity(Intent(this, SettingsActivity::class.java))
             return true
         }
-        if (keyCode == KeyEvent.KEYCODE_BACK && web.canGoBack()) {
-            web.goBack()
-            return true
-        }
+        // Never let Back finish the activity here — OnBackPressedCallback asks to confirm exit.
         return super.onKeyDown(keyCode, event)
     }
 
+    private fun requestBackNavigation() {
+        if (exitDialog?.isShowing == true || backHandling) return
+        if (!::web.isInitialized || !pageLoadedOnce) {
+            confirmExitApp()
+            return
+        }
+
+        backHandling = true
+        val safety =
+            Runnable {
+                if (!backHandling) return@Runnable
+                backHandling = false
+                confirmExitApp()
+            }
+        mainHandler.postDelayed(safety, 900)
+        val js =
+            """
+            (function() {
+              try {
+                if (typeof window.__picseeHandleBack === 'function') {
+                  return window.__picseeHandleBack() ? 'handled' : 'exit';
+                }
+              } catch (e) {}
+              return 'exit';
+            })();
+            """.trimIndent()
+        web.evaluateJavascript(js) { raw ->
+            mainHandler.removeCallbacks(safety)
+            if (!backHandling) return@evaluateJavascript
+            backHandling = false
+            val result = raw?.trim('"')?.lowercase().orEmpty()
+            if (result == "handled") return@evaluateJavascript
+            confirmExitApp()
+        }
+    }
+
+    private fun confirmExitApp() {
+        if (exitDialog?.isShowing == true) return
+        val dialog =
+            AlertDialog.Builder(this)
+                .setTitle(R.string.exit_title)
+                .setMessage(R.string.exit_message)
+                .setPositiveButton(R.string.exit_confirm) { _, _ ->
+                    finish()
+                }
+                .setNegativeButton(R.string.exit_cancel, null)
+                .setOnDismissListener {
+                    exitDialog = null
+                }
+                .create()
+        exitDialog = dialog
+        dialog.show()
+        // Prefer Stay so an accidental second Back doesn't quit.
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.requestFocus()
+    }
+
     override fun onDestroy() {
+        exitDialog?.dismiss()
+        exitDialog = null
         mainHandler.removeCallbacksAndMessages(null)
         web.destroy()
         super.onDestroy()
@@ -226,20 +312,37 @@ class MainActivity : FragmentActivity() {
         }
 
         @JavascriptInterface
-        fun play(title: String, src: String, kind: String, id: String, startAt: Double) {
+        fun play(
+            title: String,
+            src: String,
+            kind: String,
+            id: String,
+            startAt: Double,
+            seeMoreId: String,
+        ) {
             runOnUiThread {
                 val mediaId = id.toLongOrNull() ?: -1L
                 if (src.isBlank()) {
                     Toast.makeText(this@MainActivity, R.string.error_play, Toast.LENGTH_SHORT).show()
                     return@runOnUiThread
                 }
-                startActivity(
+                val openId = seeMoreId.toLongOrNull() ?: 0L
+                val seeMoreKind =
+                    when {
+                        kind == "episode" && openId > 0L -> "series"
+                        kind == "movie" -> "movie"
+                        openId > 0L -> "movie"
+                        else -> ""
+                    }
+                playerLauncher.launch(
                     Intent(this@MainActivity, PlayerActivity::class.java)
                         .putExtra(PlayerActivity.EXTRA_TITLE, title)
                         .putExtra(PlayerActivity.EXTRA_PLAY_URL, src)
                         .putExtra(PlayerActivity.EXTRA_KIND, kind)
                         .putExtra(PlayerActivity.EXTRA_MEDIA_ID, mediaId)
-                        .putExtra(PlayerActivity.EXTRA_START_AT, startAt.toLong()),
+                        .putExtra(PlayerActivity.EXTRA_START_AT, startAt.toLong())
+                        .putExtra(PlayerActivity.EXTRA_SEE_MORE_KIND, seeMoreKind)
+                        .putExtra(PlayerActivity.EXTRA_SEE_MORE_ID, openId),
                 )
             }
         }

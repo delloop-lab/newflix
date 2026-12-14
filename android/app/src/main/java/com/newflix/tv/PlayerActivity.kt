@@ -62,9 +62,14 @@ class PlayerActivity : FragmentActivity() {
     private lateinit var btnSubtitles: ImageButton
     private lateinit var btnSpeed: View
     private lateinit var btnNextEpisode: Button
+    private lateinit var btnSeeMore: Button
+    private var seeMoreKind: String = ""
+    private var seeMoreId: Long = -1L
     private lateinit var nextEpisodeCard: View
     private lateinit var txtNextEpisodeTitle: TextView
+    private lateinit var txtNextEpisodeCountdown: TextView
     private lateinit var btnPlayNextNow: Button
+    private lateinit var btnCancelNextEpisode: Button
     private lateinit var btnSubDone: Button
     private lateinit var audioTracksContainer: LinearLayout
     private lateinit var tracksContainer: LinearLayout
@@ -74,10 +79,12 @@ class PlayerActivity : FragmentActivity() {
 
     private var nextEpisode: NextEpisodeInfo? = null
     private var nextPromptDismissed = false
+    private var nextAutoplaySecondsLeft = 0
     private var selectedAudioGroupIndex: Int = 0
 
     private val handler = Handler(Looper.getMainLooper())
     private val hideHudRunnable = Runnable { hideHud() }
+    private val nextAutoplayTickRunnable = Runnable { onNextAutoplayTick() }
 
     private var pendingSeekMs: Long? = null
     private val commitSeekRunnable = Runnable { commitPendingSeek() }
@@ -115,6 +122,8 @@ class PlayerActivity : FragmentActivity() {
         val playPath = intent.getStringExtra(EXTRA_PLAY_URL)
         mediaKind = intent.getStringExtra(EXTRA_KIND) ?: "movie"
         mediaId = intent.getLongExtra(EXTRA_MEDIA_ID, -1L)
+        seeMoreKind = intent.getStringExtra(EXTRA_SEE_MORE_KIND).orEmpty()
+        seeMoreId = intent.getLongExtra(EXTRA_SEE_MORE_ID, -1L)
         val startAt = intent.getLongExtra(EXTRA_START_AT, 0L)
 
         if (playPath.isNullOrBlank()) {
@@ -246,9 +255,12 @@ class PlayerActivity : FragmentActivity() {
         btnSubtitles = findViewById(R.id.btn_subtitles)
         btnSpeed = findViewById(R.id.btn_speed)
         btnNextEpisode = findViewById(R.id.btn_next_episode)
+        btnSeeMore = findViewById(R.id.btn_see_more)
         nextEpisodeCard = findViewById(R.id.next_episode_card)
         txtNextEpisodeTitle = findViewById(R.id.txt_next_episode_title)
+        txtNextEpisodeCountdown = findViewById(R.id.txt_next_episode_countdown)
         btnPlayNextNow = findViewById(R.id.btn_play_next_now)
+        btnCancelNextEpisode = findViewById(R.id.btn_cancel_next_episode)
         btnSubDone = findViewById(R.id.btn_sub_done)
         audioTracksContainer = findViewById(R.id.audio_tracks_container)
         tracksContainer = findViewById(R.id.sub_tracks_container)
@@ -260,6 +272,22 @@ class PlayerActivity : FragmentActivity() {
 
         btnNextEpisode.setOnClickListener { playNextEpisode() }
         btnPlayNextNow.setOnClickListener { playNextEpisode() }
+        btnCancelNextEpisode.setOnClickListener { cancelNextAutoplay() }
+
+        if (seeMoreKind.isNotBlank() && seeMoreId > 0L) {
+            btnSeeMore.visibility = View.VISIBLE
+            btnSeeMore.setOnClickListener {
+                setResult(
+                    RESULT_OK,
+                    Intent()
+                        .putExtra(EXTRA_SEE_MORE_KIND, seeMoreKind)
+                        .putExtra(EXTRA_SEE_MORE_ID, seeMoreId),
+                )
+                finish()
+            }
+        } else {
+            btnSeeMore.visibility = View.GONE
+        }
 
         btnBack.setOnClickListener { finish() }
         btnPlayPause.setOnClickListener {
@@ -347,12 +375,11 @@ class PlayerActivity : FragmentActivity() {
             return super.dispatchKeyEvent(event)
         }
 
-        // 1b. Next Episode prompt open while HUD hidden: Back dismisses prompt, Select plays next.
+        // 1b. Next Episode prompt open while HUD hidden: Back cancels autoplay, Select plays next.
         if (nextEpisodeCard.visibility == View.VISIBLE && hud.visibility != View.VISIBLE) {
             if (code == KeyEvent.KEYCODE_BACK) {
                 if (event.action == KeyEvent.ACTION_UP) {
-                    nextPromptDismissed = true
-                    nextEpisodeCard.visibility = View.GONE
+                    cancelNextAutoplay()
                 }
                 return true
             }
@@ -562,6 +589,7 @@ class PlayerActivity : FragmentActivity() {
     private fun openSubtitlePanel() {
         commitPendingSeek()
         handler.removeCallbacks(hideHudRunnable)
+        stopNextAutoplayTicker()
         nextEpisodeCard.visibility = View.GONE
         rebuildSubtitlePanel()
         subtitlePanel.visibility = View.VISIBLE
@@ -576,21 +604,69 @@ class PlayerActivity : FragmentActivity() {
         scheduleHudHide()
     }
 
+    private fun stopNextAutoplayTicker() {
+        handler.removeCallbacks(nextAutoplayTickRunnable)
+        nextAutoplaySecondsLeft = 0
+    }
+
+    private fun updateNextCountdownLabel() {
+        if (nextAutoplaySecondsLeft > 0) {
+            txtNextEpisodeCountdown.text = "Playing next in ${nextAutoplaySecondsLeft}s…"
+        } else {
+            txtNextEpisodeCountdown.text = "UP NEXT"
+        }
+    }
+
+    private fun onNextAutoplayTick() {
+        if (nextEpisodeCard.visibility != View.VISIBLE || nextPromptDismissed) {
+            stopNextAutoplayTicker()
+            return
+        }
+        nextAutoplaySecondsLeft -= 1
+        updateNextCountdownLabel()
+        if (nextAutoplaySecondsLeft <= 0) {
+            playNextEpisode()
+            return
+        }
+        handler.postDelayed(nextAutoplayTickRunnable, 1_000L)
+    }
+
+    private fun startNextAutoplayCountdown() {
+        stopNextAutoplayTicker()
+        nextAutoplaySecondsLeft = 10
+        updateNextCountdownLabel()
+        handler.postDelayed(nextAutoplayTickRunnable, 1_000L)
+    }
+
+    private fun cancelNextAutoplay() {
+        nextPromptDismissed = true
+        stopNextAutoplayTicker()
+        txtNextEpisodeCountdown.text = "Autoplay cancelled"
+        nextEpisodeCard.visibility = View.GONE
+    }
+
     private fun showNextEpisodePrompt(forceFocus: Boolean = false) {
         val next = nextEpisode ?: return
         if (nextPromptDismissed && !forceFocus) return
         if (subtitlePanel.visibility == View.VISIBLE) return
         txtNextEpisodeTitle.text = next.title
-        if (nextEpisodeCard.visibility != View.VISIBLE) {
+        val newlyShown = nextEpisodeCard.visibility != View.VISIBLE
+        if (newlyShown) {
             nextEpisodeCard.visibility = View.VISIBLE
+            startNextAutoplayCountdown()
             if (forceFocus || hud.visibility != View.VISIBLE) {
                 btnPlayNextNow.requestFocus()
             }
+        } else if (forceFocus) {
+            // Episode ended: restart countdown and focus Play Next (default Yes).
+            startNextAutoplayCountdown()
+            btnPlayNextNow.requestFocus()
         }
     }
 
     private fun playNextEpisode() {
         val next = nextEpisode ?: return
+        stopNextAutoplayTicker()
         startActivity(
             Intent(this, PlayerActivity::class.java)
                 .putExtra(EXTRA_TITLE, next.title)
@@ -947,5 +1023,7 @@ class PlayerActivity : FragmentActivity() {
         const val EXTRA_KIND = "kind"
         const val EXTRA_MEDIA_ID = "media_id"
         const val EXTRA_START_AT = "start_at"
+        const val EXTRA_SEE_MORE_KIND = "see_more_kind"
+        const val EXTRA_SEE_MORE_ID = "see_more_id"
     }
 }

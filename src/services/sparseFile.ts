@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { isLikelyRemotePath } from './nasGuard.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -9,9 +10,13 @@ const execFileAsync = promisify(execFile);
  *
  * Must stay async — sync fsutil on NAS/SMB paths freezes the whole server
  * (Fire TV / admin UI stop responding while downloads are scanned).
+ *
+ * Skip fsutil on SMB/NAS entirely: opening sparse ranges there can lock the
+ * file ("user-mapped section open") and make qBittorrent error mid-download.
  */
 export async function getAllocatedBytes(filePath: string, logicalSize: number): Promise<number> {
   if (process.platform !== 'win32') return logicalSize;
+  if (isLikelyRemotePath(filePath)) return logicalSize;
   try {
     const { stdout } = await execFileAsync('fsutil', ['sparse', 'queryrange', filePath], {
       encoding: 'utf8',

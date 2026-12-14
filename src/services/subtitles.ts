@@ -704,12 +704,14 @@ export async function syncSubtitlesForMedia(
   }
 
   const tracks = listSubtitles(options.mediaType, options.mediaId);
-  logActivity('info', 'subtitles', `Synced ${tracks.length} subtitle(s)`, {
-    mediaType: options.mediaType,
-    mediaId: options.mediaId,
-    preferred: tracks.find((track) => track.preferred)?.label ?? null,
-    discovered: registered.length,
-  });
+  if (registered.length) {
+    logActivity('info', 'subtitles', `Synced ${tracks.length} subtitle(s)`, {
+      mediaType: options.mediaType,
+      mediaId: options.mediaId,
+      preferred: tracks.find((track) => track.preferred)?.label ?? null,
+      discovered: registered.length,
+    });
+  }
   return tracks;
 }
 

@@ -2,6 +2,7 @@ import Fastify, { type FastifyRequest } from 'fastify';
 import cors from '@fastify/cors';
 import fastifyStatic from '@fastify/static';
 import { spawn } from 'node:child_process';
+import net from 'node:net';
 import path from 'node:path';
 import { loadEnv, getEnvSummary, saveEnvKeys } from './config/loadEnv.js';
 import { loadPaths, saveLocalPaths, getProjectRoot, getLocalConfigFile } from './config/loadPaths.js';
@@ -66,8 +67,11 @@ import { ensureMediaFolders } from './services/ensureFolders.js';
 import {
   getEnabledWeatherRegionIds,
   getEnabledWeatherRegions,
+  getWeatherHomeCity,
   listWeatherRegionOptions,
   setEnabledWeatherRegionIds,
+  setWeatherHomeCity,
+  type WeatherHomeCity,
 } from './services/weatherRegions.js';
 import { getOverview } from './services/systemStatus.js';
 import { DownloadMonitor } from './services/downloadMonitor.js';
@@ -75,6 +79,7 @@ import { AutoLibraryService } from './services/autoLibrary.js';
 import {
   deleteStoppedDownload,
   getCachedActiveDownloads,
+  kickActiveDownloadsRefresh,
   startActiveDownloadsCache,
   stopActiveDownloadsCache,
 } from './services/activeDownloads.js';
@@ -140,7 +145,26 @@ loadEnv();
 const PORT = Number(process.env.NEWFLIX_PORT ?? 8787);
 const HOST = process.env.NEWFLIX_HOST ?? '0.0.0.0';
 
+function isPortInUse(port: number, host: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const probe = net.createServer();
+    probe.once('error', (error: NodeJS.ErrnoException) => {
+      resolve(error.code === 'EADDRINUSE');
+    });
+    probe.once('listening', () => {
+      probe.close(() => resolve(false));
+    });
+    probe.listen(port, host);
+  });
+}
+
 async function main(): Promise<void> {
+  // Exit 0 so START-NEWFLIX.bat stops instead of relaunching every few seconds.
+  if (await isPortInUse(PORT, HOST)) {
+    console.log(`PicSee is already running on port ${PORT} — open http://localhost:${PORT}`);
+    process.exit(0);
+  }
+
   const paths = loadPaths();
   initDatabase(paths);
   // Only ensure local SSD folders at boot. Probing Z:\ / W:\ with existsSync can
@@ -453,18 +477,28 @@ async function main(): Promise<void> {
   app.get('/api/settings/weather-regions', async () => ({
     available: listWeatherRegionOptions(),
     enabledIds: getEnabledWeatherRegionIds(),
+    homeCity: getWeatherHomeCity(),
   }));
 
-  app.put<{ Body: { enabledIds?: string[] } }>('/api/settings/weather-regions', async (request, reply) => {
+  app.put<{
+    Body: { enabledIds?: string[]; homeCity?: WeatherHomeCity | null; clearHomeCity?: boolean };
+  }>('/api/settings/weather-regions', async (request, reply) => {
     try {
       const enabledIds = setEnabledWeatherRegionIds(
         Array.isArray(request.body?.enabledIds) ? request.body.enabledIds : [],
       );
+      let homeCity = getWeatherHomeCity();
+      if (request.body?.clearHomeCity) {
+        homeCity = setWeatherHomeCity(null);
+      } else if (request.body && 'homeCity' in request.body) {
+        homeCity = setWeatherHomeCity(request.body.homeCity ?? null);
+      }
       logActivity('info', 'settings', `Updated Live Weather maps: ${enabledIds.join(', ')}`);
       return {
         ok: true,
         available: listWeatherRegionOptions(),
         enabledIds,
+        homeCity,
       };
     } catch (error) {
       return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
@@ -474,6 +508,7 @@ async function main(): Promise<void> {
   app.get('/api/tv/weather-config', async () => ({
     enabledIds: getEnabledWeatherRegionIds(),
     regions: getEnabledWeatherRegions(),
+    homeCity: getWeatherHomeCity(),
   }));
 
   let autoLibrary = new AutoLibraryService(paths);
@@ -941,6 +976,11 @@ async function main(): Promise<void> {
   });
   // Fire TV polls this often — serve background cache only (never walk Z:\ here).
   app.get('/api/tv/downloads', async () => ({ items: getCachedActiveDownloads() }));
+  // Admin can nudge a background refresh without blocking the request on a NAS walk.
+  app.post('/api/downloads/refresh', async () => {
+    kickActiveDownloadsRefresh();
+    return { ok: true, items: getCachedActiveDownloads() };
+  });
   app.delete<{ Params: { id: string } }>('/api/downloads/:id', async (request, reply) => {
     try {
       return await deleteStoppedDownload(paths, request.params.id);

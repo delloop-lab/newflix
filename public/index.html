@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>PicSee Admin</title>
     <link rel="icon" type="image/png" href="/picsee_p.png?v=20261213i" />
-    <link rel="stylesheet" href="/styles.css?v=20261213f" />
+    <link rel="stylesheet" href="/styles.css?v=20261214o" />
     <link rel="stylesheet" href="/glass-buttons.css?v=20261213l" />
   </head>
   <body>
@@ -20,7 +20,6 @@
           <button class="nav-item" data-panel="library">Movie Library</button>
           <button class="nav-item" data-panel="tv-library">TV Library</button>
           <button class="nav-item" data-panel="queue">Processing Queue</button>
-          <button class="nav-item" data-panel="downloads">Download Monitoring</button>
           <button class="nav-item" data-panel="torlnk">
             <span>Find &amp; Download</span>
             <span id="nav-torlnk-badge" class="nav-alert-badge" hidden>0</span>
@@ -136,47 +135,12 @@
               <button id="scan-library-btn" type="button" class="btn-secondary">Scan all library folders</button>
               <span id="scan-library-status" class="muted"></span>
             </div>
-            <div id="scan-library-progress" style="margin-bottom: 12px;"></div>
+            <div id="scan-library-progress" class="library-scan-panel" style="margin-bottom: 12px;"></div>
             <div id="queue-table" class="list"></div>
           </div>
         </section>
 
-        <section id="panel-downloads" class="panel">
-          <div class="card">
-            <h2>Active downloads</h2>
-            <p class="muted">In-progress video files under the watched download folders, with live progress.</p>
-            <div id="active-downloads" class="list"></div>
-          </div>
-          <div class="card">
-            <h2>Watched folders</h2>
-            <div id="download-folders" class="list"></div>
-          </div>
-          <div class="card">
-            <h2>Safety rules</h2>
-            <ul class="rules">
-              <li>Never move a file while it is still downloading</li>
-              <li>Never delete original media automatically</li>
-              <li>Never overwrite an existing movie</li>
-              <li>Never seed torrents</li>
-              <li>Destructive actions always need confirmation</li>
-            </ul>
-          </div>
-        </section>
-
         <section id="panel-torlnk" class="panel">
-          <div class="card" id="torlnk-queue-card">
-            <div class="torlnk-head-row">
-              <div>
-                <h2>Active torlnk Downloads</h2>
-                <p class="muted" id="torlnk-queue-sub">Downloads save to your watched folder and stop seeding automatically at 100%.</p>
-              </div>
-              <button id="torlnk-refresh-queue-btn" type="button" class="btn-secondary">Refresh Queue</button>
-            </div>
-            <div id="torlnk-queue-list" class="list">
-              <div class="empty">No active torlnk downloads.</div>
-            </div>
-          </div>
-
           <div class="card" id="torlnk-alerts-card">
             <div class="torlnk-head-row">
               <div>
@@ -201,9 +165,11 @@
             <div class="torlnk-head-row">
               <div>
                 <h2>Find &amp; Download</h2>
-                <p class="muted" id="torlnk-status-line">Headless search via torlnk · Never seed enforced</p>
+                <p class="muted" id="torlnk-status-line">Search and start torrents · Never seed enforced</p>
               </div>
-              <button id="torlnk-start-btn" type="button" class="btn-secondary" hidden>Start torlnk serve</button>
+              <div class="torlnk-head-actions">
+                <button id="torlnk-start-btn" type="button" class="btn-secondary" hidden>Start torlnk serve</button>
+              </div>
             </div>
             <form id="torlnk-search-form" class="torlnk-search-bar">
               <input
@@ -238,6 +204,29 @@
               <div class="empty">Enter a movie or show title above to search with <code>torlnk</code>.</div>
             </div>
             <div id="torlnk-sources-note" class="muted torlnk-sources-note"></div>
+          </div>
+
+          <div class="card" id="torlnk-queue-card">
+            <div class="torlnk-head-row">
+              <div>
+                <h2>Active downloads</h2>
+                <p class="muted" id="torlnk-queue-sub">
+                  Torrents started above · peers, speed, pause / retry · never-seed enforced
+                </p>
+              </div>
+              <button id="torlnk-refresh-queue-btn" type="button" class="btn-secondary">Refresh</button>
+            </div>
+            <div id="torlnk-queue-list" class="list">
+              <div class="empty">No active downloads. Search above and click Download to start one.</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Files on disk</h2>
+            <p class="muted">
+              Extra video files in watched folders from other apps (e.g. qBittorrent), finished leftovers waiting to import, or incomplete <code>.picsee-part</code> copies — not already listed above.
+            </p>
+            <div id="active-downloads" class="list"></div>
           </div>
         </section>
 
@@ -448,7 +437,6 @@
               </div>
               <div id="save-paths-status" class="muted form-hint"></div>
             </form>
-            <div id="settings-paths" class="list" style="margin-top: 16px;"></div>
           </div>
           <div class="card">
             <h2>API keys &amp; subtitle account</h2>
@@ -485,8 +473,24 @@
             <h2>Live Weather maps</h2>
             <p class="muted">
               Choose which regional maps appear on the TV <strong>Live Weather</strong> screen.
-              Unchecked regions are hidden from the main map pills.
+              Unchecked regions are hidden from the main map pills. Optional Home City centers the
+              <strong>Local Area</strong> map (saved for the TV).
             </p>
+            <div class="form-field" style="margin-bottom: 14px;">
+              <label for="weather-home-city-input">Home City (Local Area)</label>
+              <div class="queue-toolbar" style="margin-bottom: 6px; gap: 8px; flex-wrap: wrap;">
+                <input
+                  id="weather-home-city-input"
+                  type="search"
+                  autocomplete="off"
+                  placeholder="Search city…"
+                  style="flex: 1; min-width: 180px;"
+                />
+                <button id="weather-home-city-clear" type="button" class="btn-secondary">Clear</button>
+              </div>
+              <div id="weather-home-city-results" class="list" style="margin-bottom: 6px;"></div>
+              <p id="weather-home-city-current" class="muted" style="margin: 0;"></p>
+            </div>
             <div id="weather-regions-list" class="list" style="margin-bottom: 12px;"></div>
             <div class="queue-toolbar" style="margin-bottom: 0;">
               <button id="save-weather-regions-btn" type="button">Save Weather Maps</button>
@@ -556,6 +560,6 @@
         <div id="modal-body"></div>
       </div>
     </div>
-    <script src="/app.js?v=20261213o"></script>
+    <script src="/app.js?v=20261214o"></script>
   </body>
 </html>

@@ -121,15 +121,24 @@ export function resolveAdbPath(): string | null {
   return null;
 }
 
+const ADB_INFO_TTL_MS = 5 * 60 * 1000;
+let adbInfoCache: { at: number; info: AdbInfo } | null = null;
+
 export async function getAdbInfo(): Promise<AdbInfo> {
+  if (adbInfoCache && Date.now() - adbInfoCache.at < ADB_INFO_TTL_MS) {
+    return adbInfoCache.info;
+  }
   const resolved = resolveAdbPath() ?? 'adb';
+  let info: AdbInfo;
   try {
     const { stdout } = await execFileAsync(resolved, ['version'], { timeout: 6000 });
     const firstLine = stdout.split(/\r?\n/)[0]?.trim() || 'adb available';
-    return { available: true, path: resolved, version: firstLine };
+    info = { available: true, path: resolved, version: firstLine };
   } catch {
-    return { available: false, path: resolveAdbPath(), version: null };
+    info = { available: false, path: resolveAdbPath(), version: null };
   }
+  adbInfoCache = { at: Date.now(), info };
+  return info;
 }
 
 export function resolveApkPath(): string | null {

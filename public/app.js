@@ -15,13 +15,9 @@ const panelMeta = {
     title: 'Processing Queue',
     subtitle: 'Items waiting for review or processing',
   },
-  downloads: {
-    title: 'Download Monitoring',
-    subtitle: 'Live download progress and watched folders',
-  },
   torlnk: {
     title: 'Find & Download',
-    subtitle: 'Headless torrent search via torlnk with automatic never-seed enforcement',
+    subtitle: 'Search, start torrents, and track download progress',
   },
   firetv: {
     title: 'Fire TV',
@@ -619,6 +615,55 @@ async function runQueueAction(action, id, button) {
   }
 }
 
+let libraryScanPollTimer = null;
+let libraryScanWasRunning = false;
+
+function formatScanClock(iso) {
+  if (!iso) return '';
+  try {
+    return new Date(iso).toLocaleTimeString(undefined, {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+  } catch {
+    return String(iso).replace('T', ' ').slice(11, 19);
+  }
+}
+
+function libraryScanPhaseLabel(scan) {
+  if (scan.running && scan.phase === 'discovering') return 'Discovering folders';
+  if (scan.running && scan.phase === 'importing') return 'Importing videos';
+  if (scan.running) return 'Scanning';
+  if (scan.phase === 'done' || scan.finishedAt) return 'Finished';
+  return 'Idle';
+}
+
+function renderLibraryScanRecent(recent) {
+  const rows = Array.isArray(recent) ? recent.slice(0, 20) : [];
+  if (!rows.length) {
+    return '<div class="empty library-scan-log-empty">Scan activity will appear here…</div>';
+  }
+  return `
+    <div class="library-scan-log" aria-live="polite">
+      ${rows
+        .map((row) => {
+          const tone = row.ok ? 'ok' : 'danger';
+          const label = row.ok ? 'OK' : 'Fail';
+          return `
+            <div class="library-scan-log-row">
+              <span class="library-scan-log-time">${escapeHtml(formatScanClock(row.at))}</span>
+              ${badge(label, tone)}
+              <div class="library-scan-log-copy">
+                <strong>${escapeHtml(row.name || '')}</strong>
+                <div class="meta">${escapeHtml(row.detail || '')}</div>
+              </div>
+            </div>`;
+        })
+        .join('')}
+    </div>`;
+}
+
 function renderLibraryScanProgress(scan) {
   const mount = el('scan-library-progress');
   const btn = el('scan-library-btn');
@@ -627,35 +672,121 @@ function renderLibraryScanProgress(scan) {
 
   if (btn) btn.disabled = Boolean(scan.running);
 
-  if (scan.running && scan.total > 0) {
-    const pct = Math.min(100, Math.round((scan.processed / scan.total) * 100));
+  const total = Number(scan.total) || 0;
+  const processed = Number(scan.processed) || 0;
+  const imported = Number(scan.imported) || 0;
+  const failed = Number(scan.failed) || 0;
+  const skipped = Number(scan.skipped) || 0;
+  const pct =
+    scan.running && scan.phase === 'discovering'
+      ? 0
+      : total > 0
+        ? Math.min(100, Math.round((processed / total) * 100))
+        : scan.finishedAt
+          ? 100
+          : 0;
+  const phase = libraryScanPhaseLabel(scan);
+
+  if (scan.running) {
+    const discovering = scan.phase === 'discovering';
     if (status) {
-      status.textContent = `Scanning ${scan.processed} / ${scan.total} (${scan.imported} imported, ${scan.failed} failed)`;
+      status.textContent = discovering
+        ? `Discovering… checked ${processed} · ${skipped} already catalogued`
+        : `Scanning ${processed} / ${total} · imported ${imported} · failed ${failed}`;
     }
     mount.innerHTML = `
-      <div class="download-progress" style="margin-top: 4px;">
-        <div class="download-progress-track">
-          <div class="download-progress-fill" style="width:${pct}%"></div>
+      <div class="library-scan-card is-running">
+        <div class="library-scan-head">
+          <strong>${escapeHtml(phase)}</strong>
+          <span class="muted">${escapeHtml(scan.message || scan.currentFile || 'Working…')}</span>
         </div>
-        <span class="download-progress-label">${pct}%</span>
-      </div>
-      ${scan.currentFile ? `<div class="meta" style="margin-top: 6px;">Importing: ${escapeHtml(scan.currentFile)}</div>` : ''}
-    `;
-  } else if (scan.finishedAt && scan.total > 0) {
+        <div class="download-progress" style="margin-top: 8px;">
+          <div class="download-progress-track">
+            <div class="download-progress-fill${discovering ? ' is-mixed library-scan-indeterminate' : ''}" style="width:${discovering ? 35 : pct}%"></div>
+          </div>
+          <span class="download-progress-label">${discovering ? 'scan' : `${pct}%`}</span>
+        </div>
+        <div class="library-scan-stats">
+          <span>${discovering ? 'Checked' : 'Processed'} <strong>${processed}</strong>${!discovering && total ? ` / ${total}` : ''}</span>
+          <span>Imported <strong>${imported}</strong></span>
+          <span>Failed <strong>${failed}</strong></span>
+          <span>Skipped <strong>${skipped}</strong></span>
+        </div>
+        ${scan.currentFile ? `<div class="meta" style="margin-top: 8px;">${escapeHtml(scan.currentFile)}</div>` : ''}
+        ${scan.currentFolder ? `<div class="meta library-scan-folder" title="${escapeHtml(scan.currentFolder)}">Folder: ${escapeHtml(scan.currentFolder)}</div>` : ''}
+        ${renderLibraryScanRecent(scan.recent)}
+      </div>`;
+    return;
+  }
+
+  if (scan.finishedAt) {
     if (status) {
-      status.textContent = `Last scan: imported ${scan.imported} of ${scan.total} (${scan.failed} failed)`;
+      status.textContent =
+        total > 0
+          ? `Last scan: imported ${imported} of ${total} (${failed} failed, ${skipped} skipped)`
+          : 'Last scan: all videos already catalogued.';
     }
-    mount.innerHTML = '';
-  } else {
-    mount.innerHTML = '';
+    mount.innerHTML = `
+      <div class="library-scan-card">
+        <div class="library-scan-head">
+          <strong>${escapeHtml(phase)}</strong>
+          <span class="muted">${escapeHtml(scan.message || status?.textContent || '')}</span>
+        </div>
+        <div class="library-scan-stats">
+          <span>Imported <strong>${imported}</strong></span>
+          <span>Failed <strong>${failed}</strong></span>
+          <span>Skipped <strong>${skipped}</strong></span>
+          <span>Finished <strong>${escapeHtml(formatScanClock(scan.finishedAt))}</strong></span>
+        </div>
+        ${renderLibraryScanRecent(scan.recent)}
+      </div>`;
+    return;
+  }
+
+  mount.innerHTML = '';
+}
+
+function stopLibraryScanPolling() {
+  if (libraryScanPollTimer) {
+    clearInterval(libraryScanPollTimer);
+    libraryScanPollTimer = null;
+  }
+}
+
+function ensureLibraryScanPolling() {
+  if (libraryScanPollTimer) return;
+  libraryScanPollTimer = setInterval(() => {
+    void pollLibraryScan();
+  }, 900);
+}
+
+async function pollLibraryScan() {
+  try {
+    const res = await fetch('/api/library/scan/status');
+    if (!res.ok) return;
+    const scan = await res.json();
+    renderLibraryScanProgress(scan);
+    if (scan.running) {
+      libraryScanWasRunning = true;
+      ensureLibraryScanPolling();
+      return;
+    }
+    stopLibraryScanPolling();
+    if (libraryScanWasRunning) {
+      libraryScanWasRunning = false;
+      await refresh();
+    }
+  } catch {
+    /* ignore transient polling errors */
   }
 }
 
 async function scanLibraryFolders() {
   const status = el('scan-library-status');
   const button = el('scan-library-btn');
-  button.disabled = true;
-  status.textContent = 'Starting full library scan…';
+  if (button) button.disabled = true;
+  if (status) status.textContent = 'Starting full library scan…';
+  libraryScanWasRunning = true;
   try {
     const response = await fetch('/api/library/scan', {
       method: 'POST',
@@ -665,22 +796,72 @@ async function scanLibraryFolders() {
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || 'Library scan failed');
     renderLibraryScanProgress(payload);
-    if (!payload.running && payload.total === 0) {
-      status.textContent = 'All videos in movies/tv are already catalogued.';
+    if (payload.running) {
+      ensureLibraryScanPolling();
+      return;
+    }
+    libraryScanWasRunning = false;
+    if (Number(payload.total) === 0) {
+      if (status) status.textContent = 'All videos in movies/tv are already catalogued.';
     }
     await refresh();
   } catch (error) {
-    status.textContent = error instanceof Error ? error.message : String(error);
-    button.disabled = false;
+    libraryScanWasRunning = false;
+    if (status) status.textContent = error instanceof Error ? error.message : String(error);
+    if (button) button.disabled = false;
   }
 }
 
-function renderActiveDownloads(items = []) {
+const expandedDownloadIds = new Set();
+
+function downloadStatusLabel(status) {
+  if (status === 'stopped') return 'STALLED';
+  if (status === 'finalizing') return 'Finalizing';
+  if (status === 'mixed') return 'Mixed';
+  return 'Downloading';
+}
+
+function downloadStatusTone(status, growing) {
+  if (status === 'stopped') return 'danger';
+  if (status === 'mixed') return 'warn';
+  if (status === 'finalizing') return 'ok';
+  return growing ? 'warn' : 'ok';
+}
+
+function renderDownloadPartRow(part) {
+  const percent = Math.max(0, Math.min(100, Math.round(Number(part.progressPercent) || 0)));
+  const statusText = downloadStatusLabel(part.status);
+  const tone = downloadStatusTone(part.status, part.growing);
+  const fillClass =
+    part.status === 'stopped'
+      ? 'download-progress-fill is-stalled'
+      : part.status === 'finalizing'
+        ? 'download-progress-fill is-done'
+        : 'download-progress-fill';
+  return `
+    <div class="download-part">
+      <div class="download-part-head">
+        <strong>${escapeHtml(part.label || 'Episode')}</strong>
+        ${badge(statusText, tone)}
+        <span class="download-progress-label">${percent}%</span>
+      </div>
+      <div class="meta download-part-path" title="${escapeHtml(part.filePath || '')}">${escapeHtml(part.filePath || '')}</div>
+      <div class="meta">${escapeHtml(part.sizeLabel || '')}</div>
+      <div class="download-progress download-progress--compact" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}">
+        <div class="download-progress-track">
+          <div class="${fillClass}" style="width:${percent}%"></div>
+        </div>
+      </div>
+    </div>`;
+}
+
+function renderActiveDownloads(items = [], options = {}) {
   const mount = el('active-downloads');
   if (!mount) return;
 
   if (!items.length) {
     mount.innerHTML =
+      options.emptyHtml ||
       '<div class="empty">No videos downloading right now. New files in incoming/completed will show here with a progress bar.</div>';
     return;
   }
@@ -689,14 +870,12 @@ function renderActiveDownloads(items = []) {
     .map((item) => {
       const percent = Math.max(0, Math.min(100, Math.round(Number(item.progressPercent) || 0)));
       const title = displayTitle(item.title) || 'Downloading';
-      const statusText =
-        item.status === 'stopped'
-          ? 'STOPPED'
-          : item.status === 'finalizing'
-            ? 'Finalizing'
-            : 'Downloading';
-      const statusTone =
-        item.status === 'stopped' ? 'danger' : item.growing ? 'warn' : 'ok';
+      const parts = Array.isArray(item.parts) ? item.parts : [];
+      const hasParts = parts.length > 1;
+      const expanded = hasParts && (expandedDownloadIds.has(item.id) || item.status === 'mixed');
+      if (expanded) expandedDownloadIds.add(item.id);
+      const statusText = downloadStatusLabel(item.status);
+      const statusTone = downloadStatusTone(item.status, item.growing);
       const poster = item.posterUrl
         ? `<img class="download-thumb" src="${escapeHtml(item.posterUrl)}" alt="" loading="lazy" />`
         : `<div class="download-thumb download-thumb-fallback">${escapeHtml(title.slice(0, 1))}</div>`;
@@ -704,27 +883,61 @@ function renderActiveDownloads(items = []) {
         item.status === 'stopped'
           ? `<button type="button" class="btn-tiny btn-tiny-danger delete-stopped-dl-btn" data-dl-id="${escapeHtml(item.id)}" data-dl-title="${escapeHtml(title)}" data-dl-path="${escapeHtml(item.filePath || '')}">Delete</button>`
           : '';
+      const expandBtn = hasParts
+        ? `<button type="button" class="btn-tiny download-expand-btn" data-dl-expand="${escapeHtml(item.id)}" aria-expanded="${expanded ? 'true' : 'false'}">${expanded ? 'Hide episodes' : `Show ${parts.length} episodes`}</button>`
+        : '';
+      const pathMeta = hasParts
+        ? ''
+        : `<div class="meta">${escapeHtml(item.filePath || '')}</div>`;
+      const partsHtml = hasParts
+        ? `<div class="download-parts"${expanded ? '' : ' hidden'}>${parts.map(renderDownloadPartRow).join('')}</div>`
+        : '';
       return `
-        <div class="row download-row">
+        <div class="row download-row${hasParts ? ' download-row--grouped' : ''}" data-dl-group="${escapeHtml(item.id)}">
           ${poster}
           <div class="download-copy">
             <strong>${escapeHtml(title)}</strong>
             <div class="meta">${escapeHtml(item.subtitle || '')}</div>
-            <div class="meta">${escapeHtml(item.filePath || '')}</div>
+            ${pathMeta}
             <div class="download-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}">
               <div class="download-progress-track">
-                <div class="download-progress-fill" style="width:${percent}%"></div>
+                <div class="download-progress-fill${item.status === 'stopped' ? ' is-stalled' : ''}${item.status === 'mixed' ? ' is-mixed' : ''}" style="width:${percent}%"></div>
               </div>
               <span class="download-progress-label">${percent}%</span>
             </div>
+            ${partsHtml}
           </div>
           <div class="queue-actions" style="margin-top:0; align-items:center;">
             ${badge(statusText, statusTone)}
+            ${expandBtn}
             ${deleteBtn}
           </div>
         </div>`;
     })
     .join('');
+
+  mount.querySelectorAll('.download-expand-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.dlExpand;
+      if (!id) return;
+      const row = mount.querySelector(`[data-dl-group="${CSS.escape(id)}"]`);
+      const partsEl = row?.querySelector('.download-parts');
+      if (!partsEl) return;
+      const open = partsEl.hasAttribute('hidden');
+      if (open) {
+        partsEl.removeAttribute('hidden');
+        expandedDownloadIds.add(id);
+        btn.textContent = 'Hide episodes';
+        btn.setAttribute('aria-expanded', 'true');
+      } else {
+        partsEl.setAttribute('hidden', '');
+        expandedDownloadIds.delete(id);
+        const count = row?.querySelectorAll('.download-part').length || 0;
+        btn.textContent = `Show ${count} episodes`;
+        btn.setAttribute('aria-expanded', 'false');
+      }
+    });
+  });
 
   mount.querySelectorAll('.delete-stopped-dl-btn').forEach((btn) => {
     btn.addEventListener('click', async () => {
@@ -755,20 +968,12 @@ function renderActiveDownloads(items = []) {
 }
 
 function renderDownloads(data) {
-  renderActiveDownloads(data.activeDownloads || []);
-  const downloadFolders = data.folders.filter((folder) => folder.key.startsWith('download'));
-  el('download-folders').innerHTML = downloadFolders
-    .map(
-      (folder) => `
-      <div class="row">
-        <div>
-          <strong>${escapeHtml(folder.path)}</strong>
-          <div class="meta">${folder.fileCount ?? 0} file(s) at top level</div>
-        </div>
-        ${badge(folder.exists ? 'Online' : 'Missing', folder.exists ? 'ok' : 'danger')}
-      </div>`,
-    )
-    .join('');
+  // PicSee torrents are listed above — only show other/on-disk arrivals here.
+  const diskOnly = (data.activeDownloads || []).filter((item) => item.source !== 'torlnk');
+  renderActiveDownloads(diskOnly, {
+    emptyHtml:
+      '<div class="empty">No extra files on disk. Active torrents from this page are listed above.</div>',
+  });
 }
 
 function renderOpenSubtitles(data) {
@@ -840,27 +1045,6 @@ function renderSettings(data) {
     pathsFormLoaded = true;
   }
 
-  const rows = data.folders.map(
-    (folder) => `
-    <div class="row">
-      <div>
-        <strong>${escapeHtml(folder.key)}</strong>
-        <div class="meta">${escapeHtml(folder.path)}</div>
-      </div>
-      ${badge(folder.exists ? 'Found' : 'Missing', folder.exists ? 'ok' : 'danger')}
-    </div>`,
-  );
-
-  rows.push(`
-    <div class="row">
-      <div>
-        <strong>database</strong>
-        <div class="meta">${escapeHtml(data.database.path)}</div>
-      </div>
-      ${badge(data.database.exists ? 'Ready' : 'Missing', data.database.exists ? 'ok' : 'danger')}
-    </div>`);
-
-  el('settings-paths').innerHTML = rows.join('');
 }
 
 function renderFireTv(firetv) {
@@ -1603,13 +1787,161 @@ function renderEnvSettings(envData) {
   }
 }
 
+const WEATHER_HOME_CITY_KEY = 'picsee.weatherHomeCity';
+/** @type {{ name: string, lat: number, lon: number, country?: string, admin1?: string } | null} */
+let weatherHomeCityDraft = null;
+let weatherHomeSearchTimer = 0;
+
+function readWeatherHomeCityLocal() {
+  try {
+    const raw = localStorage.getItem(WEATHER_HOME_CITY_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    const name = String(parsed?.name || '').trim();
+    const lat = Number(parsed?.lat);
+    const lon = Number(parsed?.lon);
+    if (!name || !Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+    return {
+      name,
+      lat,
+      lon,
+      country: parsed.country ? String(parsed.country) : undefined,
+      admin1: parsed.admin1 ? String(parsed.admin1) : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeWeatherHomeCityLocal(city) {
+  try {
+    if (!city) localStorage.removeItem(WEATHER_HOME_CITY_KEY);
+    else localStorage.setItem(WEATHER_HOME_CITY_KEY, JSON.stringify(city));
+  } catch {
+    /* ignore quota / private mode */
+  }
+}
+
+function formatWeatherHomeCityLabel(city) {
+  if (!city?.name) return '';
+  const bits = [city.name, city.admin1, city.country].filter(Boolean);
+  return bits.join(', ');
+}
+
+function renderWeatherHomeCityCurrent() {
+  const current = el('weather-home-city-current');
+  if (!current) return;
+  if (weatherHomeCityDraft?.name) {
+    current.textContent = `Using: ${formatWeatherHomeCityLabel(weatherHomeCityDraft)} (${weatherHomeCityDraft.lat.toFixed(2)}, ${weatherHomeCityDraft.lon.toFixed(2)})`;
+  } else {
+    current.textContent =
+      'No Home City set — Local Area will use browser location or IP lookup on the TV.';
+  }
+}
+
+function renderWeatherHomeCityResults(results) {
+  const host = el('weather-home-city-results');
+  if (!host) return;
+  if (!results?.length) {
+    host.innerHTML = '';
+    return;
+  }
+  host.innerHTML = results
+    .map((row, index) => {
+      const label = [row.name, row.admin1, row.country].filter(Boolean).join(', ');
+      return `<button type="button" class="btn-secondary weather-home-result" data-home-index="${index}" style="margin: 0 0 6px; width: 100%; text-align: left;">${escapeHtml(label)}</button>`;
+    })
+    .join('');
+  host.querySelectorAll('.weather-home-result').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.getAttribute('data-home-index'));
+      const row = results[idx];
+      if (!row) return;
+      weatherHomeCityDraft = {
+        name: String(row.name || '').trim(),
+        lat: Number(row.latitude),
+        lon: Number(row.longitude),
+        country: row.country ? String(row.country) : undefined,
+        admin1: row.admin1 ? String(row.admin1) : undefined,
+      };
+      writeWeatherHomeCityLocal(weatherHomeCityDraft);
+      const input = el('weather-home-city-input');
+      if (input) input.value = formatWeatherHomeCityLabel(weatherHomeCityDraft);
+      host.innerHTML = '';
+      renderWeatherHomeCityCurrent();
+    });
+  });
+}
+
+async function searchWeatherHomeCities(query) {
+  const q = String(query || '').trim();
+  if (q.length < 2) {
+    renderWeatherHomeCityResults([]);
+    return;
+  }
+  try {
+    const response = await fetch(
+      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=5&language=en&format=json`,
+    );
+    if (!response.ok) throw new Error(`Geocode failed (${response.status})`);
+    const data = await response.json();
+    renderWeatherHomeCityResults(Array.isArray(data.results) ? data.results : []);
+  } catch {
+    const host = el('weather-home-city-results');
+    if (host) host.innerHTML = '<p class="muted">City search unavailable right now.</p>';
+  }
+}
+
+function bindWeatherHomeCityControls() {
+  const input = el('weather-home-city-input');
+  const clearBtn = el('weather-home-city-clear');
+  if (input && !input.dataset.bound) {
+    input.dataset.bound = '1';
+    input.addEventListener('input', () => {
+      window.clearTimeout(weatherHomeSearchTimer);
+      weatherHomeSearchTimer = window.setTimeout(() => {
+        void searchWeatherHomeCities(input.value);
+      }, 280);
+    });
+  }
+  if (clearBtn && !clearBtn.dataset.bound) {
+    clearBtn.dataset.bound = '1';
+    clearBtn.addEventListener('click', () => {
+      weatherHomeCityDraft = null;
+      writeWeatherHomeCityLocal(null);
+      if (input) input.value = '';
+      renderWeatherHomeCityResults([]);
+      renderWeatherHomeCityCurrent();
+    });
+  }
+}
+
 function renderWeatherRegionsSettings(weatherRegions) {
   const host = el('weather-regions-list');
   if (!host || !weatherRegions) return;
+  bindWeatherHomeCityControls();
   const available = Array.isArray(weatherRegions.available) ? weatherRegions.available : [];
   const enabled = new Set(
     Array.isArray(weatherRegions.enabledIds) ? weatherRegions.enabledIds.map(String) : [],
   );
+  const serverHome = weatherRegions.homeCity;
+  const localHome = readWeatherHomeCityLocal();
+  weatherHomeCityDraft =
+    serverHome && Number.isFinite(Number(serverHome.lat)) && Number.isFinite(Number(serverHome.lon))
+      ? {
+          name: String(serverHome.name || '').trim(),
+          lat: Number(serverHome.lat),
+          lon: Number(serverHome.lon),
+          country: serverHome.country ? String(serverHome.country) : undefined,
+          admin1: serverHome.admin1 ? String(serverHome.admin1) : undefined,
+        }
+      : localHome;
+  if (weatherHomeCityDraft) writeWeatherHomeCityLocal(weatherHomeCityDraft);
+  const input = el('weather-home-city-input');
+  if (input && document.activeElement !== input) {
+    input.value = weatherHomeCityDraft ? formatWeatherHomeCityLabel(weatherHomeCityDraft) : '';
+  }
+  renderWeatherHomeCityCurrent();
   if (!available.length) {
     host.innerHTML = '<p class="muted">No weather regions available.</p>';
     return;
@@ -1621,7 +1953,7 @@ function renderWeatherRegionsSettings(weatherRegions) {
         <input type="checkbox" class="weather-region-cb" value="${escapeHtml(region.id)}" ${
           enabled.has(region.id) ? 'checked' : ''
         } />
-        <span>${escapeHtml(region.label)}</span>
+        <span>${escapeHtml(region.label)}${region.dynamic ? ' <span class="muted">(dynamic)</span>' : ''}</span>
       </label>`,
     )
     .join('');
@@ -2084,6 +2416,10 @@ function renderAll(data) {
   renderTvLibrary(data);
   renderQueue(data);
   renderLibraryScanProgress(data.libraryScan);
+  if (data.libraryScan?.running) {
+    libraryScanWasRunning = true;
+    ensureLibraryScanPolling();
+  }
   renderDownloads(data);
   renderFireTv(data.firetv);
   renderProfilesAdmin(data.profiles);
@@ -2154,6 +2490,7 @@ document.querySelectorAll('.nav-item').forEach((button) => {
 });
 
 el('refresh-btn').addEventListener('click', () => {
+  void fetch('/api/downloads/refresh', { method: 'POST' }).catch(() => {});
   refresh().catch((error) => {
     alert(error.message);
   });
@@ -2468,10 +2805,15 @@ el('save-weather-regions-btn')?.addEventListener('click', async () => {
   if (btn) btn.disabled = true;
   if (status) status.textContent = 'Saving weather maps…';
   try {
+    writeWeatherHomeCityLocal(weatherHomeCityDraft);
     const response = await fetch('/api/settings/weather-regions', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabledIds }),
+      body: JSON.stringify({
+        enabledIds,
+        homeCity: weatherHomeCityDraft,
+        clearHomeCity: !weatherHomeCityDraft,
+      }),
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Failed to save weather maps');
@@ -2480,9 +2822,10 @@ el('save-weather-regions-btn')?.addEventListener('click', async () => {
       const labels = (data.enabledIds || [])
         .map((id) => (data.available || []).find((r) => r.id === id)?.label || id)
         .join(', ');
+      const homeBit = data.homeCity?.name ? ` Home City: ${data.homeCity.name}.` : '';
       status.textContent = labels
-        ? `Saved. TV shows: ${labels}.`
-        : 'Saved.';
+        ? `Saved. TV shows: ${labels}.${homeBit}`
+        : `Saved.${homeBit}`;
     }
   } catch (error) {
     if (status) status.textContent = error instanceof Error ? error.message : String(error);
@@ -2758,10 +3101,16 @@ refresh().catch((error) => {
 void checkForUpdates(true);
 
 setInterval(() => {
+  if (document.hidden) return;
   refresh().catch(() => {
     /* keep last good view if refresh fails briefly */
   });
 }, 8000);
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  refresh().catch(() => {});
+});
 
 // ── torlnk Headless Search & Never-Seed Download Panel ─────────────────────
 const torlnkState = {
@@ -3020,7 +3369,8 @@ async function refreshTorlnkQueue() {
     const data = await res.json();
     const items = Array.isArray(data.items) ? data.items : [];
     if (!items.length) {
-      list.innerHTML = '<div class="empty">No active torlnk downloads.</div>';
+      list.innerHTML =
+        '<div class="empty">No active downloads. Search above and click Download to start one.</div>';
       if (torlnkState.queueTimer) {
         clearInterval(torlnkState.queueTimer);
         torlnkState.queueTimer = null;
@@ -3277,6 +3627,9 @@ document.querySelector('[data-panel="torlnk"]')?.addEventListener('click', () =>
   void refreshTorlnkStatus();
   void refreshTorlnkQueue();
   void refreshTorlnkAlerts();
+  void fetch('/api/downloads/refresh', { method: 'POST' })
+    .then(() => refresh())
+    .catch(() => {});
 });
 
 let torlnkAlertsState = {

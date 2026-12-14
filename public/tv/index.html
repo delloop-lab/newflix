@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>PicSee TV</title>
     <link rel="icon" type="image/png" href="/picsee_p.png?v=20261213i" />
-    <link rel="stylesheet" href="/tv/styles.css?v=20261213an" />
+    <link rel="stylesheet" href="/tv/styles.css?v=20261214r" />
     <link rel="stylesheet" href="/glass-buttons.css?v=20261213l" />
     <link rel="stylesheet" href="/tv/vendor/leaflet/leaflet.css" />
   </head>
@@ -48,10 +48,20 @@
             type="button"
             tabindex="0"
             title="Jump to active downloads"
+            aria-label="Active downloads"
             hidden
           >
-            <span class="nav-download-dot" aria-hidden="true"></span>
-            <span id="nav-downloads-label">Downloading</span>
+            <span id="nav-downloads-label">0</span>
+            <svg class="nav-download-arrow" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                d="M12 5v12M6 13l6 6 6-6"
+              />
+            </svg>
           </button>
           <button
             id="nav-search"
@@ -78,15 +88,13 @@
           </button>
           <button
             id="nav-menu-btn"
-            class="icon-btn tooltip-align-right"
+            class="nav-clock-btn tooltip-align-right"
             type="button"
             tabindex="0"
-            aria-label="App Menu"
-            data-tooltip="App Menu"
+            aria-label="Clock"
           >
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 6h18v2H3V6zm0 5h18v2H3v-2zm0 5h18v2H3v-2z"/></svg>
+            <span id="nav-clock" class="nav-clock">--</span>
           </button>
-          <div class="preview-tag">TV preview</div>
         </div>
       </header>
 
@@ -126,6 +134,7 @@
         </div>
         <button id="player-back" type="button">Back</button>
         <div id="player-title"></div>
+        <button id="player-see-more" class="player-see-more" type="button" hidden>See More</button>
         <button id="player-cc" class="player-cc" type="button" aria-pressed="true" title="Subtitles">CC</button>
       </div>
       <div id="player-end-overlay" class="player-end-overlay hidden" role="dialog" aria-modal="true" aria-label="Finished watching" aria-hidden="true"></div>
@@ -199,8 +208,8 @@
     </div>
 
     <script src="/tv/vendor/leaflet/leaflet.js"></script>
-    <script src="/tv/weather-regions.js?v=20261213an"></script>
-    <script src="/tv/weather.js?v=20261213an"></script>
-    <script src="/tv/app.js?v=20261213aj"></script>
+    <script src="/tv/weather-regions.js?v=20261214a"></script>
+    <script src="/tv/weather.js?v=20261214a"></script>
+    <script src="/tv/app.js?v=20261214r"></script>
   </body>
 </html>

@@ -14,4 +14,8 @@
     <string name="empty_library">Library is empty</string>
     <string name="retry">Retry</string>
     <string name="open_settings">Open settings</string>
+    <string name="exit_title">Exit PicSee?</string>
+    <string name="exit_message">Close the app and return to Fire TV?</string>
+    <string name="exit_confirm">Exit</string>
+    <string name="exit_cancel">Stay</string>
 </resources>
