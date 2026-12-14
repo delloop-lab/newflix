@@ -1791,6 +1791,10 @@ const WEATHER_HOME_CITY_KEY = 'picsee.weatherHomeCity';
 /** @type {{ name: string, lat: number, lon: number, country?: string, admin1?: string } | null} */
 let weatherHomeCityDraft = null;
 let weatherHomeSearchTimer = 0;
+let weatherRegionsLoaded = false;
+let weatherRegionsDirty = false;
+let weatherRegionsSaving = false;
+let weatherRegionsSaveVersion = 0;
 
 function readWeatherHomeCityLocal() {
   try {
@@ -1864,6 +1868,7 @@ function renderWeatherHomeCityResults(results) {
         country: row.country ? String(row.country) : undefined,
         admin1: row.admin1 ? String(row.admin1) : undefined,
       };
+      weatherRegionsDirty = true;
       writeWeatherHomeCityLocal(weatherHomeCityDraft);
       const input = el('weather-home-city-input');
       if (input) input.value = formatWeatherHomeCityLabel(weatherHomeCityDraft);
@@ -1908,6 +1913,7 @@ function bindWeatherHomeCityControls() {
     clearBtn.dataset.bound = '1';
     clearBtn.addEventListener('click', () => {
       weatherHomeCityDraft = null;
+      weatherRegionsDirty = true;
       writeWeatherHomeCityLocal(null);
       if (input) input.value = '';
       renderWeatherHomeCityResults([]);
@@ -1916,10 +1922,21 @@ function bindWeatherHomeCityControls() {
   }
 }
 
-function renderWeatherRegionsSettings(weatherRegions) {
+function renderWeatherRegionsSettings(weatherRegions, { force = false } = {}) {
   const host = el('weather-regions-list');
   if (!host || !weatherRegions) return;
   bindWeatherHomeCityControls();
+  if (!host.dataset.bound) {
+    host.dataset.bound = '1';
+    host.addEventListener('change', (event) => {
+      if (event.target?.classList?.contains('weather-region-cb')) {
+        weatherRegionsDirty = true;
+      }
+    });
+  }
+  if (!force && weatherRegionsLoaded && (weatherRegionsDirty || weatherRegionsSaving)) {
+    return;
+  }
   const available = Array.isArray(weatherRegions.available) ? weatherRegions.available : [];
   const enabled = new Set(
     Array.isArray(weatherRegions.enabledIds) ? weatherRegions.enabledIds.map(String) : [],
@@ -1957,6 +1974,7 @@ function renderWeatherRegionsSettings(weatherRegions) {
       </label>`,
     )
     .join('');
+  weatherRegionsLoaded = true;
 }
 
 let selectedProfileColor = '#2563eb';
@@ -2430,6 +2448,7 @@ function renderAll(data) {
 }
 
 async function refresh() {
+  const weatherVerAtStart = weatherRegionsSaveVersion;
   const [
     overviewResponse,
     downloadsResponse,
@@ -2447,7 +2466,7 @@ async function refresh() {
     fetch('/api/settings/env'),
     fetch('/api/profiles'),
     fetch('/api/library/health'),
-    fetch('/api/settings/weather-regions'),
+    fetch('/api/settings/weather-regions', { cache: 'no-store' }),
   ]);
   if (!overviewResponse.ok) {
     throw new Error(`Overview request failed (${overviewResponse.status})`);
@@ -2462,7 +2481,10 @@ async function refresh() {
   const firetv = firetvResponse.ok ? await firetvResponse.json() : null;
   const envSettings = envResponse.ok ? await envResponse.json() : null;
   const profiles = profilesResponse.ok ? await profilesResponse.json() : null;
-  const weatherRegions = weatherRegionsResponse.ok ? await weatherRegionsResponse.json() : null;
+  const weatherRegions =
+    weatherRegionsResponse.ok && weatherRegionsSaveVersion === weatherVerAtStart
+      ? await weatherRegionsResponse.json()
+      : null;
   const healthPayload = healthResponse.ok ? await healthResponse.json() : null;
   const healthReport = healthPayload?.report ?? latestHealthReport;
   const healthProgress = healthPayload?.progress ?? null;
@@ -2802,6 +2824,12 @@ el('save-weather-regions-btn')?.addEventListener('click', async () => {
   const enabledIds = [...document.querySelectorAll('.weather-region-cb:checked')].map(
     (input) => input.value,
   );
+  if (!enabledIds.length) {
+    if (status) status.textContent = 'Select at least one weather map to save.';
+    return;
+  }
+  weatherRegionsSaving = true;
+  weatherRegionsSaveVersion += 1;
   if (btn) btn.disabled = true;
   if (status) status.textContent = 'Saving weather maps…';
   try {
@@ -2817,7 +2845,9 @@ el('save-weather-regions-btn')?.addEventListener('click', async () => {
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Failed to save weather maps');
-    renderWeatherRegionsSettings(data);
+    weatherRegionsSaveVersion += 1;
+    weatherRegionsDirty = false;
+    renderWeatherRegionsSettings(data, { force: true });
     if (status) {
       const labels = (data.enabledIds || [])
         .map((id) => (data.available || []).find((r) => r.id === id)?.label || id)
@@ -2830,6 +2860,7 @@ el('save-weather-regions-btn')?.addEventListener('click', async () => {
   } catch (error) {
     if (status) status.textContent = error instanceof Error ? error.message : String(error);
   } finally {
+    weatherRegionsSaving = false;
     if (btn) btn.disabled = false;
   }
 });

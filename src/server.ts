@@ -474,11 +474,14 @@ async function main(): Promise<void> {
     }
   });
 
-  app.get('/api/settings/weather-regions', async () => ({
-    available: listWeatherRegionOptions(),
-    enabledIds: getEnabledWeatherRegionIds(),
-    homeCity: getWeatherHomeCity(),
-  }));
+  app.get('/api/settings/weather-regions', async (_request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    return {
+      available: listWeatherRegionOptions(),
+      enabledIds: getEnabledWeatherRegionIds(),
+      homeCity: getWeatherHomeCity(),
+    };
+  });
 
   app.put<{
     Body: { enabledIds?: string[]; homeCity?: WeatherHomeCity | null; clearHomeCity?: boolean };
@@ -505,11 +508,14 @@ async function main(): Promise<void> {
     }
   });
 
-  app.get('/api/tv/weather-config', async () => ({
-    enabledIds: getEnabledWeatherRegionIds(),
-    regions: getEnabledWeatherRegions(),
-    homeCity: getWeatherHomeCity(),
-  }));
+  app.get('/api/tv/weather-config', async (_request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    return {
+      enabledIds: getEnabledWeatherRegionIds(),
+      regions: getEnabledWeatherRegions(),
+      homeCity: getWeatherHomeCity(),
+    };
+  });
 
   let autoLibrary = new AutoLibraryService(paths);
   let monitor = new DownloadMonitor(paths, (filePath) => autoLibrary.handleStableDownload(filePath));

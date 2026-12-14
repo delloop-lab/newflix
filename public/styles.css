@@ -918,6 +918,7 @@ code {
 }
 
 input[type="text"],
+input[type="search"],
 input[type="password"],
 input[type="number"],
 select {
@@ -931,6 +932,7 @@ select {
 }
 
 input[type="text"]:focus,
+input[type="search"]:focus,
 input[type="password"]:focus,
 input[type="number"]:focus,
 select:focus {
@@ -1156,6 +1158,76 @@ select:focus {
 .checkbox-row input {
   width: 18px;
   height: 18px;
+}
+
+/* Compact horizontal wrapping layout for Live Weather region toggles */
+.weather-home-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  max-width: 520px;
+  margin-bottom: 6px;
+}
+
+.weather-home-toolbar input[type="search"] {
+  flex: 1;
+  min-width: 200px;
+  padding: 7px 11px;
+}
+
+#weather-home-city-results {
+  max-width: 520px;
+}
+
+#weather-regions-list.weather-regions-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin: 0 0 14px;
+}
+
+#weather-regions-list.weather-regions-grid .checkbox-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(15, 19, 28, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  color: rgba(241, 245, 249, 0.88);
+  font-size: 0.84rem;
+  line-height: 1.25;
+  white-space: nowrap;
+  user-select: none;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+#weather-regions-list.weather-regions-grid .checkbox-row:hover {
+  border-color: rgba(248, 138, 104, 0.58);
+  background: rgba(253, 85, 118, 0.12);
+  color: #ffffff;
+}
+
+#weather-regions-list.weather-regions-grid .checkbox-row:has(input:checked) {
+  border-color: rgba(248, 138, 104, 0.68);
+  background: rgba(253, 85, 118, 0.16);
+  color: #ffffff;
+}
+
+#weather-regions-list.weather-regions-grid .checkbox-row input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: #f87b68;
+  cursor: pointer;
+}
+
+#save-weather-regions-btn {
+  padding: 7px 15px;
+  font-size: 0.82rem;
 }
 
 /* torlnk Headless Search & Selection Table */

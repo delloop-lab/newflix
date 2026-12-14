@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>PicSee Admin</title>
     <link rel="icon" type="image/png" href="/picsee_p.png?v=20261213i" />
-    <link rel="stylesheet" href="/styles.css?v=20261214o" />
+    <link rel="stylesheet" href="/styles.css?v=20261214p" />
     <link rel="stylesheet" href="/glass-buttons.css?v=20261213l" />
   </head>
   <body>
@@ -476,24 +476,23 @@
               Unchecked regions are hidden from the main map pills. Optional Home City centers the
               <strong>Local Area</strong> map (saved for the TV).
             </p>
-            <div class="form-field" style="margin-bottom: 14px;">
+            <div class="form-field" style="margin-bottom: 12px;">
               <label for="weather-home-city-input">Home City (Local Area)</label>
-              <div class="queue-toolbar" style="margin-bottom: 6px; gap: 8px; flex-wrap: wrap;">
+              <div class="weather-home-toolbar">
                 <input
                   id="weather-home-city-input"
                   type="search"
                   autocomplete="off"
                   placeholder="Search city…"
-                  style="flex: 1; min-width: 180px;"
                 />
                 <button id="weather-home-city-clear" type="button" class="btn-secondary">Clear</button>
               </div>
-              <div id="weather-home-city-results" class="list" style="margin-bottom: 6px;"></div>
-              <p id="weather-home-city-current" class="muted" style="margin: 0;"></p>
+              <div id="weather-home-city-results" class="list" style="margin-bottom: 4px;"></div>
+              <p id="weather-home-city-current" class="muted" style="margin: 0; font-size: 0.84rem;"></p>
             </div>
-            <div id="weather-regions-list" class="list" style="margin-bottom: 12px;"></div>
+            <div id="weather-regions-list" class="weather-regions-grid"></div>
             <div class="queue-toolbar" style="margin-bottom: 0;">
-              <button id="save-weather-regions-btn" type="button">Save Weather Maps</button>
+              <button id="save-weather-regions-btn" type="button" class="glass-btn glass-btn--primary">Save Weather Maps</button>
               <span id="save-weather-regions-status" class="muted"></span>
             </div>
           </div>
@@ -560,6 +559,6 @@
         <div id="modal-body"></div>
       </div>
     </div>
-    <script src="/app.js?v=20261214o"></script>
+    <script src="/app.js?v=20261214p"></script>
   </body>
 </html>

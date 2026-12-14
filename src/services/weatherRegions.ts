@@ -252,9 +252,11 @@ export function setEnabledWeatherRegionIds(ids: string[]): string[] {
         .filter((id) => known.has(id)),
     ),
   ];
-  const next = cleaned.length ? cleaned : DEFAULT_ENABLED.filter((id) => known.has(id));
-  setSetting(SETTING_KEY, JSON.stringify(next));
-  return next;
+  if (!cleaned.length) {
+    throw new Error('Select at least one weather map.');
+  }
+  setSetting(SETTING_KEY, JSON.stringify(cleaned));
+  return cleaned;
 }
 
 export function getEnabledWeatherRegions(): WeatherRegion[] {
