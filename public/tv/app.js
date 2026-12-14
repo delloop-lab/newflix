@@ -6,6 +6,8 @@ const playerBack = document.getElementById('player-back');
 const playerSeeMore = document.getElementById('player-see-more');
 const playerCc = document.getElementById('player-cc');
 const playerError = document.getElementById('player-error');
+const playerSpinner = document.getElementById('player-spinner');
+const playerSpinnerLabel = document.getElementById('player-spinner-label');
 const playerEndOverlay = document.getElementById('player-end-overlay');
 const trailerShell = document.getElementById('trailer-shell');
 const trailerBack = document.getElementById('trailer-back');
@@ -4344,16 +4346,20 @@ function openPlayer(title, src, options = {}) {
   playerShell.classList.remove('hidden');
   playerShell.setAttribute('aria-hidden', 'false');
   // Browser only. Fire TV never reaches here; it plays the original file.
+  // Always use PicSee chrome (no native video controls) so the bottom bar stays visible with a mouse.
   const transcodeAudio = Boolean(options.episodeId);
   const startAt = Math.max(0, Math.floor(Number(options.startAt) || 0));
   player.muted = false;
   player.volume = 1;
+  player.controls = false;
+  playerTimeline?.classList.remove('hidden');
+  lastPlayerTimeSample = 0;
+  playerHasPaintedFrame = false;
+  setPlayerLoading(true, { immediate: true });
   if (transcodeAudio) {
     // The live stream has no real length and cannot seek, so PicSee draws its own
     // timeline and restarts the stream at the chosen time.
     liveStream = { baseSrc: src, offset: 0, duration: Number(options.runtimeSeconds) || 0 };
-    player.controls = false;
-    playerTimeline?.classList.remove('hidden');
     startLiveStreamAt(startAt);
     void fetchJson(`/media/episode/${options.episodeId}/info`)
       .then((info) => {
@@ -4365,8 +4371,6 @@ function openPlayer(title, src, options = {}) {
       .catch(() => {});
   } else {
     liveStream = null;
-    player.controls = true;
-    playerTimeline?.classList.add('hidden');
     player.src = src;
     player.load();
     player.addEventListener(
@@ -4374,6 +4378,7 @@ function openPlayer(title, src, options = {}) {
       () => {
         if (options.startAt) player.currentTime = options.startAt;
         void player.play().catch(() => {});
+        syncPlayerTimeline();
       },
       { once: true },
     );
@@ -4381,6 +4386,7 @@ function openPlayer(title, src, options = {}) {
   void attachDefaultSubtitles(options.subtitlesUrl);
 
   const onError = () => {
+    setPlayerLoading(false);
     const kind = String(options.container || pathExt(src) || 'this').toUpperCase();
     if (options.browserPlayable === false || kind === 'MKV') {
       showPlayerError(
@@ -4449,14 +4455,32 @@ function playerDuration() {
 }
 
 function syncPlayerTimeline() {
-  if (!liveStream || !playerTimeline) return;
+  if (!playerTimeline || playerTimeline.classList.contains('hidden')) return;
   const dur = playerDuration();
   const pos = seekDragging ? Number(playerSeek.value) : playerPosition();
-  if (dur > 0) playerSeek.max = String(Math.floor(dur));
-  if (!seekDragging) playerSeek.value = String(Math.floor(pos));
-  playerTime.textContent = `${formatClock(pos)} / ${dur > 0 ? formatClock(dur) : '--:--'}`;
-  playerToggle.textContent = player.paused ? '▶' : '❚❚';
-  playerToggle.setAttribute('aria-label', player.paused ? 'Play' : 'Pause');
+  if (playerSeek) {
+    if (dur > 0) playerSeek.max = String(Math.floor(dur));
+    if (!seekDragging) playerSeek.value = String(Math.floor(pos));
+  }
+  if (playerTime) {
+    playerTime.textContent = `${formatClock(pos)} / ${dur > 0 ? formatClock(dur) : '--:--'}`;
+  }
+  if (playerToggle) {
+    playerToggle.textContent = player.paused ? '▶' : '❚❚';
+    playerToggle.setAttribute('aria-label', player.paused ? 'Play' : 'Pause');
+  }
+}
+
+function seekPlaybackTo(seconds) {
+  const target = Math.max(0, Math.floor(Number(seconds) || 0));
+  if (liveStream) {
+    startLiveStreamAt(target);
+    return;
+  }
+  const dur = playerDuration();
+  player.currentTime = dur > 0 ? Math.min(target, Math.max(0, Math.floor(dur) - 1)) : target;
+  void player.play().catch(() => {});
+  syncPlayerTimeline();
 }
 
 function startLiveStreamAt(seconds) {
@@ -4466,6 +4490,8 @@ function startLiveStreamAt(seconds) {
   if (dur > 0) start = Math.min(start, Math.max(0, Math.floor(dur) - 5));
   liveStream.offset = start;
   const base = liveStream.baseSrc;
+  lastPlayerTimeSample = 0;
+  setPlayerLoading(true, { immediate: true });
   player.src = `${base}${String(base).includes('?') ? '&' : '?'}audio=aac${start > 0 ? `&start=${start}` : ''}`;
   player.load();
   void player.play().catch(() => {});
@@ -4508,10 +4534,9 @@ playerSeek?.addEventListener('input', () => {
 });
 playerSeek?.addEventListener('change', () => {
   seekDragging = false;
-  startLiveStreamAt(Number(playerSeek.value));
+  seekPlaybackTo(Number(playerSeek.value));
 });
 player.addEventListener('click', () => {
-  if (!liveStream) return;
   if (player.paused) void player.play().catch(() => {});
   else player.pause();
 });
@@ -4519,20 +4544,84 @@ player.addEventListener('click', () => {
   player.addEventListener(name, syncPlayerTimeline),
 );
 
+let playerLoadingTimer = null;
+let playerLoadingVisible = false;
+let lastPlayerTimeSample = 0;
+let playerHasPaintedFrame = false;
+
+function setPlayerLoading(loading, { immediate = false } = {}) {
+  if (!playerSpinner) return;
+  if (playerLoadingTimer) {
+    window.clearTimeout(playerLoadingTimer);
+    playerLoadingTimer = null;
+  }
+  if (!loading) {
+    playerLoadingVisible = false;
+    playerSpinner.classList.add('hidden');
+    playerSpinner.setAttribute('aria-hidden', 'true');
+    return;
+  }
+  if (playerShell?.classList.contains('hidden')) return;
+  const label = playerHasPaintedFrame ? 'Buffering…' : 'Loading…';
+  if (playerSpinnerLabel) playerSpinnerLabel.textContent = label;
+  playerSpinner.setAttribute('aria-label', label.replace('…', ''));
+  // Live AAC/MKV streams often fire waiting/stalled while already painting frames —
+  // delay the spinner so brief stalls don't stick over playing video.
+  const show = () => {
+    playerLoadingTimer = null;
+    if (playerShell?.classList.contains('hidden')) return;
+    if (!player.paused && player.readyState >= 3) return;
+    playerLoadingVisible = true;
+    playerSpinner.classList.remove('hidden');
+    playerSpinner.setAttribute('aria-hidden', 'false');
+  };
+  if (immediate) show();
+  else playerLoadingTimer = window.setTimeout(show, 450);
+}
+
+['loadstart', 'waiting', 'stalled', 'seeking'].forEach((name) => {
+  player.addEventListener(name, () => {
+    if (playerShell?.classList.contains('hidden')) return;
+    // Only spin when we don't already have enough buffered data to keep playing.
+    if (name !== 'loadstart' && name !== 'seeking' && player.readyState >= 3 && !player.paused) {
+      return;
+    }
+    setPlayerLoading(true, { immediate: name === 'loadstart' });
+  });
+});
+['playing', 'canplay', 'canplaythrough', 'seeked'].forEach((name) => {
+  player.addEventListener(name, () => setPlayerLoading(false));
+});
+player.addEventListener('timeupdate', () => {
+  const t = player.currentTime || 0;
+  if (!player.paused && t > 0 && Math.abs(t - lastPlayerTimeSample) > 0.05) {
+    playerHasPaintedFrame = true;
+    setPlayerLoading(false);
+  }
+  lastPlayerTimeSample = t;
+});
+player.addEventListener('playing', () => {
+  playerHasPaintedFrame = true;
+});
+player.addEventListener('pause', () => {
+  if (player.readyState >= 2) setPlayerLoading(false);
+});
+
 function closePlayer() {
   if (progressTimer) clearInterval(progressTimer);
   hidePlayerEndOverlay();
   activePlaybackContext = null;
   liveStream = null;
   seekDragging = false;
-  playerTimeline?.classList.add('hidden');
-  player.controls = true;
+  playerTimeline?.classList.remove('hidden');
+  player.controls = false;
   player.onended = null;
   player.pause();
   clearSubtitleTracks();
   player.removeAttribute('src');
   player.load();
   hidePlayerError();
+  setPlayerLoading(false);
   if (playerSeeMore) {
     playerSeeMore.hidden = true;
     delete playerSeeMore.dataset.openType;
