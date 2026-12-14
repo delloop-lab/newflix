@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>PicSee Admin</title>
     <link rel="icon" type="image/png" href="/picsee_p.png?v=20261213i" />
-    <link rel="stylesheet" href="/styles.css?v=20261214s" />
+    <link rel="stylesheet" href="/styles.css?v=20261214u" />
     <link rel="stylesheet" href="/glass-buttons.css?v=20261213l" />
   </head>
   <body>
@@ -499,6 +499,18 @@
               <span id="save-weather-regions-status" class="muted"></span>
             </div>
           </div>
+          <div class="card">
+            <h2>Screensaver</h2>
+            <p class="muted">
+              Controls the TV idle screensaver. <strong>Auto</strong> shows Classic Cinema fanart after 3 minutes,
+              then Ambient Lobby after 15 minutes. Ambient uses a larger drifting HUD for OLED-safe black.
+            </p>
+            <div id="screensaver-mode-list" class="weather-regions-grid"></div>
+            <div class="queue-toolbar" style="margin-bottom: 0;">
+              <button id="save-screensaver-btn" type="button" class="glass-btn glass-btn--primary">Save Screensaver</button>
+              <span id="save-screensaver-status" class="muted"></span>
+            </div>
+          </div>
         </section>
 
         <section id="panel-status" class="panel">
@@ -562,6 +574,6 @@
         <div id="modal-body"></div>
       </div>
     </div>
-    <script src="/app.js?v=20261214s"></script>
+    <script src="/app.js?v=20261214u"></script>
   </body>
 </html>

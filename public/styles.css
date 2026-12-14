@@ -1191,7 +1191,8 @@ select:focus {
   max-width: 520px;
 }
 
-#weather-regions-list.weather-regions-grid {
+#weather-regions-list.weather-regions-grid,
+#screensaver-mode-list.weather-regions-grid {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1199,7 +1200,12 @@ select:focus {
   margin: 0 0 14px;
 }
 
-#weather-regions-list.weather-regions-grid .checkbox-row {
+#screensaver-mode-list.weather-regions-grid {
+  flex-wrap: nowrap;
+}
+
+#weather-regions-list.weather-regions-grid .checkbox-row,
+#screensaver-mode-list.weather-regions-grid .checkbox-row {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -1216,19 +1222,22 @@ select:focus {
   transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
 }
 
-#weather-regions-list.weather-regions-grid .checkbox-row:hover {
+#weather-regions-list.weather-regions-grid .checkbox-row:hover,
+#screensaver-mode-list.weather-regions-grid .checkbox-row:hover {
   border-color: rgba(248, 138, 104, 0.58);
   background: rgba(253, 85, 118, 0.12);
   color: #ffffff;
 }
 
-#weather-regions-list.weather-regions-grid .checkbox-row:has(input:checked) {
+#weather-regions-list.weather-regions-grid .checkbox-row:has(input:checked),
+#screensaver-mode-list.weather-regions-grid .checkbox-row:has(input:checked) {
   border-color: rgba(248, 138, 104, 0.68);
   background: rgba(253, 85, 118, 0.16);
   color: #ffffff;
 }
 
-#weather-regions-list.weather-regions-grid .checkbox-row input {
+#weather-regions-list.weather-regions-grid .checkbox-row input,
+#screensaver-mode-list.weather-regions-grid .checkbox-row input {
   width: 15px;
   height: 15px;
   margin: 0;

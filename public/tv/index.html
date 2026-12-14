@@ -6,6 +6,7 @@
     <title>PicSee TV</title>
     <link rel="icon" type="image/png" href="/picsee_p.png?v=20261213i" />
     <link rel="stylesheet" href="/tv/styles.css?v=20261214x" />
+    <link rel="stylesheet" href="/tv/screensaver.css?v=20261214h" />
     <link rel="stylesheet" href="/glass-buttons.css?v=20261213l" />
     <link rel="stylesheet" href="/tv/vendor/leaflet/leaflet.css" />
   </head>
@@ -42,6 +43,21 @@
           <button class="menu-item" data-nav="weather" tabindex="0">Live Weather</button>
         </nav>
         <div class="topnav-right">
+          <button
+            id="nav-screensaver-btn"
+            class="icon-btn"
+            type="button"
+            tabindex="0"
+            aria-label="Start screensaver"
+            data-tooltip="Screensaver"
+            title="Screensaver"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3" y="5" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2" />
+              <path d="M8 19h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+              <circle cx="12" cy="11" r="2.2" fill="currentColor" />
+            </svg>
+          </button>
           <button
             id="nav-downloads-alert"
             class="nav-download-alert"
@@ -120,6 +136,54 @@
         <div id="profile-gate-add-error" class="profile-gate-error"></div>
       </form>
       <button id="profile-gate-back" class="profile-gate-cancel" type="button" hidden>Back</button>
+    </div>
+
+    <div id="screensaver" hidden aria-hidden="true" aria-label="Screensaver">
+      <div id="ss-cinema">
+        <div id="ss-layer-a" class="ss-layer" aria-hidden="true"></div>
+        <div id="ss-layer-b" class="ss-layer" aria-hidden="true"></div>
+        <div class="ss-vignette" aria-hidden="true"></div>
+        <img
+          id="ss-logo"
+          class="ss-logo is-floating"
+          src="/picsee_logo.png?v=20261213i"
+          alt=""
+          aria-hidden="true"
+          draggable="false"
+        />
+        <div class="ss-meta-bar">
+          <div id="ss-clock">--:--</div>
+          <div id="ss-date"></div>
+          <div id="ss-meta"></div>
+        </div>
+      </div>
+      <div id="ss-ambient" hidden>
+        <div class="ss-ambient-wash" aria-hidden="true"></div>
+        <div id="ss-hud" class="is-drifting">
+          <div class="ss-hud-sheen" aria-hidden="true"></div>
+          <div class="ss-hud-top">
+            <img
+              class="ss-hud-brand"
+              src="/picsee_logo.png?v=20261213i"
+              alt=""
+              aria-hidden="true"
+              draggable="false"
+            />
+            <div class="ss-hud-timeblock">
+              <div id="ss-hud-clock" class="ss-hud-clock">--:--</div>
+              <div id="ss-hud-date" class="ss-hud-date"></div>
+            </div>
+          </div>
+          <div id="ss-hud-weather" class="ss-hud-weather"></div>
+          <div class="ss-hud-upnext">
+            <div id="ss-hud-poster" class="ss-hud-poster is-empty" aria-hidden="true"></div>
+            <div class="ss-hud-copy">
+              <div class="ss-hud-kicker">Continue Watching</div>
+              <div id="ss-hud-title" class="ss-hud-title"></div>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
 
     <div id="player-shell" class="player-shell hidden" aria-hidden="true">
@@ -210,6 +274,7 @@
     <script src="/tv/vendor/leaflet/leaflet.js"></script>
     <script src="/tv/weather-regions.js?v=20261214s"></script>
     <script src="/tv/weather.js?v=20261214s"></script>
-    <script src="/tv/app.js?v=20261214r"></script>
+    <script src="/tv/screensaver.js?v=20261214h"></script>
+    <script src="/tv/app.js?v=20261214t"></script>
   </body>
 </html>

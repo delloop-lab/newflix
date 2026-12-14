@@ -73,6 +73,11 @@ import {
   setWeatherHomeCity,
   type WeatherHomeCity,
 } from './services/weatherRegions.js';
+import {
+  getScreensaverMode,
+  listScreensaverModeOptions,
+  setScreensaverMode,
+} from './services/screensaverSettings.js';
 import { getOverview, readAppVersion } from './services/systemStatus.js';
 import { DownloadMonitor } from './services/downloadMonitor.js';
 import { AutoLibraryService } from './services/autoLibrary.js';
@@ -519,6 +524,36 @@ async function main(): Promise<void> {
       enabledIds: getEnabledWeatherRegionIds(),
       regions: getEnabledWeatherRegions(),
       homeCity: getWeatherHomeCity(),
+    };
+  });
+
+  app.get('/api/settings/screensaver', async (_request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    return {
+      mode: getScreensaverMode(),
+      available: listScreensaverModeOptions(),
+    };
+  });
+
+  app.put<{ Body: { mode?: string } }>('/api/settings/screensaver', async (request, reply) => {
+    try {
+      const mode = setScreensaverMode(String(request.body?.mode || 'auto'));
+      logActivity('info', 'settings', `Updated screensaver mode: ${mode}`);
+      return {
+        ok: true,
+        mode,
+        available: listScreensaverModeOptions(),
+      };
+    } catch (error) {
+      return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+
+  app.get('/api/tv/screensaver-config', async (_request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    return {
+      mode: getScreensaverMode(),
+      available: listScreensaverModeOptions(),
     };
   });
 

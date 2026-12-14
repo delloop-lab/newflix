@@ -4954,6 +4954,40 @@ profileGateAddForm?.addEventListener('submit', async (event) => {
   }
 });
 
+function isScreensaverPlaybackActive() {
+  // Native Fire TV ExoPlayer handoff — treat as playing until the web UI regains focus.
+  if (pendingNativePlayback) return true;
+  if (playerShell && !playerShell.classList.contains('hidden') && player && !player.paused && !player.ended) {
+    return true;
+  }
+  // Trailer modal actively playing.
+  if (trailerShell && !trailerShell.classList.contains('hidden')) {
+    const label = String(trailerPlayToggle?.textContent || '').toLowerCase();
+    if (label.includes('pause')) return true;
+  }
+  return false;
+}
+
+function isScreensaverBlocked() {
+  if (document.hidden) return true;
+  if (splash && !splash.classList.contains('is-done')) return true;
+  if (isProfileGateOpen()) return true;
+  const weather = document.getElementById('weather-shell');
+  if (weather && !weather.classList.contains('hidden')) return true;
+  return false;
+}
+
+function initScreensaver() {
+  if (!window.PicSeeScreensaver || typeof window.PicSeeScreensaver.init !== 'function') return;
+  window.PicSeeScreensaver.init({
+    getIsPlaying: isScreensaverPlaybackActive,
+    isBlocked: isScreensaverBlocked,
+  });
+  // Keep idle clock honest around playback edges.
+  player?.addEventListener('play', () => window.PicSeeScreensaver?.resetIdle?.());
+  player?.addEventListener('pause', () => window.PicSeeScreensaver?.resetIdle?.());
+}
+
 async function boot() {
   if (window.NewflixNative) {
     document.documentElement.classList.add('firetv');
@@ -4967,6 +5001,7 @@ async function boot() {
 
   updateNavClock();
   window.setInterval(updateNavClock, 30_000);
+  initScreensaver();
 
   // Warm-load profiles in parallel during silent PicSee splash
   const profilesPromise = loadProfiles().catch(() => []);

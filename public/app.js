@@ -2449,7 +2449,37 @@ function renderAll(data) {
   renderSettings(data);
   renderEnvSettings(data.envSettings);
   renderWeatherRegionsSettings(data.weatherRegions);
+  renderScreensaverSettings(data.screensaver);
   renderStatus(data);
+}
+
+function renderScreensaverSettings(screensaver) {
+  const host = el('screensaver-mode-list');
+  if (!host || !screensaver) return;
+  const available = Array.isArray(screensaver.available) ? screensaver.available : [];
+  const mode = String(screensaver.mode || 'auto');
+  if (!available.length) {
+    host.innerHTML = '<p class="muted">Screensaver modes unavailable.</p>';
+    return;
+  }
+  const shortLabel = {
+    auto: 'Auto',
+    cinema: 'Cinema Drift',
+    ambient: 'Ambient Black',
+    off: 'Off',
+  };
+  host.innerHTML = available
+    .map((option) => {
+      const label = shortLabel[option.id] || option.label;
+      return `
+      <label class="checkbox-row" title="${escapeHtml(option.label)}">
+        <input type="radio" class="screensaver-mode-radio" name="screensaver-mode" value="${escapeHtml(option.id)}" ${
+          option.id === mode ? 'checked' : ''
+        } />
+        <span>${escapeHtml(label)}</span>
+      </label>`;
+    })
+    .join('');
 }
 
 async function refresh() {
@@ -2463,6 +2493,7 @@ async function refresh() {
     profilesResponse,
     healthResponse,
     weatherRegionsResponse,
+    screensaverResponse,
   ] = await Promise.all([
     fetch('/api/overview'),
     fetch('/api/tv/downloads'),
@@ -2472,6 +2503,7 @@ async function refresh() {
     fetch('/api/profiles'),
     fetch('/api/library/health'),
     fetch('/api/settings/weather-regions', { cache: 'no-store' }),
+    fetch('/api/settings/screensaver', { cache: 'no-store' }),
   ]);
   if (!overviewResponse.ok) {
     throw new Error(`Overview request failed (${overviewResponse.status})`);
@@ -2490,6 +2522,7 @@ async function refresh() {
     weatherRegionsResponse.ok && weatherRegionsSaveVersion === weatherVerAtStart
       ? await weatherRegionsResponse.json()
       : null;
+  const screensaver = screensaverResponse.ok ? await screensaverResponse.json() : null;
   const healthPayload = healthResponse.ok ? await healthResponse.json() : null;
   const healthReport = healthPayload?.report ?? latestHealthReport;
   const healthProgress = healthPayload?.progress ?? null;
@@ -2502,6 +2535,7 @@ async function refresh() {
     envSettings,
     profiles,
     weatherRegions,
+    screensaver,
     healthReport,
   });
   if (healthProgress) {
@@ -2866,6 +2900,31 @@ el('save-weather-regions-btn')?.addEventListener('click', async () => {
     if (status) status.textContent = error instanceof Error ? error.message : String(error);
   } finally {
     weatherRegionsSaving = false;
+    if (btn) btn.disabled = false;
+  }
+});
+
+el('save-screensaver-btn')?.addEventListener('click', async () => {
+  const status = el('save-screensaver-status');
+  const btn = el('save-screensaver-btn');
+  const selected = document.querySelector('.screensaver-mode-radio:checked');
+  const mode = selected?.value || 'auto';
+  if (btn) btn.disabled = true;
+  if (status) status.textContent = 'Saving screensaver…';
+  try {
+    const response = await fetch('/api/settings/screensaver', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Failed to save screensaver');
+    renderScreensaverSettings(data);
+    const label = (data.available || []).find((row) => row.id === data.mode)?.label || data.mode;
+    if (status) status.textContent = `Saved. TV screensaver: ${label}.`;
+  } catch (error) {
+    if (status) status.textContent = error instanceof Error ? error.message : String(error);
+  } finally {
     if (btn) btn.disabled = false;
   }
 });
