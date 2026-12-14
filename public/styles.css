@@ -114,8 +114,19 @@ nav {
 
 .sidebar-foot {
   margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   color: var(--muted);
   font-size: 0.85rem;
+}
+
+.sidebar-version {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: rgba(248, 250, 252, 0.72);
+  font-variant-numeric: tabular-nums;
 }
 
 main {

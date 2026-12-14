@@ -73,7 +73,7 @@ import {
   setWeatherHomeCity,
   type WeatherHomeCity,
 } from './services/weatherRegions.js';
-import { getOverview } from './services/systemStatus.js';
+import { getOverview, readAppVersion } from './services/systemStatus.js';
 import { DownloadMonitor } from './services/downloadMonitor.js';
 import { AutoLibraryService } from './services/autoLibrary.js';
 import {
@@ -218,7 +218,12 @@ async function main(): Promise<void> {
     return reply.send(createReadStream(fullPath));
   });
 
-  app.get('/api/health', async () => ({ ok: true, service: 'newflix-manager' }));
+  app.get('/api/health', async () => ({
+    ok: true,
+    service: 'newflix-manager',
+    appName: 'PicSee',
+    version: readAppVersion(),
+  }));
 
   app.get('/api/overview', async () => getOverview(paths));
 

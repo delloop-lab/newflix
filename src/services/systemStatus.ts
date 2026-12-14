@@ -1,6 +1,7 @@
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { AppPaths } from '../config/loadPaths.js';
 import { pathStatus } from '../config/loadPaths.js';
 import { getDb } from '../db/database.js';
@@ -8,6 +9,17 @@ import { isInArchiveFolder } from './freshness.js';
 import { getOpenSubtitlesStatus } from './subtitles.js';
 import { getLibraryScanProgress } from './libraryScanner.js';
 import { isLikelyRemotePath } from './nasGuard.js';
+
+const packageJsonPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../package.json');
+
+export function readAppVersion(): string {
+  try {
+    const raw = JSON.parse(readFileSync(packageJsonPath, 'utf8')) as { version?: string };
+    return String(raw.version || '0.0.0').trim() || '0.0.0';
+  } catch {
+    return '0.0.0';
+  }
+}
 
 export type FolderHealth = {
   key: string;
@@ -267,6 +279,7 @@ export function getOverview(paths: AppPaths) {
 
   return {
     appName: 'PicSee',
+    version: readAppVersion(),
     environment: paths.environment,
     startedAt: new Date().toISOString(),
     counts: {

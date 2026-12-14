@@ -2428,6 +2428,11 @@ async function applyGitHubUpdateNow() {
 
 function renderAll(data) {
   latest = data;
+  const versionEl = el('app-version');
+  if (versionEl) {
+    const ver = String(data.version || '').trim();
+    versionEl.textContent = ver ? `v${ver.replace(/^v/i, '')}` : 'v?—';
+  }
   el('env-label').textContent = `${data.environment} · ${data.appName}`;
   renderOverview(data);
   renderLibrary(data);
