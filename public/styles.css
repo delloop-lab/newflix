@@ -1191,8 +1191,7 @@ select:focus {
   max-width: 520px;
 }
 
-#weather-regions-list.weather-regions-grid,
-#screensaver-mode-list.weather-regions-grid {
+#weather-regions-list.weather-regions-grid {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1200,12 +1199,7 @@ select:focus {
   margin: 0 0 14px;
 }
 
-#screensaver-mode-list.weather-regions-grid {
-  flex-wrap: nowrap;
-}
-
-#weather-regions-list.weather-regions-grid .checkbox-row,
-#screensaver-mode-list.weather-regions-grid .checkbox-row {
+#weather-regions-list.weather-regions-grid .checkbox-row {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -1222,26 +1216,54 @@ select:focus {
   transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
 }
 
-#weather-regions-list.weather-regions-grid .checkbox-row:hover,
-#screensaver-mode-list.weather-regions-grid .checkbox-row:hover {
+#weather-regions-list.weather-regions-grid .checkbox-row:hover {
   border-color: rgba(248, 138, 104, 0.58);
   background: rgba(253, 85, 118, 0.12);
   color: #ffffff;
 }
 
-#weather-regions-list.weather-regions-grid .checkbox-row:has(input:checked),
-#screensaver-mode-list.weather-regions-grid .checkbox-row:has(input:checked) {
+#weather-regions-list.weather-regions-grid .checkbox-row:has(input:checked) {
   border-color: rgba(248, 138, 104, 0.68);
   background: rgba(253, 85, 118, 0.16);
   color: #ffffff;
 }
 
-#weather-regions-list.weather-regions-grid .checkbox-row input,
-#screensaver-mode-list.weather-regions-grid .checkbox-row input {
+#weather-regions-list.weather-regions-grid .checkbox-row input {
   width: 15px;
   height: 15px;
   margin: 0;
   accent-color: #f87b68;
+  cursor: pointer;
+}
+
+/* Plain screensaver radios — no shaded pills */
+.screensaver-mode-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+
+.screensaver-mode-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  color: rgba(241, 245, 249, 0.92);
+  font-size: 0.92rem;
+  line-height: 1.3;
+  cursor: pointer;
+  user-select: none;
+  background: none;
+  border: none;
+}
+
+.screensaver-mode-option input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: #cbd5e1;
   cursor: pointer;
 }
 

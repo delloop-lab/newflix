@@ -4982,6 +4982,28 @@ function initScreensaver() {
   window.PicSeeScreensaver.init({
     getIsPlaying: isScreensaverPlaybackActive,
     isBlocked: isScreensaverBlocked,
+    playMedia: async (item) => {
+      if (!item || !item.id) return;
+      const kind = String(item.type || 'movie');
+      if (kind === 'movie') {
+        await playMovie(item.id);
+        return;
+      }
+      if (kind === 'series') {
+        await playSeries(item.id);
+        return;
+      }
+      if (kind === 'episode' && item.playUrl) {
+        openPlayer(String(item.title || 'Episode'), item.playUrl, {
+          episodeId: item.id,
+          mediaTitle: String(item.title || 'Episode'),
+          ratingKind: 'episode',
+          ratingId: item.id,
+          startAt: Number(item.resume || 0) > 30 ? Number(item.resume) : 0,
+          backdropUrl: item.backdropUrl || item.posterUrl || null,
+        });
+      }
+    },
   });
   // Keep idle clock honest around playback edges.
   player?.addEventListener('play', () => window.PicSeeScreensaver?.resetIdle?.());

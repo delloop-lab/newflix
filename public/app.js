@@ -2349,7 +2349,9 @@ function renderUpdateInfo(info) {
         ${badge(
           info.updateAvailable
             ? `New: ${info.latestShortSha}`
-            : `Up to date (${info.latestShortSha})`,
+            : info.localAhead
+              ? `Local ahead (${info.currentShortSha})`
+              : `Up to date (${info.latestShortSha})`,
           info.updateAvailable ? 'warn' : 'ok',
         )}
       </div>
@@ -2370,6 +2372,7 @@ async function checkForUpdates(silent = false) {
     if (status && !silent) {
       if (data.error) status.textContent = data.error;
       else if (data.updateAvailable) status.textContent = `Update available: ${data.latestShortSha} — ${data.latestMessage || ''}`;
+      else if (data.localAhead) status.textContent = 'Local is ahead of GitHub — push when ready. No update needed.';
       else status.textContent = 'Already up to date!';
     }
   } catch (error) {
@@ -2396,7 +2399,8 @@ async function applyGitHubUpdateNow() {
     if (!res.ok) throw new Error(data.error || 'Update failed');
 
     if (status) {
-      status.textContent = `Updated to ${data.shortSha} (${data.method})! Restarting PicSee…`;
+      const ver = data.version ? `v${String(data.version).replace(/^v/i, '')}` : data.shortSha;
+      status.textContent = `Updated to ${ver} (${data.shortSha}, ${data.method})! Restarting PicSee…`;
     }
 
     // Wait briefly for shutdown then poll /api/health until the restarted server comes back.
@@ -2406,7 +2410,10 @@ async function applyGitHubUpdateNow() {
       try {
         const health = await fetch('/api/health', { cache: 'no-store' });
         if (health.ok) {
-          if (status) status.textContent = `PicSee restarted on ${data.shortSha}! Reloading…`;
+          if (status) {
+            const ver = data.version ? `v${String(data.version).replace(/^v/i, '')}` : data.shortSha;
+            status.textContent = `PicSee restarted on ${ver}! Reloading…`;
+          }
           window.location.reload();
           return;
         }
@@ -2465,6 +2472,8 @@ function renderScreensaverSettings(screensaver) {
   const shortLabel = {
     auto: 'Auto',
     cinema: 'Cinema Drift',
+    marquee: 'Lobby Marquee',
+    lobbycard: 'Vintage Lobby Card',
     ambient: 'Ambient Black',
     off: 'Off',
   };
@@ -2472,7 +2481,7 @@ function renderScreensaverSettings(screensaver) {
     .map((option) => {
       const label = shortLabel[option.id] || option.label;
       return `
-      <label class="checkbox-row" title="${escapeHtml(option.label)}">
+      <label class="screensaver-mode-option" title="${escapeHtml(option.label)}">
         <input type="radio" class="screensaver-mode-radio" name="screensaver-mode" value="${escapeHtml(option.id)}" ${
           option.id === mode ? 'checked' : ''
         } />

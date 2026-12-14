@@ -17,6 +17,7 @@ data/hero-previews/
 Thumbs.db
 config/paths.local.json
 config/version.json
+config/app-version.json
 config/profiles.seed.json
 config/seed-avatars/
 

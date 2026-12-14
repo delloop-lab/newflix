@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>PicSee Admin</title>
     <link rel="icon" type="image/png" href="/picsee_p.png?v=20261213i" />
-    <link rel="stylesheet" href="/styles.css?v=20261214u" />
+    <link rel="stylesheet" href="/styles.css?v=20261214v" />
     <link rel="stylesheet" href="/glass-buttons.css?v=20261213l" />
   </head>
   <body>
@@ -31,7 +31,7 @@
         <a class="tv-preview-link" href="/tv/" target="_blank" rel="noreferrer">Open TV preview</a>
         <button id="sidebar-update-pill" class="sidebar-update-pill" type="button" hidden>Update available</button>
         <div class="sidebar-foot">
-          <div id="app-version" class="sidebar-version">v0.2.0</div>
+          <div id="app-version" class="sidebar-version">v1.03.00</div>
           <div id="env-label">Loading…</div>
         </div>
       </aside>
@@ -502,12 +502,12 @@
           <div class="card">
             <h2>Screensaver</h2>
             <p class="muted">
-              Controls the TV idle screensaver. <strong>Auto</strong> shows Classic Cinema fanart after 3 minutes,
-              then Ambient Lobby after 15 minutes. Ambient uses a larger drifting HUD for OLED-safe black.
+              Controls the TV idle screensaver. <strong>Auto</strong> runs Cinema → Lobby Marquee → Ambient.
+              Cinema after 3 minutes, Marquee after 9, Ambient after 15. Ambient uses a drifting OLED-safe HUD.
             </p>
-            <div id="screensaver-mode-list" class="weather-regions-grid"></div>
+            <div id="screensaver-mode-list" class="screensaver-mode-list"></div>
             <div class="queue-toolbar" style="margin-bottom: 0;">
-              <button id="save-screensaver-btn" type="button" class="glass-btn glass-btn--primary">Save Screensaver</button>
+              <button id="save-screensaver-btn" type="button" class="btn-secondary">Save Screensaver</button>
               <span id="save-screensaver-status" class="muted"></span>
             </div>
           </div>
@@ -574,6 +574,6 @@
         <div id="modal-body"></div>
       </div>
     </div>
-    <script src="/app.js?v=20261214u"></script>
+    <script src="/app.js?v=20261214y"></script>
   </body>
 </html>

@@ -19,6 +19,7 @@ import {
   uploadProfilePhoto,
 } from './services/profiles.js';
 import { applyGitHubUpdate, checkForGitHubUpdate } from './services/selfUpdate.js';
+import { ensureAppVersionFile } from './services/appVersion.js';
 import { getLatestTrailers, getTrailersForMedia } from './services/trailers.js';
 import { getRichMovieInfo } from './services/tmdb.js';
 import { probeDetailedMediaInfo, probeMediaFile } from './services/mediaCompat.js';
@@ -1270,6 +1271,8 @@ async function main(): Promise<void> {
   process.on('SIGTERM', () => {
     void shutdown();
   });
+
+  ensureAppVersionFile();
 
   // Listen first so health/admin/TV never wait on NAS download scans at boot.
   await app.listen({ port: PORT, host: HOST });

@@ -13,6 +13,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { getProjectRoot } from '../config/loadPaths.js';
 import { logActivity } from '../db/database.js';
+import { bumpAppVersion, ensureAppVersionFile, readAppVersion } from './appVersion.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -41,6 +42,8 @@ export type UpdateCheckResult = {
   latestMessage: string | null;
   latestDate: string | null;
   updateAvailable: boolean;
+  /** True when local git HEAD already contains commits not on GitHub yet. */
+  localAhead?: boolean;
   error?: string;
 };
 
@@ -51,6 +54,8 @@ export type ApplyUpdateResult = {
   newSha: string;
   shortSha: string;
   message: string;
+  previousVersion: string;
+  version: string;
   dependenciesChanged: boolean;
   restartScheduled: boolean;
 };
@@ -188,6 +193,33 @@ async function fetchLatestGitHubCommit(
   throw new Error(`GitHub check failed (HTTP ${res.status})`);
 }
 
+async function gitAheadBehind(
+  branch: string,
+  localSha: string | null,
+  remoteSha: string,
+): Promise<{ updateAvailable: boolean; localAhead: boolean }> {
+  if (!localSha) return { updateAvailable: true, localAhead: false };
+  if (localSha.toLowerCase() === remoteSha.toLowerCase()) {
+    return { updateAvailable: false, localAhead: false };
+  }
+  try {
+    // Prefer live remote tip after fetch so ahead/behind is accurate on DEV git installs.
+    await runGit(['fetch', 'origin', branch]);
+    const behind = Number((await runGit(['rev-list', '--count', `HEAD..origin/${branch}`])) || 0);
+    const ahead = Number((await runGit(['rev-list', '--count', `origin/${branch}..HEAD`])) || 0);
+    return {
+      updateAvailable: behind > 0,
+      localAhead: ahead > 0 && behind === 0,
+    };
+  } catch {
+    // Offline / no remote tracking: fall back to SHA inequality.
+    return {
+      updateAvailable: localSha.toLowerCase() !== remoteSha.toLowerCase(),
+      localAhead: false,
+    };
+  }
+}
+
 export async function checkForGitHubUpdate(): Promise<UpdateCheckResult> {
   const repo = process.env.NEWFLIX_GITHUB_REPO || DEFAULT_REPO;
   const branch = process.env.NEWFLIX_GITHUB_BRANCH || DEFAULT_BRANCH;
@@ -195,7 +227,13 @@ export async function checkForGitHubUpdate(): Promise<UpdateCheckResult> {
 
   try {
     const latest = await fetchLatestGitHubCommit(repo, branch, local.hasGit);
-    const updateAvailable = !local.sha || local.sha.toLowerCase() !== latest.sha.toLowerCase();
+    let updateAvailable = !local.sha || local.sha.toLowerCase() !== latest.sha.toLowerCase();
+    let localAhead = false;
+    if (local.hasGit) {
+      const rel = await gitAheadBehind(branch, local.sha, latest.sha);
+      updateAvailable = rel.updateAvailable;
+      localAhead = rel.localAhead;
+    }
     return {
       repo,
       branch,
@@ -208,6 +246,7 @@ export async function checkForGitHubUpdate(): Promise<UpdateCheckResult> {
       latestMessage: latest.message,
       latestDate: latest.date,
       updateAvailable,
+      localAhead,
     };
   } catch (error) {
     return {
@@ -222,6 +261,7 @@ export async function checkForGitHubUpdate(): Promise<UpdateCheckResult> {
       latestMessage: null,
       latestDate: null,
       updateAvailable: false,
+      localAhead: false,
       error: error instanceof Error ? error.message : String(error),
     };
   }
@@ -345,6 +385,12 @@ export async function applyGitHubUpdate(): Promise<ApplyUpdateResult> {
       branch,
     });
 
+    ensureAppVersionFile();
+    const previousVersion = readAppVersion();
+    // Bump PicSee display version only when the installed commit actually changes.
+    const version =
+      local.sha && local.sha === latest.sha ? previousVersion : bumpAppVersion();
+
     const depsAfter = readPackageDeps(root);
     const dependenciesChanged = depsBefore !== depsAfter;
     let dependenciesInstalled = false;
@@ -366,13 +412,20 @@ export async function applyGitHubUpdate(): Promise<ApplyUpdateResult> {
       }
     }
 
-    logActivity('info', 'system', `Updated PicSee to ${latest.sha.slice(0, 7)} (${method})`, {
-      previousSha: local.sha,
-      newSha: latest.sha,
-      message: latest.message,
-      dependenciesChanged,
-      dependenciesInstalled,
-    });
+    logActivity(
+      'info',
+      'system',
+      `Updated PicSee to v${version} (${latest.sha.slice(0, 7)}, ${method})`,
+      {
+        previousSha: local.sha,
+        newSha: latest.sha,
+        previousVersion,
+        version,
+        message: latest.message,
+        dependenciesChanged,
+        dependenciesInstalled,
+      },
+    );
 
     return {
       ok: true,
@@ -381,6 +434,8 @@ export async function applyGitHubUpdate(): Promise<ApplyUpdateResult> {
       newSha: latest.sha,
       shortSha: latest.sha.slice(0, 7),
       message: latest.message,
+      previousVersion,
+      version,
       dependenciesChanged: dependenciesChanged && !dependenciesInstalled,
       restartScheduled: true,
     };

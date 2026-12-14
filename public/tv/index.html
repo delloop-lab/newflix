@@ -5,8 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>PicSee TV</title>
     <link rel="icon" type="image/png" href="/picsee_p.png?v=20261213i" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
     <link rel="stylesheet" href="/tv/styles.css?v=20261214x" />
-    <link rel="stylesheet" href="/tv/screensaver.css?v=20261214h" />
+    <link rel="stylesheet" href="/tv/screensaver.css?v=20261214r" />
     <link rel="stylesheet" href="/glass-buttons.css?v=20261213l" />
     <link rel="stylesheet" href="/tv/vendor/leaflet/leaflet.css" />
   </head>
@@ -143,6 +149,7 @@
         <div id="ss-layer-a" class="ss-layer" aria-hidden="true"></div>
         <div id="ss-layer-b" class="ss-layer" aria-hidden="true"></div>
         <div class="ss-vignette" aria-hidden="true"></div>
+        <div class="ss-logo-glow" aria-hidden="true"></div>
         <img
           id="ss-logo"
           class="ss-logo is-floating"
@@ -153,8 +160,63 @@
         />
         <div class="ss-meta-bar">
           <div id="ss-clock">--:--</div>
-          <div id="ss-date"></div>
-          <div id="ss-meta"></div>
+          <div class="ss-datetime-row">
+            <div id="ss-date"></div>
+            <span class="ss-meta-sep" aria-hidden="true">·</span>
+            <div id="ss-weather" class="ss-weather"></div>
+          </div>
+          <div id="ss-meta" class="ss-meta-badge"></div>
+          <div id="ss-synopsis" class="ss-synopsis"></div>
+        </div>
+      </div>
+      <div id="ss-marquee" hidden>
+        <div class="ss-marquee-glow" aria-hidden="true"></div>
+        <div class="ss-marquee-card">
+          <div id="ss-mq-clock" class="ss-mq-clock">--:--</div>
+          <div id="ss-mq-date" class="ss-mq-date"></div>
+          <div class="ss-mq-now">
+            <div class="ss-mq-kicker">Now Showing</div>
+            <div class="ss-mq-now-body">
+              <div id="ss-mq-poster" class="ss-mq-poster is-empty" aria-hidden="true"></div>
+              <div class="ss-mq-now-copy">
+                <div id="ss-mq-title" class="ss-mq-title"></div>
+                <div id="ss-mq-meta" class="ss-mq-meta"></div>
+              </div>
+            </div>
+          </div>
+          <div class="ss-mq-recent">
+            <div class="ss-mq-kicker">Recently Added</div>
+            <div id="ss-mq-strip" class="ss-mq-strip"></div>
+          </div>
+        </div>
+      </div>
+      <div id="ss-lobbycard" hidden>
+        <div class="ss-lc-stage">
+          <div class="ss-lc-card">
+            <div class="ss-lc-vignette" aria-hidden="true"></div>
+            <div class="ss-lc-grain" aria-hidden="true"></div>
+            <div class="ss-lc-header">
+              <span>Now Showing</span>
+              <span class="ss-lc-sep" aria-hidden="true">•</span>
+              <span id="ss-lc-datetime">Monday, December 14 · 4:44 PM</span>
+            </div>
+            <div class="ss-lc-hero-frame">
+              <div id="ss-lc-hero" class="ss-lc-hero is-empty" aria-hidden="true"></div>
+            </div>
+            <div class="ss-lc-footer">
+              <div class="ss-lc-titleblock">
+                <div id="ss-lc-title" class="ss-lc-title"></div>
+                <div id="ss-lc-meta" class="ss-lc-meta"></div>
+              </div>
+              <div class="ss-lc-attractions">
+                <div class="ss-lc-attractions-head">Coming Attractions</div>
+                <div id="ss-lc-strip" class="ss-lc-strip"></div>
+                <div class="ss-lc-attractions-foot">
+                  <div class="ss-lc-cardno">Lobby Card No. 1</div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
       <div id="ss-ambient" hidden>
@@ -174,16 +236,31 @@
               <div id="ss-hud-date" class="ss-hud-date"></div>
             </div>
           </div>
-          <div id="ss-hud-weather" class="ss-hud-weather"></div>
-          <div class="ss-hud-upnext">
-            <div id="ss-hud-poster" class="ss-hud-poster is-empty" aria-hidden="true"></div>
-            <div class="ss-hud-copy">
-              <div class="ss-hud-kicker">Continue Watching</div>
-              <div id="ss-hud-title" class="ss-hud-title"></div>
+          <div id="ss-hud-weather" class="ss-hud-weather">
+            <span id="ss-hud-weather-icon" class="ss-wx-icon" data-icon="cloud" aria-hidden="true"></span>
+            <div class="ss-hud-weather-copy">
+              <div id="ss-hud-weather-main" class="ss-hud-weather-main"></div>
+              <div id="ss-hud-weather-sub" class="ss-hud-weather-sub"></div>
             </div>
           </div>
+          <div class="ss-hud-upnext">
+            <div class="ss-hud-poster-wrap">
+              <div id="ss-hud-poster" class="ss-hud-poster is-empty" aria-hidden="true"></div>
+              <div id="ss-hud-progress" class="ss-hud-progress" hidden>
+                <div id="ss-hud-progress-bar" class="ss-hud-progress-bar"></div>
+              </div>
+            </div>
+            <div class="ss-hud-copy">
+              <div id="ss-hud-kicker" class="ss-hud-kicker">Continue Watching</div>
+              <div id="ss-hud-title" class="ss-hud-title"></div>
+              <div id="ss-hud-meta" class="ss-hud-meta"></div>
+              <div id="ss-hud-remaining" class="ss-hud-remaining" hidden></div>
+            </div>
+          </div>
+          <div id="ss-hud-collection" class="ss-hud-collection" hidden></div>
         </div>
       </div>
+      <div id="ss-play-hint" class="ss-play-hint">Press Enter to Play</div>
     </div>
 
     <div id="player-shell" class="player-shell hidden" aria-hidden="true">
@@ -274,7 +351,7 @@
     <script src="/tv/vendor/leaflet/leaflet.js"></script>
     <script src="/tv/weather-regions.js?v=20261214s"></script>
     <script src="/tv/weather.js?v=20261214s"></script>
-    <script src="/tv/screensaver.js?v=20261214h"></script>
-    <script src="/tv/app.js?v=20261214t"></script>
+    <script src="/tv/screensaver.js?v=20261214o"></script>
+    <script src="/tv/app.js?v=20261214m"></script>
   </body>
 </html>
