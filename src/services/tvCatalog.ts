@@ -9,7 +9,6 @@ import {
   resolvePlayablePath,
 } from './mediaCompat.js';
 import {
-  HERO_NEW_WINDOW_DAYS,
   NEW_RELEASES_LIMIT,
   getConfiguredNewWindowDays,
   isInArchiveFolder,
@@ -230,33 +229,9 @@ function mapSeries(series: SeriesRow) {
   };
 }
 
-/** Stable hourly rotation so the Home hero advances every clock hour. */
-function pickHourlyFeatured<T extends { id: number }>(items: T[]): T | null {
-  if (!items.length) return null;
-  const stable = [...items].sort((a, b) => a.id - b.id);
-  const hourNumber = Math.floor(Date.now() / 3_600_000);
-  return stable[hourNumber % stable.length] ?? null;
-}
-
 export async function getTvHome(paths?: AppPaths, profileId?: number) {
   const db = getDb();
   const pid = effectiveProfileId(profileId);
-
-  const unwatchedMovies = (
-    db
-      .prepare(
-        `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
-                m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds, m.import_source,
-                COALESCE(w.watched, 0) AS watched,
-                COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds
-         FROM movies m
-         LEFT JOIN profile_watch_state w
-           ON w.profile_id = ? AND w.media_type = 'movie' AND w.media_id = m.id
-         WHERE COALESCE(w.watched, 0) = 0
-         ORDER BY datetime(m.date_added) DESC, m.id DESC`,
-      )
-      .all(pid) as MovieRow[]
-  ).map((m) => mapMovie(m, paths));
 
   const continueMovies = (
     db
@@ -680,33 +655,30 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
       .all() as SeriesRow[]
   ).map(mapSeries);
 
-  // Featured Hero: rotate hourly across genuinely fresh (within HERO_NEW_WINDOW_DAYS) unplayed movies
-  // first; if none are fresh, rotate across top-rated unplayed titles with backdrops (without NEW tag).
-  const unplayedMovies = unwatchedMovies.filter((movie) => (movie.resumePositionSeconds ?? 0) <= 0);
-  const nonArchiveUnplayed = unplayedMovies.filter((movie) => !movie.isArchive);
-  const freshUnplayed = nonArchiveUnplayed.filter((movie) =>
-    isItemNew({
-      dateAdded: movie.dateAdded,
-      watched: movie.watched,
-      windowDays: HERO_NEW_WINDOW_DAYS,
-    }),
-  );
-  const freshUnplayedWithArt = freshUnplayed.filter((movie) => movie.backdropUrl);
-  const topUnplayedWithArt = [...unplayedMovies]
-    .filter((movie) => movie.backdropUrl)
-    .sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0))
-    .slice(0, 30);
-  const heroPool = freshUnplayedWithArt.length
-    ? freshUnplayedWithArt
-    : freshUnplayed.length
-      ? freshUnplayed
-      : topUnplayedWithArt.length
-        ? topUnplayedWithArt
-        : unplayedMovies.length
-          ? unplayedMovies.slice(0, 30)
-          : unwatchedMovies.slice(0, 30);
+  // Featured Hero: always the most recently downloaded movie from this calendar year.
+  // Prefer a backdrop; fall back to any year if nothing from this year is in the library yet.
+  const currentYear = new Date().getFullYear();
+  const moviesByDownload = (
+    db
+      .prepare(
+        `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
+                m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds, m.import_source,
+                COALESCE(w.watched, 0) AS watched,
+                COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds
+         FROM movies m
+         LEFT JOIN profile_watch_state w
+           ON w.profile_id = ? AND w.media_type = 'movie' AND w.media_id = m.id
+         ORDER BY datetime(m.date_added) DESC, m.id DESC
+         LIMIT 80`,
+      )
+      .all(pid) as MovieRow[]
+  ).map((m) => mapMovie(m, paths));
+  const thisYearDownloads = moviesByDownload.filter((movie) => Number(movie.year) === currentYear);
+  const pickHeroMovie = (pool: typeof moviesByDownload) =>
+    pool.find((movie) => movie.backdropUrl) ?? pool[0] ?? null;
   const hero =
-    pickHourlyFeatured(heroPool) ??
+    pickHeroMovie(thisYearDownloads) ??
+    pickHeroMovie(moviesByDownload) ??
     newReleases.find((item) => item.type === 'movie' && item.backdropUrl) ??
     movies.find((item) => item.backdropUrl) ??
     movies[0] ??

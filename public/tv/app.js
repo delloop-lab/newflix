@@ -4548,6 +4548,115 @@ let playerLoadingTimer = null;
 let playerLoadingVisible = false;
 let lastPlayerTimeSample = 0;
 let playerHasPaintedFrame = false;
+let playerCueLineTimer = null;
+let playerCueLineIndex = 0;
+
+const MOVIE_CUE_STAGES = [
+  'Grabbing the popcorn...',
+  'Threading the reel...',
+  'Cueing the projector...',
+  'Dimming the house lights...',
+  'Quiet on the set...',
+  'Setting the scene...',
+  'Rolling the film...',
+  'Cueing the opening credits...',
+];
+
+const BUFFERING_LABEL = 'Buffering… Splicing the stream';
+
+const PROJECTOR_SOUND_URL = '/sounds/projector.mp3';
+/** HTMLAudioElement maxes at 1.0; use Web Audio gain for 200%. */
+const PROJECTOR_SOUND_GAIN = 2;
+/** @type {HTMLAudioElement | null} */
+let projectorSound = null;
+/** @type {AudioContext | null} */
+let projectorAudioCtx = null;
+/** @type {GainNode | null} */
+let projectorGainNode = null;
+let projectorSoundWired = false;
+
+function ensureProjectorSoundBoost() {
+  if (!projectorSound || projectorSoundWired) return;
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) {
+    projectorSound.volume = 1;
+    return;
+  }
+  try {
+    projectorAudioCtx = projectorAudioCtx || new Ctx();
+    const source = projectorAudioCtx.createMediaElementSource(projectorSound);
+    projectorGainNode = projectorAudioCtx.createGain();
+    projectorGainNode.gain.value = PROJECTOR_SOUND_GAIN;
+    source.connect(projectorGainNode);
+    projectorGainNode.connect(projectorAudioCtx.destination);
+    projectorSound.volume = 1;
+    projectorSoundWired = true;
+  } catch {
+    projectorSound.volume = 1;
+  }
+}
+
+function stopProjectorSound() {
+  if (!projectorSound) return;
+  try {
+    projectorSound.pause();
+    projectorSound.currentTime = 0;
+  } catch {
+    /* ignore */
+  }
+}
+
+function startProjectorSound() {
+  if (!isIntroSoundEnabled()) return;
+  if (!projectorSound) {
+    projectorSound = new Audio(PROJECTOR_SOUND_URL);
+    projectorSound.loop = true;
+    projectorSound.preload = 'auto';
+    projectorSound.crossOrigin = 'anonymous';
+  }
+  ensureProjectorSoundBoost();
+  if (projectorAudioCtx?.state === 'suspended') {
+    void projectorAudioCtx.resume().catch(() => {});
+  }
+  if (projectorGainNode) {
+    projectorGainNode.gain.value = PROJECTOR_SOUND_GAIN;
+  } else {
+    projectorSound.volume = 1;
+  }
+  try {
+    projectorSound.currentTime = 0;
+  } catch {
+    /* ignore */
+  }
+  void projectorSound.play().catch(() => {
+    /* autoplay may be blocked until a gesture — ignore */
+  });
+}
+
+function stopMovieCueLines() {
+  if (playerCueLineTimer) {
+    window.clearInterval(playerCueLineTimer);
+    playerCueLineTimer = null;
+  }
+  playerCueLineIndex = 0;
+  stopProjectorSound();
+}
+
+function applyPlayerSpinnerLabel(label) {
+  const text = label || 'Loading…';
+  if (playerSpinnerLabel) playerSpinnerLabel.textContent = text;
+  playerSpinner?.setAttribute('aria-label', String(text).replace(/\.\.\.$/, '').replace(/…$/, ''));
+}
+
+function startMovieCueLines() {
+  stopMovieCueLines();
+  applyPlayerSpinnerLabel(MOVIE_CUE_STAGES[0]);
+  startProjectorSound();
+  playerCueLineTimer = window.setInterval(() => {
+    playerCueLineIndex = (playerCueLineIndex + 1) % MOVIE_CUE_STAGES.length;
+    applyPlayerSpinnerLabel(MOVIE_CUE_STAGES[playerCueLineIndex]);
+  }, 2000);
+}
 
 function setPlayerLoading(loading, { immediate = false } = {}) {
   if (!playerSpinner) return;
@@ -4557,14 +4666,22 @@ function setPlayerLoading(loading, { immediate = false } = {}) {
   }
   if (!loading) {
     playerLoadingVisible = false;
+    stopMovieCueLines();
     playerSpinner.classList.add('hidden');
     playerSpinner.setAttribute('aria-hidden', 'true');
     return;
   }
   if (playerShell?.classList.contains('hidden')) return;
-  const label = playerHasPaintedFrame ? 'Buffering…' : 'Loading…';
-  if (playerSpinnerLabel) playerSpinnerLabel.textContent = label;
-  playerSpinner.setAttribute('aria-label', label.replace('…', ''));
+
+  // Movies and TV episodes: rotate cinematic cue lines until the first frame.
+  // After playback has started, stalls use a plain Buffering label.
+  if (playerHasPaintedFrame) {
+    stopMovieCueLines();
+    applyPlayerSpinnerLabel(BUFFERING_LABEL);
+  } else if (!playerCueLineTimer) {
+    startMovieCueLines();
+  }
+
   // Live AAC/MKV streams often fire waiting/stalled while already painting frames —
   // delay the spinner so brief stalls don't stick over playing video.
   const show = () => {
