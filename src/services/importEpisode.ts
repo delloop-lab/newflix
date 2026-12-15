@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, statSync, unlinkSync } from 'node:fs';
-import { copyFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { copyFile, mkdir, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import type { AppPaths } from '../config/loadPaths.js';
 import { getDb, logActivity } from '../db/database.js';
@@ -72,7 +72,8 @@ export async function importEpisodeFromFile(
   const moveSource = options.moveSource ?? false;
   const shouldVerify = options.verifyMedia ?? (copyIntoLibrary || moveSource);
 
-  if (!existsSync(filePath)) {
+  // Library files live on the NAS — async stat so a slow share can't freeze the server.
+  if (!(await stat(filePath).then(() => true, () => false))) {
     return { ok: false, filePath, message: 'File does not exist' };
   }
   if (!isVideoFile(filePath)) {
@@ -156,10 +157,10 @@ export async function importEpisodeFromFile(
 
   let finalPath = filePath;
   if (copyIntoLibrary && !isUnderDirectory(filePath, paths.tv)) {
-    mkdirSync(path.dirname(targetPath), { recursive: true });
-    if (existsSync(targetPath)) {
-      const destSize = statSync(targetPath).size;
-      const srcSize = statSync(filePath).size;
+    await mkdir(path.dirname(targetPath), { recursive: true });
+    if (await stat(targetPath).then(() => true, () => false)) {
+      const destSize = (await stat(targetPath)).size;
+      const srcSize = (await stat(filePath)).size;
       if (
         shouldUpgradeLibraryCopy(srcSize, destSize) &&
         path.normalize(filePath).toLowerCase() !== path.normalize(targetPath).toLowerCase()
@@ -181,11 +182,9 @@ export async function importEpisodeFromFile(
           moveSource &&
           path.normalize(filePath).toLowerCase() !== path.normalize(targetPath).toLowerCase()
         ) {
-          try {
-            unlinkSync(filePath);
-          } catch {
+          await unlink(filePath).catch(() => {
             /* leave download copy if locked */
-          }
+          });
         }
       }
     } else if (moveSource) {
@@ -197,7 +196,7 @@ export async function importEpisodeFromFile(
     }
   }
 
-  const stats = statSync(finalPath);
+  const stats = await stat(finalPath);
   const db = getDb();
 
   let series = db.prepare('SELECT id FROM series WHERE tmdb_id = ?').get(details.id) as

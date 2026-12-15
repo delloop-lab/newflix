@@ -38,7 +38,55 @@ const JUNK_TOKENS = [
   'multi',
   'subs',
   'dubbed',
+  'remastered',
+  'imax',
+  'unrated',
+  'uncut',
 ];
+
+/**
+ * Release tags that never appear inside a real title. Everything from the first
+ * one onwards is dropped (e.g. "White.Christmas.BluRay.1080p.x264.5.1.Judas").
+ */
+const RELEASE_TAG_TOKENS = new Set([
+  '480p',
+  '576p',
+  '720p',
+  '1080p',
+  '2160p',
+  'bluray',
+  'blu-ray',
+  'bdrip',
+  'brrip',
+  'dvdrip',
+  'dvdscr',
+  'webrip',
+  'web-dl',
+  'webdl',
+  'hdtv',
+  'hdrip',
+  'hdcam',
+  'x264',
+  'x265',
+  'h264',
+  'h265',
+  'hevc',
+  'xvid',
+  'divx',
+  'aac',
+  'ac3',
+  'eac3',
+  'dts',
+  'ddp5',
+  'dd5',
+  'atmos',
+  '10bit',
+  'yify',
+  'rarbg',
+  'etrg',
+]);
+
+const YEAR_PATTERN = /(?:^|[.\s_\-(\[\]])((?:19|20)\d{2})(?=[.\s_\-)\[\]]|$)/g;
 
 const GENERIC_PARENT_FOLDERS = new Set([
   'incoming',
@@ -103,13 +151,26 @@ export function isVideoFile(filePath: string): boolean {
   return VIDEO_EXTENSIONS.some((ext) => lower.endsWith(ext));
 }
 
-function parseRawName(raw: string): { title: string; year: number | null } {
-  const yearMatch = raw.match(/(?:^|[.\s_\-(])((?:19|20)\d{2})(?:[.\s_\-)]|$)/);
-  const year = yearMatch ? Number(yearMatch[1]) : null;
+/** Drops a trailing "(…" / "[…" that was opened but not closed, e.g. "Four for Texas (Western Comedy ". */
+function cutUnclosedBracket(value: string): string {
+  const open = Math.max(value.lastIndexOf('('), value.lastIndexOf('['));
+  if (open <= 0) return value;
+  const tail = value.slice(open);
+  if (tail.includes(')') || tail.includes(']')) return value;
+  const head = value.slice(0, open);
+  return head.trim() ? head : value;
+}
 
+function parseRawName(raw: string): { title: string; year: number | null } {
+  // First year with a real title in front of it ("1917.2019…" → title "1917", year 2019).
+  let year: number | null = null;
   let titlePart = raw;
-  if (yearMatch && yearMatch.index != null) {
-    titlePart = raw.slice(0, yearMatch.index);
+  for (const match of raw.matchAll(YEAR_PATTERN)) {
+    const before = raw.slice(0, match.index ?? 0);
+    if (!before.replace(/[.\s_\-(\[\]]+/g, '')) continue;
+    year = Number(match[1]);
+    titlePart = cutUnclosedBracket(before);
+    break;
   }
 
   // Keep common abbreviation periods (Dr. No, Mr. Smith) so TMDB can match them.
@@ -131,10 +192,10 @@ function parseRawName(raw: string): { title: string; year: number | null } {
     titlePart = titlePart.replace(`§ABBREV${i}§`, abbrevSlots[i]);
   }
 
-  const words = titlePart
-    .split(' ')
-    .filter((word) => word.length > 0)
-    .filter((word) => !JUNK_TOKENS.includes(word.toLowerCase()));
+  let words = titlePart.split(' ').filter((word) => word.length > 0);
+  const firstTag = words.findIndex((word) => RELEASE_TAG_TOKENS.has(word.toLowerCase()));
+  if (firstTag > 0) words = words.slice(0, firstTag);
+  words = words.filter((word) => !JUNK_TOKENS.includes(word.toLowerCase()));
 
   return { title: words.join(' ').trim() || raw, year };
 }

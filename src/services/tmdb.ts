@@ -11,6 +11,7 @@ export type TmdbMovieResult = {
   poster_path?: string | null;
   backdrop_path?: string | null;
   vote_average?: number;
+  vote_count?: number;
   genre_ids?: number[];
 };
 
@@ -80,10 +81,14 @@ export async function getTmdbConfig(): Promise<Configuration> {
   return cachedConfig;
 }
 
-export async function searchMovies(title: string, year?: number | null): Promise<TmdbMovieResult[]> {
+export async function searchMovies(
+  title: string,
+  year?: number | null,
+  includeAdult = false,
+): Promise<TmdbMovieResult[]> {
   const data = await tmdbGet<{ results: TmdbMovieResult[] }>('/search/movie', {
     query: title,
-    include_adult: 'false',
+    include_adult: includeAdult ? 'true' : 'false',
     year: year ?? undefined,
   });
   return data.results ?? [];
@@ -240,6 +245,76 @@ export async function getRichMovieInfo(tmdbId: number): Promise<RichMovieInfo | 
   }
 }
 
+const NUMBER_WORDS: Record<string, string> = {
+  one: '1',
+  two: '2',
+  three: '3',
+  four: '4',
+  five: '5',
+  six: '6',
+  seven: '7',
+  eight: '8',
+  nine: '9',
+  ten: '10',
+  first: '1st',
+  second: '2nd',
+  third: '3rd',
+  fourth: '4th',
+  fifth: '5th',
+  sixth: '6th',
+  seventh: '7th',
+  eighth: '8th',
+  ninth: '9th',
+  tenth: '10th',
+  ii: '2',
+  iii: '3',
+  iv: '4',
+  v: '5',
+  vi: '6',
+  vii: '7',
+  viii: '8',
+  ix: '9',
+};
+
+const MATCH_STOPWORDS = new Set(['the', 'a', 'an', 'and', 'of']);
+
+/** Lowercase, accents and punctuation removed: "The Protégé" → "the protege". */
+function literalTitleKey(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/['’`]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+/** Also equates number words and digits: "4 for Texas" = "Four for Texas". */
+function normaliseTitleForMatch(value: string): string {
+  return literalTitleKey(value)
+    .split(' ')
+    .map((word) => NUMBER_WORDS[word] ?? word)
+    .join(' ');
+}
+
+function titleWordSet(normalised: string): Set<string> {
+  const words = normalised.split(' ').filter(Boolean);
+  const meaningful = words.filter((word) => !MATCH_STOPWORDS.has(word));
+  // "Zoeys" = "Zoey", "Devils" = "Devil".
+  return new Set((meaningful.length ? meaningful : words).map((w) => (w.length > 3 ? w.replace(/s$/, '') : w)));
+}
+
+/** Share of words the two titles have in common (0–1). */
+function titleSimilarity(a: string, b: string): number {
+  const setA = titleWordSet(a);
+  const setB = titleWordSet(b);
+  if (!setA.size || !setB.size) return 0;
+  let shared = 0;
+  for (const word of setA) if (setB.has(word)) shared += 1;
+  return (2 * shared) / (setA.size + setB.size);
+}
+
 export function pickBestMatch(
   results: TmdbMovieResult[],
   title: string,
@@ -247,30 +322,40 @@ export function pickBestMatch(
 ): TmdbMovieResult | null {
   if (!results.length) return null;
 
-  const normalised = title.trim().toLowerCase();
+  const normalised = normaliseTitleForMatch(title);
+  const literal = literalTitleKey(title);
   const scored = results.map((result) => {
-    const resultTitle = (result.title || '').trim().toLowerCase();
+    const resultTitle = normaliseTitleForMatch(result.title || '');
     const resultYear = result.release_date ? Number(result.release_date.slice(0, 4)) : null;
     let score = 0;
-    if (resultTitle === normalised) score += 100;
-    else if (resultTitle.includes(normalised) || normalised.includes(resultTitle)) score += 40;
+    let titleHit = true;
+    const similarity = titleSimilarity(normalised, resultTitle);
+    // "CocaCola" = "Coca-Cola".
+    if (resultTitle.replace(/ /g, '') === normalised.replace(/ /g, '')) score += 100;
+    else if (similarity >= 0.5) score += Math.round(similarity * 90);
+    else titleHit = false;
+    // "Nine" should beat "9" when the filename spells it out.
+    if (literalTitleKey(result.title || '') === literal) score += 15;
     if (year && resultYear != null) {
       const yearDelta = Math.abs(resultYear - year);
       // Scene releases often use the wrong nearby year (e.g. 2025 vs 2026).
       if (yearDelta === 0) score += 50;
-      else if (yearDelta === 1) score += 30;
+      else if (yearDelta === 1) score += 40;
       else if (yearDelta === 2) score += 10;
     }
     if (result.poster_path) score += 5;
     score += (result.vote_average ?? 0) / 10;
-    return { result, score };
+    // Same title, near year: prefer the film people have actually rated over an 11-vote namesake.
+    // Kept small for partial titles so popularity can't outweigh a better year match.
+    const voteCap = resultTitle.replace(/ /g, '') === normalised.replace(/ /g, '') ? 30 : 10;
+    score += Math.min(voteCap, Math.log10((result.vote_count ?? 0) + 1) * 10);
+    return { result, score, titleHit };
   });
 
-  scored.sort((a, b) => b.score - a.score);
-  const best = scored[0];
   // Require a real title hit so a year-only coincidence can't win.
-  if (!best || best.score < 40) return null;
-  return best.result;
+  const candidates = scored.filter((entry) => entry.titleHit);
+  candidates.sort((a, b) => b.score - a.score);
+  return candidates[0]?.result ?? null;
 }
 
 /**
@@ -281,12 +366,27 @@ export async function searchMoviesFlexible(
   title: string,
   year?: number | null,
 ): Promise<{ results: TmdbMovieResult[]; matchedWithYear: boolean }> {
-  if (year) {
-    const withYear = await searchMovies(title, year);
-    if (withYear.length) return { results: withYear, matchedWithYear: true };
-  }
-  const open = await searchMovies(title, null);
-  return { results: open, matchedWithYear: false };
+  // TMDB search does not treat "and" and "&" as the same word.
+  const queries = [title];
+  if (/\band\b/i.test(title)) queries.push(title.replace(/\band\b/gi, '&'));
+  const search = async (includeAdult: boolean) => {
+    for (const query of queries) {
+      if (year) {
+        const withYear = await searchMovies(query, year, includeAdult);
+        if (withYear.length) return { results: withYear, matchedWithYear: true };
+      }
+      const open = await searchMovies(query, null, includeAdult);
+      if (open.length) return { results: open, matchedWithYear: false };
+    }
+    return { results: [] as TmdbMovieResult[], matchedWithYear: false };
+  };
+
+  const normal = await search(false);
+  if (pickBestMatch(normal.results, title, year ?? null)) return normal;
+  // TMDB's adult filter also hides some ordinary arthouse films; only consulted when
+  // nothing matched, and pickBestMatch still requires a close title match.
+  const unfiltered = await search(true);
+  return pickBestMatch(unfiltered.results, title, year ?? null) ? unfiltered : normal;
 }
 
 async function downloadTmdbImage(

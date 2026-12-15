@@ -6,24 +6,19 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import {
-  access,
-  copyFile,
-  mkdir,
-  readdir,
-  rename,
-  rm,
-  stat,
-  unlink,
-} from 'node:fs/promises';
+import { access, readdir, rm, stat } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { getProjectRoot, type AppPaths } from '../config/loadPaths.js';
 import { getDb, logActivity } from '../db/database.js';
 import { isUnderDirectory } from './fileOrganize.js';
-import { parseMovieFilename } from './filenameParse.js';
+import { isVideoFile, parseMovieFilename } from './filenameParse.js';
+import { importEpisodeFromFile } from './importEpisode.js';
+import { importMovieFromFile } from './importMovie.js';
 import { deleteEpisode, deleteMovie } from './libraryManage.js';
+import { verifyMediaFile } from './mediaHealth.js';
+import { clearImportFailure, recordImportFailure } from './queueActions.js';
 import { parseEpisodeFilename } from './tvFilenameParse.js';
 
 const execFileAsync = promisify(execFile);
@@ -722,7 +717,7 @@ async function ensureTorlnkServeInternal(
       logActivity(
         'info',
         'torlnk',
-        `Started local torlnk serve on ${TORLNK_BASE_URL} (SSD staging: ${stagingDir} -> ${incomingDir}, never-seed enforced)`,
+        `Started local torlnk serve on ${TORLNK_BASE_URL} (downloads to ${stagingDir}, then copied into Movies / TV; never-seed enforced)`,
       );
       startSupervisor();
       void rehydrateIncompleteTorlnkJobs();
@@ -795,98 +790,79 @@ async function pathExists(target: string): Promise<boolean> {
   }
 }
 
-async function uniqueDestPath(destDir: string, baseName: string): Promise<string> {
-  const candidate = path.join(destDir, baseName);
-  if (!(await pathExists(candidate))) return candidate;
-  const ext = path.extname(baseName);
-  const stem = ext ? baseName.slice(0, -ext.length) : baseName;
-  for (let i = 1; i <= 50; i += 1) {
-    const alt = path.join(destDir, `${stem} (${i})${ext}`);
-    if (!(await pathExists(alt))) return alt;
-  }
-  return path.join(destDir, `${stem}-${Date.now()}${ext}`);
+/** Staged items that could not be added to the library: staging entry name → last attempt. */
+const stagingImportFailures = new Map<string, number>();
+const STAGING_RETRY_MS = 6 * 60 * 60 * 1000;
+
+async function listStagedVideos(srcPath: string): Promise<string[]> {
+  const st = await stat(srcPath);
+  if (st.isFile()) return isVideoFile(srcPath) ? [srcPath] : [];
+  const found: string[] = [];
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    if (depth > 4) return;
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) await walk(full, depth + 1);
+      else if (entry.isFile() && isVideoFile(full)) found.push(full);
+    }
+  };
+  await walk(srcPath, 0);
+  return found;
 }
 
 /**
- * Tries an atomic rename first (same drive), then copies to `<dest>.picsee-part`,
- * renames into place and removes the source, so DownloadMonitor never sees a
- * half-copied file. A leftover part file that already matches the source size
- * (copy finished but the process was killed before the rename) is reused.
+ * Finished torlnk item on the local SSD: verify each video, copy it once straight
+ * into the Movies/TV library and catalogue it. Anything that fails stays in staging.
  */
-async function moveFileSafely(srcFile: string, destDir: string, fileName?: string): Promise<string> {
-  await mkdir(destDir, { recursive: true });
-  const target = await uniqueDestPath(destDir, fileName || path.basename(srcFile));
-  try {
-    await rename(srcFile, target);
-    return target;
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException)?.code;
-    if (code !== 'EXDEV' && code !== 'EPERM' && code !== 'EACCES') {
-      throw err;
+async function importStagedEntry(srcPath: string): Promise<{ ok: boolean; message: string }> {
+  const paths = currentPaths;
+  if (!paths) return { ok: false, message: 'Folder paths not loaded yet' };
+  const videos = await listStagedVideos(srcPath);
+  if (!videos.length) return { ok: false, message: 'No video file found' };
+
+  const imported: string[] = [];
+  const failures: string[] = [];
+  for (const video of videos) {
+    const kind = parseEpisodeFilename(video) ? 'episode' : 'movie';
+    let reason: string | null = null;
+    try {
+      const health = await verifyMediaFile(video);
+      if (!health.ok) {
+        reason = health.reason;
+      } else {
+        const result = kind === 'episode'
+          ? await importEpisodeFromFile(paths, video, { copyIntoLibrary: true, moveSource: true, verifyMedia: false })
+          : await importMovieFromFile(paths, video, { organiseIntoLibrary: true, moveSource: true, verifyMedia: false });
+        if (result.ok) imported.push(result.message);
+        else reason = result.message;
+      }
+    } catch (err) {
+      reason = err instanceof Error ? err.message : String(err);
+    }
+    if (reason) {
+      failures.push(`${path.basename(video)}: ${reason}`);
+      recordImportFailure(video, kind, `Finished torlnk download kept on the PC: ${reason}`);
+    } else {
+      clearImportFailure(video);
     }
   }
 
-  const partTarget = `${target}.picsee-part`;
-  const srcSize = (await stat(srcFile)).size;
-  try {
-    const partSize = await stat(partTarget).then(
-      (st) => st.size,
-      () => -1,
-    );
-    if (partSize !== srcSize) {
-      await copyFile(srcFile, partTarget);
-      const copiedSize = (await stat(partTarget)).size;
-      if (copiedSize !== srcSize) {
-        throw new Error(`Copy verification failed (${copiedSize} of ${srcSize} bytes)`);
-      }
-    }
-    await rename(partTarget, target);
-    await unlink(srcFile);
-    return target;
-  } catch (err) {
-    await unlink(partTarget).catch(() => {});
-    throw err;
-  }
+  if (failures.length) return { ok: false, message: failures.join('; ') };
+  await rm(srcPath, { recursive: true, force: true }).catch(() => {});
+  return { ok: true, message: imported.join('; ') };
 }
 
-async function moveEntryToIncoming(srcPath: string, incomingDir: string): Promise<number> {
-  let st;
-  try {
-    st = await stat(srcPath);
-  } catch {
-    return 0;
+function reportStagedImport(entryName: string, label: string, srcPath: string, result: { ok: boolean; message: string }): void {
+  if (result.ok) {
+    stagingImportFailures.delete(entryName);
+    logActivity('info', 'torlnk', `Added to library: ${label}`, { detail: result.message });
+    return;
   }
-  if (st.isFile()) {
-    await moveFileSafely(srcPath, incomingDir);
-    return 1;
-  }
-  if (!st.isDirectory()) return 0;
-
-  const destFolder = await uniqueDestPath(incomingDir, path.basename(srcPath));
-  try {
-    await rename(srcPath, destFolder);
-    return 1;
-  } catch {
-    /* cross-drive directory move below */
-  }
-
-  let moved = 0;
-  const walkAndMove = async (currentSrc: string, currentDest: string) => {
-    await mkdir(currentDest, { recursive: true });
-    for (const entry of await readdir(currentSrc, { withFileTypes: true })) {
-      const childSrc = path.join(currentSrc, entry.name);
-      const childDest = path.join(currentDest, entry.name);
-      if (entry.isDirectory()) {
-        await walkAndMove(childSrc, childDest);
-      } else if (entry.isFile()) {
-        await moveFileSafely(childSrc, currentDest, entry.name);
-        moved += 1;
-      }
-    }
-  };
-  await walkAndMove(srcPath, destFolder);
-  await rm(srcPath, { recursive: true, force: true }).catch(() => {});
-  return moved;
+  stagingImportFailures.set(entryName, Date.now());
+  logActivity('warn', 'torlnk', `Finished download kept on the PC, not added to library: ${label}`, {
+    reason: result.message,
+    path: srcPath,
+  });
 }
 
 async function findMatchingStagingEntry(stagingDir: string, itemName: string): Promise<string | null> {
@@ -920,11 +896,7 @@ function enqueueMove<T>(task: () => Promise<T>): Promise<T> {
 }
 
 async function transferCompletedItemFromStaging(id: string, name: string): Promise<void> {
-  if (!managedStagingDir || !targetIncomingDir) return;
-  if (path.resolve(managedStagingDir).toLowerCase() === path.resolve(targetIncomingDir).toLowerCase()) {
-    updateTorlnkJobStatus(id, 'completed', 100, null);
-    return;
-  }
+  if (!managedStagingDir) return;
   if (movingJobIds.has(id)) return;
   movingJobIds.add(id);
   movingJobNames.set(id, name || id);
@@ -934,22 +906,19 @@ async function transferCompletedItemFromStaging(id: string, name: string): Promi
     // Brief settle delay so Windows releases the last handle after torlnk removes the torrent.
     await sleep(600);
     const stagingDir = managedStagingDir;
-    const incomingDir = targetIncomingDir;
-    if (!stagingDir || !incomingDir) return;
+    if (!stagingDir) return;
     const srcPath = await findMatchingStagingEntry(stagingDir, name);
     if (!srcPath) {
       updateTorlnkJobStatus(id, 'completed', 100, null);
       return;
     }
-    const movedCount = await enqueueMove(() => moveEntryToIncoming(srcPath, incomingDir));
-    updateTorlnkJobStatus(id, 'completed', 100, null);
-    if (movedCount > 0) {
-      logActivity('info', 'torlnk', `Moved completed download from SSD staging to ${targetIncomingDir}: ${name}`);
-    }
+    const result = await enqueueMove(() => importStagedEntry(srcPath));
+    reportStagedImport(path.basename(srcPath), name, srcPath, result);
+    updateTorlnkJobStatus(id, 'completed', 100, result.ok ? null : `Not added to library: ${result.message}`);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    logActivity('warn', 'torlnk', `Could not move completed download "${name}" to ${targetIncomingDir}: ${msg}`);
-    updateTorlnkJobStatus(id, 'completed', 100, `Move warning: ${msg}`);
+    logActivity('warn', 'torlnk', `Finished download kept on the PC, not added to library: ${name}`, { reason: msg });
+    updateTorlnkJobStatus(id, 'completed', 100, `Not added to library: ${msg}`);
   } finally {
     movingJobIds.delete(id);
     movingJobNames.delete(id);
@@ -964,26 +933,30 @@ let sweepInFlight = false;
  */
 async function sweepIdleStagingOrphans(): Promise<void> {
   const stagingDir = managedStagingDir;
-  const incomingDir = targetIncomingDir;
-  if (!stagingDir || !incomingDir || sweepInFlight) return;
+  if (!stagingDir || sweepInFlight) return;
   if (movingJobIds.size > 0 || activeTorlnkNames.size > 0) return;
-  if (path.resolve(stagingDir).toLowerCase() === path.resolve(incomingDir).toLowerCase()) return;
+  // A job still marked downloading may just not be re-added to torlnk yet (e.g. after a restart).
+  const unfinished = listIncompleteTorlnkJobs()
+    .map((job) => normalizeTitleKey(job.name || ''))
+    .filter(Boolean);
 
   sweepInFlight = true;
   try {
     const now = Date.now();
     for (const entry of await readdir(stagingDir)) {
       if (entry.endsWith('.picsee-part') || entry.startsWith('.')) continue;
+      const key = normalizeTitleKey(entry);
+      if (unfinished.some((job) => job === key || key.includes(job) || job.includes(key))) continue;
+      const failedAt = stagingImportFailures.get(entry);
+      if (failedAt && now - failedAt < STAGING_RETRY_MS) continue;
       const fullPath = path.join(stagingDir, entry);
       try {
         const st = await stat(fullPath);
-        if (now - st.mtimeMs < 5000) continue;
-        const count = await enqueueMove(() => moveEntryToIncoming(fullPath, incomingDir));
-        if (count > 0) {
-          logActivity('info', 'torlnk', `Swept finished staging item to ${incomingDir}: ${entry}`);
-        }
+        if (now - st.mtimeMs < 60_000) continue;
+        const result = await enqueueMove(() => importStagedEntry(fullPath));
+        reportStagedImport(entry, entry, fullPath, result);
       } catch {
-        /* retry on next pass */
+        stagingImportFailures.set(entry, Date.now());
       }
     }
   } catch {
@@ -1591,7 +1564,7 @@ function annotateDownloadItems(items: RawTorlnkDownload[]): RawTorlnkDownload[] 
     };
   });
 
-  // Also surface items currently copying from local SSD staging to Z:\ incoming
+  // Also surface items currently being copied from local SSD staging into the library
   for (const [id, name] of movingJobNames.entries()) {
     if (!seenKeys.has(id)) {
       annotated.push({
@@ -1883,8 +1856,8 @@ export async function controlTorlnkDownload(id: string, action: SafeTorlnkAction
 /**
  * Supervised periodic pass:
  * 1. Never kills itself on transient timeouts.
- * 2. Hard-enforces never-seed on `seeds` and completed `downloads`, then moves finished
- *    items from local SSD staging to `downloadWatchFolders[0]`.
+ * 2. Hard-enforces never-seed on `seeds` and completed `downloads`, then adds finished
+ *    items from local SSD staging straight into the Movies/TV library.
  * 3. Recovers a wedged daemon after 3 consecutive health failures.
  */
 async function runSupervisorPass(): Promise<void> {

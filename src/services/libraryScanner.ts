@@ -8,14 +8,8 @@ import { parseEpisodeFilename } from './tvFilenameParse.js';
 import { importEpisodeFromFile } from './importEpisode.js';
 import { importMovieFromFile } from './importMovie.js';
 import { isLibraryPathExcluded } from './libraryExclusions.js';
-
-export type LibraryScanResult = {
-  scanned: number;
-  imported: number;
-  skipped: number;
-  failed: number;
-  messages: string[];
-};
+import { isLikelyRemotePath, probePathReachable } from './nasGuard.js';
+import { clearImportFailure, recordImportFailure } from './queueActions.js';
 
 const yieldToEventLoop = () => new Promise<void>((resolve) => setImmediate(resolve));
 
@@ -23,11 +17,17 @@ async function listVideosAsync(
   folder: string,
   onProgress?: (info: { found: number; visited: number; currentDir: string }) => void | Promise<void>,
 ): Promise<string[]> {
-  if (!folder || !existsSync(folder)) return [];
+  if (!folder) return [];
+  // Killable probe for NAS folders — a wedged share must not freeze the server.
+  if (isLikelyRemotePath(folder)) {
+    if (!(await probePathReachable(folder, 5000))) return [];
+  } else if (!existsSync(folder)) {
+    return [];
+  }
   const found: string[] = [];
   let visited = 0;
   const walk = async (dir: string, depth: number): Promise<void> => {
-    if (depth > 8) return;
+    if (depth > 8 || scanCancelRequested) return;
     let entries;
     try {
       entries = await readdir(dir, { withFileTypes: true });
@@ -169,6 +169,7 @@ export type LibraryScanProgress = {
 };
 
 const SCAN_RECENT_LIMIT = 40;
+let scanCancelRequested = false;
 
 let scanState: LibraryScanProgress = {
   running: false,
@@ -244,6 +245,7 @@ async function collectLibraryCandidatesAsync(
     );
 
     for (const filePath of videos) {
+      if (scanCancelRequested) return;
       const key = path.resolve(filePath).toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
@@ -288,6 +290,7 @@ async function collectLibraryCandidatesAsync(
 export function startFullLibraryScan(paths: AppPaths): LibraryScanProgress {
   if (scanState.running) return getLibraryScanProgress();
 
+  scanCancelRequested = false;
   scanState = {
     running: true,
     phase: 'discovering',
@@ -333,46 +336,41 @@ export function startFullLibraryScan(paths: AppPaths): LibraryScanProgress {
       );
 
       for (const item of candidates) {
+        if (scanCancelRequested) break;
         const name = path.basename(item.filePath);
         scanState.currentFile = name;
         scanState.currentFolder = path.dirname(item.filePath);
         scanState.message = `Importing ${name}`;
+        const isEpisode = item.kind === 'episode' || Boolean(parseEpisodeFilename(item.filePath));
+        let ok = false;
+        let message: string;
         try {
-          if (item.kind === 'episode' || parseEpisodeFilename(item.filePath)) {
-            const imported = await importEpisodeFromFile(paths, item.filePath, {
-              copyIntoLibrary: false,
-              moveSource: false,
-              verifyMedia: false,
-            });
-            if (imported.ok) {
-              scanState.imported += 1;
-              pushScanEvent(true, name, 'Imported episode');
-            } else {
-              scanState.failed += 1;
-              pushScanEvent(false, name, imported.message || 'Episode import failed');
-            }
-          } else {
-            const imported = await importMovieFromFile(paths, item.filePath, {
-              organiseIntoLibrary: false,
-              moveSource: false,
-              verifyMedia: false,
-            });
-            if (imported.ok) {
-              scanState.imported += 1;
-              pushScanEvent(true, name, 'Imported movie');
-            } else {
-              scanState.failed += 1;
-              pushScanEvent(false, name, imported.message || 'Movie import failed');
-            }
-          }
+          const imported = isEpisode
+            ? await importEpisodeFromFile(paths, item.filePath, {
+                copyIntoLibrary: false,
+                moveSource: false,
+                verifyMedia: false,
+              })
+            : await importMovieFromFile(paths, item.filePath, {
+                organiseIntoLibrary: false,
+                moveSource: false,
+                verifyMedia: false,
+              });
+          ok = imported.ok;
+          message = ok
+            ? `Imported ${isEpisode ? 'episode' : 'movie'}`
+            : imported.message || `${isEpisode ? 'Episode' : 'Movie'} import failed`;
         } catch (error) {
-          scanState.failed += 1;
-          pushScanEvent(
-            false,
-            name,
-            error instanceof Error ? error.message : 'Import threw an error',
-          );
+          message = error instanceof Error ? error.message : 'Import threw an error';
         }
+        if (ok) {
+          scanState.imported += 1;
+          clearImportFailure(item.filePath);
+        } else {
+          scanState.failed += 1;
+          recordImportFailure(item.filePath, isEpisode ? 'episode' : 'movie', message);
+        }
+        pushScanEvent(ok, name, message);
         scanState.processed += 1;
         await yieldToEventLoop();
       }
@@ -390,7 +388,8 @@ export function startFullLibraryScan(paths: AppPaths): LibraryScanProgress {
       scanState.phase = 'done';
       scanState.currentFile = null;
       scanState.currentFolder = null;
-      scanState.message = `Finished — imported ${scanState.imported}, failed ${scanState.failed}, skipped ${scanState.skipped}`;
+      scanState.message = `${scanCancelRequested ? 'Stopped' : 'Finished'} — imported ${scanState.imported}, failed ${scanState.failed}, skipped ${scanState.skipped}`;
+      scanCancelRequested = false;
       scanState.finishedAt = new Date().toISOString();
       pushScanEvent(scanState.failed === 0, 'Library scan', scanState.message);
       logActivity('info', 'library', 'Full library scan finished', {
@@ -405,93 +404,40 @@ export function startFullLibraryScan(paths: AppPaths): LibraryScanProgress {
   return getLibraryScanProgress();
 }
 
-const FAILED_RETRY_MS = 24 * 60 * 60 * 1000;
-/** Files that could not be imported during quiet background scans, by path. */
-const recentScanFailures = new Map<string, number>();
-
-export async function scanLibraryFolders(
-  paths: AppPaths,
-  options: { limit?: number; quietWhenEmpty?: boolean } = {},
-): Promise<LibraryScanResult> {
+/** Asks a running library scan to stop after the file it is working on. */
+export function stopLibraryScan(): LibraryScanProgress {
   if (scanState.running) {
-    return {
-      scanned: scanState.total,
-      imported: scanState.imported,
-      skipped: Math.max(0, scanState.total - scanState.processed),
-      failed: scanState.failed,
-      messages: ['Full library scan already running'],
-    };
+    scanCancelRequested = true;
+    scanState.message = 'Stopping after the current file…';
   }
-  const limit = options.limit ?? 50;
-  const background = Boolean(options.quietWhenEmpty);
-  const now = Date.now();
-  const allCandidates = await collectLibraryCandidatesAsync(paths);
-  const candidates = background
-    ? allCandidates.filter((item) => {
-        const failedAt = recentScanFailures.get(item.filePath);
-        return !failedAt || now - failedAt > FAILED_RETRY_MS;
-      })
-    : allCandidates;
+  return getLibraryScanProgress();
+}
 
-  const result: LibraryScanResult = {
-    scanned: candidates.length,
-    imported: 0,
-    skipped: 0,
-    failed: 0,
-    messages: [],
+const NIGHTLY_SCAN_HOUR = 3;
+let nightlyTimer: NodeJS.Timeout | null = null;
+
+function msUntilNextNightlyScan(now = new Date()): number {
+  const next = new Date(now);
+  next.setHours(NIGHTLY_SCAN_HOUR, 0, 0, 0);
+  if (next.getTime() <= now.getTime()) next.setDate(next.getDate() + 1);
+  return next.getTime() - now.getTime();
+}
+
+/** The only scheduled job that walks the movie/TV folders: once a night at 3am local time. */
+export function startNightlyLibraryScan(paths: AppPaths): void {
+  stopNightlyLibraryScan();
+  const schedule = () => {
+    nightlyTimer = setTimeout(() => {
+      logActivity('info', 'library', 'Nightly library check started');
+      startFullLibraryScan(paths);
+      schedule();
+    }, msUntilNextNightlyScan());
+    nightlyTimer.unref?.();
   };
+  schedule();
+}
 
-  for (const item of candidates.slice(0, limit)) {
-    const failedBefore = result.failed;
-    try {
-      if (item.kind === 'episode' || parseEpisodeFilename(item.filePath)) {
-        const imported = await importEpisodeFromFile(paths, item.filePath, {
-          copyIntoLibrary: false,
-          moveSource: false,
-          verifyMedia: false,
-        });
-        if (imported.ok) {
-          result.imported += 1;
-          result.messages.push(imported.message);
-        } else {
-          result.failed += 1;
-          result.messages.push(imported.message);
-        }
-      } else {
-        const imported = await importMovieFromFile(paths, item.filePath, {
-          organiseIntoLibrary: false,
-          moveSource: false,
-          verifyMedia: false,
-        });
-        if (imported.ok) {
-          result.imported += 1;
-          result.messages.push(imported.message);
-        } else {
-          result.failed += 1;
-          result.messages.push(imported.message);
-        }
-      }
-    } catch (error) {
-      result.failed += 1;
-      result.messages.push(error instanceof Error ? error.message : String(error));
-    }
-    if (background) {
-      if (result.failed > failedBefore) recentScanFailures.set(item.filePath, Date.now());
-      else recentScanFailures.delete(item.filePath);
-    }
-    await yieldToEventLoop();
-  }
-
-  result.skipped = Math.max(0, candidates.length - Math.min(candidates.length, limit));
-
-  if (!options.quietWhenEmpty || result.imported > 0 || result.failed > 0) {
-    logActivity('info', 'library', 'Library folder scan finished', {
-      scanned: result.scanned,
-      imported: result.imported,
-      failed: result.failed,
-      skipped: result.skipped,
-    });
-  }
-
-  return result;
+export function stopNightlyLibraryScan(): void {
+  if (nightlyTimer) clearTimeout(nightlyTimer);
+  nightlyTimer = null;
 }

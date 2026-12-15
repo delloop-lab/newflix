@@ -12,8 +12,8 @@ const panelMeta = {
     subtitle: 'Series currently stored in the catalogue',
   },
   queue: {
-    title: 'Processing Queue',
-    subtitle: 'Items waiting for review or processing',
+    title: 'Review Queue',
+    subtitle: 'Files that could not be added to the library',
   },
   torlnk: {
     title: 'Find & Download',
@@ -623,7 +623,7 @@ function queueBadgeKind(status) {
 function renderQueue(data) {
   if (!data.queueItems.length) {
     el('queue-table').innerHTML =
-      '<div class="empty">Queue is empty. When a download finishes and the file stops growing, it will appear here for review.</div>';
+      '<div class="empty">Nothing needs attention. Files that can\'t be added to the library will appear here.</div>';
     return;
   }
 
@@ -632,7 +632,7 @@ function renderQueue(data) {
       const actionable = ['pending', 'review', 'error', 'processing'].includes(item.status);
       const actions = actionable
         ? `<div class="queue-actions">
-             <button type="button" class="btn-tiny" data-queue-action="approve" data-queue-id="${item.id}">Approve</button>
+             <button type="button" class="btn-tiny" data-queue-action="rename" data-queue-id="${item.id}">Rename</button>
              <button type="button" class="btn-tiny" data-queue-action="retry" data-queue-id="${item.id}">Retry</button>
              <button type="button" class="btn-tiny btn-tiny-muted" data-queue-action="dismiss" data-queue-id="${item.id}">Dismiss</button>
            </div>`
@@ -652,12 +652,24 @@ function renderQueue(data) {
 
   el('queue-table').querySelectorAll('[data-queue-action]').forEach((button) => {
     button.addEventListener('click', () => {
-      void runQueueAction(button.dataset.queueAction, Number(button.dataset.queueId), button);
+      const id = Number(button.dataset.queueId);
+      if (button.dataset.queueAction === 'rename') {
+        const item = data.queueItems.find((q) => q.id === id);
+        const current = String(item?.source_path || '').split(/[\\/]/).pop() || '';
+        const name = window.prompt(
+          'Correct the file name (include the year if you can, e.g. "Raw Deal (1986).mkv"). PicSee renames the file and tries again.',
+          current,
+        );
+        if (!name || name.trim() === current) return;
+        void runQueueAction('rename', id, button, { name: name.trim() });
+        return;
+      }
+      void runQueueAction(button.dataset.queueAction, id, button);
     });
   });
 }
 
-async function runQueueAction(action, id, button) {
+async function runQueueAction(action, id, button, body = {}) {
   if (!action || !Number.isFinite(id)) return;
   const original = button.textContent;
   button.disabled = true;
@@ -666,7 +678,7 @@ async function runQueueAction(action, id, button) {
     const response = await fetch(`/api/queue/${id}/${action}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: '{}',
+      body: JSON.stringify(body),
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok || payload.ok === false) {
@@ -677,6 +689,7 @@ async function runQueueAction(action, id, button) {
     alert(error instanceof Error ? error.message : String(error));
     button.disabled = false;
     button.textContent = original;
+    if (action === 'rename') await refresh();
   }
 }
 
@@ -732,10 +745,12 @@ function renderLibraryScanRecent(recent) {
 function renderLibraryScanProgress(scan) {
   const mount = el('scan-library-progress');
   const btn = el('scan-library-btn');
+  const stopBtn = el('scan-library-stop-btn');
   const status = el('scan-library-status');
   if (!mount || !scan) return;
 
   if (btn) btn.disabled = Boolean(scan.running);
+  if (stopBtn) stopBtn.hidden = !scan.running;
 
   const total = Number(scan.total) || 0;
   const processed = Number(scan.processed) || 0;
@@ -2699,6 +2714,17 @@ el('scan-library-btn')?.addEventListener('click', () => {
   void scanLibraryFolders();
 });
 
+el('scan-library-stop-btn')?.addEventListener('click', async () => {
+  const stopBtn = el('scan-library-stop-btn');
+  if (stopBtn) stopBtn.disabled = true;
+  try {
+    const res = await fetch('/api/library/scan/stop', { method: 'POST' });
+    if (res.ok) renderLibraryScanProgress(await res.json());
+  } finally {
+    if (stopBtn) stopBtn.disabled = false;
+  }
+});
+
 el('scan-health-btn')?.addEventListener('click', () => {
   void runMediaHealthScan();
 });
@@ -3408,7 +3434,7 @@ async function refreshTorlnkStatus() {
     }
     if (sub && st.downloadDir) {
       sub.textContent = st.stagingDir && st.stagingDir !== st.downloadDir
-        ? `Stages locally on SSD → moves to ${st.downloadDir} at 100% · never-seed enforced.`
+        ? 'Downloads to this PC first · at 100% each video is checked, copied into your Movies / TV folder and added to the library · never-seed enforced.'
         : `Saves to ${st.downloadDir} · stops seeding & releases files automatically at 100%.`;
     }
   } catch {
@@ -3602,13 +3628,14 @@ async function refreshTorlnkQueue() {
     if (!res.ok) return;
     const data = await res.json();
     const items = Array.isArray(data.items) ? data.items : [];
+    if (!torlnkState.queueTimer) {
+      torlnkState.queueTimer = setInterval(() => {
+        void refreshTorlnkQueue();
+      }, 2000);
+    }
     if (!items.length) {
       list.innerHTML =
         '<div class="empty">No active downloads. Search above and click Download to start one.</div>';
-      if (torlnkState.queueTimer) {
-        clearInterval(torlnkState.queueTimer);
-        torlnkState.queueTimer = null;
-      }
       return;
     }
 
@@ -3625,7 +3652,7 @@ async function refreshTorlnkQueue() {
         const speed = formatTorlnkSpeed(dl.speed);
         const isConnecting = !isMoving && !isStalled && rawState === 'downloading' && pct === 0 && peerCount === 0 && !speed;
         const stateLabel = isMoving
-          ? 'Finished — moving from SSD staging to library folder…'
+          ? 'Finished — checking and copying into your library…'
           : isPaused
             ? 'Paused'
             : isQueued

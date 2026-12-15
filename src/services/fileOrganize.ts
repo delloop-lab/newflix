@@ -1,5 +1,5 @@
-import { existsSync, rmSync, readdirSync, rmdirSync } from 'node:fs';
-import { access, constants, copyFile, mkdir, rename, stat, unlink } from 'node:fs/promises';
+import { existsSync, rmSync, readdirSync } from 'node:fs';
+import { access, constants, copyFile, mkdir, readdir, rename, rmdir, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { isVideoFile } from './filenameParse.js';
 
@@ -34,16 +34,25 @@ export async function relocateMediaFile(sourcePath: string, destinationPath: str
   try {
     await rename(sourcePath, destinationPath);
   } catch {
-    await copyFile(sourcePath, destinationPath, constants.COPYFILE_EXCL);
-    const destSize = (await stat(destinationPath)).size;
-    if (destSize !== sourceSize) {
-      await unlink(destinationPath);
-      throw new Error('Copy verification failed — sizes do not match');
+    // Windows pre-sizes the destination, so an interrupted copy looks full size.
+    // Copy under a temp name and only rename once the whole copy has finished.
+    const partPath = `${destinationPath}.picsee-part`;
+    await unlink(partPath).catch(() => {});
+    try {
+      await copyFile(sourcePath, partPath, constants.COPYFILE_EXCL);
+      const copiedSize = (await stat(partPath)).size;
+      if (copiedSize !== sourceSize) {
+        throw new Error('Copy verification failed — sizes do not match');
+      }
+      await rename(partPath, destinationPath);
+    } catch (error) {
+      await unlink(partPath).catch(() => {});
+      throw error;
     }
     await unlink(sourcePath);
   }
 
-  cleanupEmptyParents(path.dirname(sourcePath));
+  await removeFolderIfEmpty(path.dirname(sourcePath));
   return destinationPath;
 }
 
@@ -83,12 +92,15 @@ export async function replaceMediaFileWithLarger(
     }
   } else if (keepSource) {
     await mkdir(path.dirname(destinationPath), { recursive: true });
-    await copyFile(sourcePath, destinationPath, constants.COPYFILE_EXCL);
-    const copied = (await stat(destinationPath)).size;
+    const partPath = `${destinationPath}.picsee-part`;
+    await unlink(partPath).catch(() => {});
+    await copyFile(sourcePath, partPath, constants.COPYFILE_EXCL);
+    const copied = (await stat(partPath)).size;
     if (copied !== sourceSize) {
-      await unlink(destinationPath).catch(() => {});
+      await unlink(partPath).catch(() => {});
       throw new Error('Upgrade copy verification failed — sizes do not match');
     }
+    await rename(partPath, destinationPath);
     return destinationPath;
   } else {
     return relocateMediaFile(sourcePath, destinationPath);
@@ -148,23 +160,17 @@ export async function replaceMediaFileWithLarger(
     /* leave backup if locked */
   }
   if (!keepSource) {
-    cleanupEmptyParents(path.dirname(sourcePath));
+    await removeFolderIfEmpty(path.dirname(sourcePath));
   }
   return destinationPath;
 }
 
-function cleanupEmptyParents(folder: string): void {
-  let current = folder;
-  for (let i = 0; i < 3; i += 1) {
-    if (!existsSync(current)) return;
-    try {
-      const entries = readdirSync(current);
-      if (entries.length > 0) return;
-      rmdirSync(current);
-      current = path.dirname(current);
-    } catch {
-      return;
-    }
+/** Removes the moved file's own folder if it is now empty — never anything above it (e.g. the download root). */
+async function removeFolderIfEmpty(folder: string): Promise<void> {
+  try {
+    if ((await readdir(folder)).length === 0) await rmdir(folder);
+  } catch {
+    /* already gone or in use */
   }
 }
 

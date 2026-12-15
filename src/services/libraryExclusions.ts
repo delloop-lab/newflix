@@ -99,7 +99,7 @@ export function excludeSeriesDeletion(series: {
     excludeLibraryPath('path', episodePath, series.title);
     excludeLibraryPath('path', path.dirname(episodePath), series.title);
   }
-  logActivity('info', 'library', `Excluded deleted series from auto-import: ${series.title || series.folder_path}`);
+  logActivity('info', 'library', `Excluded deleted series from library scans: ${series.title || series.folder_path}`);
 }
 
 export function excludeMovieDeletion(movie: {
@@ -109,5 +109,5 @@ export function excludeMovieDeletion(movie: {
   if (!movie.file_path) return;
   excludeLibraryPath('movie', movie.file_path, movie.title);
   excludeLibraryPath('path', path.dirname(movie.file_path), movie.title);
-  logActivity('info', 'library', `Excluded deleted movie from auto-import: ${movie.title || movie.file_path}`);
+  logActivity('info', 'library', `Excluded deleted movie from library scans: ${movie.title || movie.file_path}`);
 }

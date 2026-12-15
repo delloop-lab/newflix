@@ -19,7 +19,7 @@
           <button class="nav-item active" data-panel="overview">Overview</button>
           <button class="nav-item" data-panel="library">Movie Library</button>
           <button class="nav-item" data-panel="tv-library">TV Library</button>
-          <button class="nav-item" data-panel="queue">Processing Queue</button>
+          <button class="nav-item" data-panel="queue">Review Queue</button>
           <button class="nav-item" data-panel="torlnk">
             <span>Find &amp; Download</span>
             <span id="nav-torlnk-badge" class="nav-alert-badge" hidden>0</span>
@@ -31,7 +31,7 @@
         <a class="tv-preview-link" href="/tv/" target="_blank" rel="noreferrer">Open TV preview</a>
         <button id="sidebar-update-pill" class="sidebar-update-pill" type="button" hidden>Update available</button>
         <div class="sidebar-foot">
-          <div id="app-version" class="sidebar-version">v1.03.54</div>
+          <div id="app-version" class="sidebar-version">v1.04.0</div>
           <div id="env-label">Loading…</div>
         </div>
       </aside>
@@ -134,9 +134,10 @@
         <section id="panel-queue" class="panel">
           <div class="card">
             <h2>Review queue</h2>
-            <p class="muted">Approve retries imports, Retry requeues failures, Dismiss hides the item. Full library scan imports all uncatalogued videos in movies/tv in the background.</p>
+            <p class="muted">Files PicSee couldn't add to the library are listed here — finished torlnk downloads (kept safely on the PC) and files found by the library scan. <strong>Rename</strong> fixes a misspelt file name and tries again straight away, <strong>Retry</strong> tries again as-is, <strong>Dismiss</strong> hides it for good. The full library scan also runs every night at 3am.</p>
             <div class="queue-toolbar">
               <button id="scan-library-btn" type="button" class="btn-secondary">Scan all library folders</button>
+              <button id="scan-library-stop-btn" type="button" class="btn-secondary" hidden>Stop scan</button>
               <span id="scan-library-status" class="muted"></span>
             </div>
             <div id="scan-library-progress" class="library-scan-panel" style="margin-bottom: 12px;"></div>
@@ -225,13 +226,6 @@
             </div>
           </div>
 
-          <div class="card">
-            <h2>Files on disk</h2>
-            <p class="muted">
-              Extra video files in watched folders from other apps (e.g. qBittorrent), finished leftovers waiting to import, or incomplete <code>.picsee-part</code> copies — not already listed above.
-            </p>
-            <div id="active-downloads" class="list"></div>
-          </div>
         </section>
 
         <section id="panel-firetv" class="panel">
@@ -359,21 +353,21 @@
                 </div>
               </div>
               <div class="form-row">
-                <label for="path-incoming">Incoming downloads folder <span class="muted">(Media drive / NAS)</span></label>
+                <label for="path-incoming">Incoming downloads folder <span class="muted">(not watched — files here are not added to the library; save other-app downloads into a Movies / TV folder instead)</span></label>
                 <div class="input-action-row">
                   <input id="path-incoming" type="text" placeholder="D:\newflix-media\downloads\incoming" required />
                   <button type="button" class="btn-secondary browse-folder-btn" data-target="path-incoming">Browse…</button>
                 </div>
               </div>
               <div class="form-row">
-                <label for="path-completed">Completed downloads folder <span class="muted">(Media drive / NAS)</span></label>
+                <label for="path-completed">Completed downloads folder <span class="muted">(not watched — same as above)</span></label>
                 <div class="input-action-row">
                   <input id="path-completed" type="text" placeholder="D:\newflix-media\downloads\completed" required />
                   <button type="button" class="btn-secondary browse-folder-btn" data-target="path-completed">Browse…</button>
                 </div>
               </div>
               <div class="form-row">
-                <label for="path-movies">Primary Movies library folder <span class="muted">(Media drive / NAS — new downloaded movies are moved here)</span></label>
+                <label for="path-movies">Primary Movies library folder <span class="muted">(Media drive / NAS — finished torlnk movies are copied here)</span></label>
                 <div class="input-action-row">
                   <input id="path-movies" type="text" placeholder="D:\newflix-media\movies" required />
                   <button type="button" class="btn-secondary browse-folder-btn" data-target="path-movies">Browse…</button>
@@ -575,6 +569,6 @@
         <div id="modal-body"></div>
       </div>
     </div>
-    <script src="/app.js?v=20261215b"></script>
+    <script src="/app.js?v=20261215h"></script>
   </body>
 </html>

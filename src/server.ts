@@ -80,16 +80,12 @@ import {
   setScreensaverMode,
 } from './services/screensaverSettings.js';
 import { getOverview, readAppVersion } from './services/systemStatus.js';
-import { DownloadMonitor } from './services/downloadMonitor.js';
-import { AutoLibraryService } from './services/autoLibrary.js';
 import {
-  deleteStoppedDownload,
   getCachedActiveDownloads,
   kickActiveDownloadsRefresh,
   startActiveDownloadsCache,
   stopActiveDownloadsCache,
 } from './services/activeDownloads.js';
-import { isLikelyRemotePath, probePathReachable, waitForRemotePath } from './services/nasGuard.js';
 import {
   browseWindowsFolder,
   deleteFireTvDevice,
@@ -139,10 +135,14 @@ import {
   approveQueueItem,
   retryQueueItem,
   dismissQueueItem,
+  renameQueueItem,
 } from './services/queueActions.js';
 import {
   getLibraryScanProgress,
   startFullLibraryScan,
+  startNightlyLibraryScan,
+  stopLibraryScan,
+  stopNightlyLibraryScan,
 } from './services/libraryScanner.js';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 
@@ -245,6 +245,12 @@ async function main(): Promise<void> {
     return retryQueueItem(paths, id);
   });
 
+  app.post<{ Params: { id: string }; Body: { name?: string } }>('/api/queue/:id/rename', async (request, reply) => {
+    const id = Number(request.params.id);
+    if (!Number.isFinite(id)) return reply.code(400).send({ error: 'Invalid queue id' });
+    return renameQueueItem(paths, id, request.body?.name ?? '');
+  });
+
   app.post<{ Params: { id: string } }>('/api/queue/:id/dismiss', async (request, reply) => {
     const id = Number(request.params.id);
     if (!Number.isFinite(id)) return reply.code(400).send({ error: 'Invalid queue id' });
@@ -253,6 +259,7 @@ async function main(): Promise<void> {
 
   app.post('/api/library/scan', async () => startFullLibraryScan(paths));
   app.get('/api/library/scan/status', async () => getLibraryScanProgress());
+  app.post('/api/library/scan/stop', async () => stopLibraryScan());
 
   app.get('/api/library/health', async () => getLibraryHealthStatus());
   app.get('/api/library/movies/duplicates', async () => findMovieDuplicates());
@@ -558,18 +565,6 @@ async function main(): Promise<void> {
     };
   });
 
-  let autoLibrary = new AutoLibraryService(paths);
-  let monitor = new DownloadMonitor(paths, (filePath) => autoLibrary.handleStableDownload(filePath));
-
-  const restartWatchers = () => {
-    monitor.stop();
-    autoLibrary.stop();
-    autoLibrary = new AutoLibraryService(paths);
-    monitor = new DownloadMonitor(paths, (filePath) => autoLibrary.handleStableDownload(filePath));
-    autoLibrary.start();
-    monitor.start();
-  };
-
   app.get('/api/paths', async () => ({
     environment: paths.environment,
     mediaRoot: paths.mediaRoot,
@@ -656,10 +651,9 @@ async function main(): Promise<void> {
       setSetting('environment', paths.environment);
       setSetting('movies_path', paths.movies);
       setSetting('tv_path', paths.tv);
-      restartWatchers();
       syncTorlnkPaths(paths);
 
-      logActivity('info', 'settings', 'Updated folder paths from Admin and restarted download monitor', {
+      logActivity('info', 'settings', 'Updated folder paths from Admin', {
         environment: paths.environment,
         mediaRoot: paths.mediaRoot,
         movies: paths.movies,
@@ -912,8 +906,6 @@ async function main(): Promise<void> {
       setTimeout(() => {
         void (async () => {
           try {
-            monitor.stop();
-            autoLibrary.stop();
             await app.close();
           } catch {
             /* ignore close errors */
@@ -1027,13 +1019,6 @@ async function main(): Promise<void> {
   app.post('/api/downloads/refresh', async () => {
     kickActiveDownloadsRefresh();
     return { ok: true, items: getCachedActiveDownloads() };
-  });
-  app.delete<{ Params: { id: string } }>('/api/downloads/:id', async (request, reply) => {
-    try {
-      return await deleteStoppedDownload(paths, request.params.id);
-    } catch (error) {
-      return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
-    }
   });
   app.get<{ Querystring: { sort?: string } }>('/api/tv/movies', async (request) => {
     const sort =
@@ -1269,8 +1254,7 @@ async function main(): Promise<void> {
 
   const shutdown = async () => {
     stopActiveDownloadsCache();
-    monitor.stop();
-    autoLibrary.stop();
+    stopNightlyLibraryScan();
     stopEpisodeAdvisorScheduler();
     stopManagedTorlnkServe();
     await app.close();
@@ -1297,65 +1281,11 @@ async function main(): Promise<void> {
   // Advisory-only periodic new-episode checker (never auto-downloads)
   startEpisodeAdvisorScheduler();
 
-  // Only start NAS watchers after a killable probe succeeds. A wedged SMB share
-  // must never take down the HTTP process (admin / Fire TV look "crashed").
-  const nasProbeTarget =
-    paths.downloadWatchFolders.find((folder) => isLikelyRemotePath(folder)) ||
-    (isLikelyRemotePath(paths.mediaRoot) ? paths.mediaRoot : null);
-
-  const startNasBackgroundJobs = () => {
-    autoLibrary.start();
-    monitor.start();
-    startActiveDownloadsCache(paths);
-    console.log('NAS download watchers: ON');
-  };
-
-  // Emergency brake: set NEWFLIX_PAUSE_DOWNLOAD_WATCHERS=1 when the NAS/qBit share
-  // is wedged ("cannot open the file" / Explorer can't open Z:). Admin + TV stay up.
-  const pauseDownloadWatchers = ['1', 'true', 'yes'].includes(
-    String(process.env.NEWFLIX_PAUSE_DOWNLOAD_WATCHERS || '').trim().toLowerCase(),
-  );
-
-  if (pauseDownloadWatchers) {
-    console.warn(
-      'NEWFLIX_PAUSE_DOWNLOAD_WATCHERS=1 — skipping download/auto-import watchers to protect the NAS share.',
-    );
-    logActivity('warn', 'system', 'Download watchers paused (NEWFLIX_PAUSE_DOWNLOAD_WATCHERS)', {});
-  } else if (!nasProbeTarget) {
-    setTimeout(startNasBackgroundJobs, 15_000);
-  } else {
-    void (async () => {
-      console.log(`Probing NAS before download watchers: ${nasProbeTarget}`);
-      const ready = await waitForRemotePath(nasProbeTarget, {
-        timeoutMs: 2500,
-        retries: 8,
-        gapMs: 20_000,
-      });
-      if (!ready) {
-        console.warn(
-          'NAS probe failed — admin/Fire TV stay up; download auto-import deferred. Will keep retrying.',
-        );
-        logActivity('warn', 'system', 'NAS unreachable — deferred download watchers', {
-          path: nasProbeTarget,
-        });
-        // Keep retrying quietly so imports resume when the share recovers.
-        const retry = async () => {
-          if (await probePathReachable(nasProbeTarget, 2500)) {
-            startNasBackgroundJobs();
-            return;
-          }
-          setTimeout(() => {
-            void retry();
-          }, 60_000);
-        };
-        setTimeout(() => {
-          void retry();
-        }, 60_000);
-        return;
-      }
-      startNasBackgroundJobs();
-    })();
-  }
+  // Nothing in the background walks the NAS except the nightly library check.
+  // Torlnk adds finished downloads straight into the library; external torrent apps
+  // save into movie folders and are picked up by Scan Library / the nightly check.
+  startActiveDownloadsCache();
+  startNightlyLibraryScan(paths);
 
   logActivity('info', 'system', 'PicSee Media Manager started', {
     port: PORT,
@@ -1366,11 +1296,7 @@ async function main(): Promise<void> {
   console.log('');
   console.log(`PicSee admin dashboard:  http://127.0.0.1:${PORT}`);
   console.log(`PicSee TV preview:       http://127.0.0.1:${PORT}/tv/`);
-  console.log(`Watching downloads in:`);
-  for (const folder of paths.downloadWatchFolders) {
-    console.log(`  - ${folder}`);
-  }
-  console.log('Auto-organise: ON after NAS probe (stable downloads → movies/tv library)');
+  console.log('Library check: nightly at 3am, or Admin → Scan Library');
   console.log('');
 }
 
