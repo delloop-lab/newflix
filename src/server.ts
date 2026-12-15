@@ -1130,6 +1130,18 @@ async function main(): Promise<void> {
       posterUrl: series?.posterUrl ?? null,
     };
   });
+  app.post<{ Params: { id: string }; Body: { rating?: string | null } }>(
+    '/api/tv/episodes/:id/rating',
+    async (request, reply) => {
+      const id = Number(request.params.id);
+      const pid = reqProfileId(request);
+      if (!getEpisode(id, pid)) return reply.code(404).send({ error: 'Episode not found' });
+      const raw = request.body?.rating ?? null;
+      const valid: UserRatingValue | null =
+        raw === 'okay' || raw === 'good' || raw === 'great' ? raw : null;
+      return { ok: true, ...setMediaRating('episode', id, valid, pid) };
+    },
+  );
 
   app.get<{ Params: { id: string } }>('/api/tv/episodes/:id/next', async (request, reply) => {
     const pid = reqProfileId(request);
@@ -1298,7 +1310,18 @@ async function main(): Promise<void> {
     console.log('NAS download watchers: ON');
   };
 
-  if (!nasProbeTarget) {
+  // Emergency brake: set NEWFLIX_PAUSE_DOWNLOAD_WATCHERS=1 when the NAS/qBit share
+  // is wedged ("cannot open the file" / Explorer can't open Z:). Admin + TV stay up.
+  const pauseDownloadWatchers = ['1', 'true', 'yes'].includes(
+    String(process.env.NEWFLIX_PAUSE_DOWNLOAD_WATCHERS || '').trim().toLowerCase(),
+  );
+
+  if (pauseDownloadWatchers) {
+    console.warn(
+      'NEWFLIX_PAUSE_DOWNLOAD_WATCHERS=1 — skipping download/auto-import watchers to protect the NAS share.',
+    );
+    logActivity('warn', 'system', 'Download watchers paused (NEWFLIX_PAUSE_DOWNLOAD_WATCHERS)', {});
+  } else if (!nasProbeTarget) {
     setTimeout(startNasBackgroundJobs, 15_000);
   } else {
     void (async () => {

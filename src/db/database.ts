@@ -90,6 +90,29 @@ function seedDefaults(database: Database.Database, paths: AppPaths): void {
       database.exec(`ALTER TABLE episodes ADD COLUMN still_path TEXT`);
     }
 
+    // Allow per-episode ratings (existing DBs may still have movie|series-only CHECK).
+    const ratingTableSql = (
+      database.prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'profile_ratings'`).get() as
+        | { sql?: string }
+        | undefined
+    )?.sql;
+    if (ratingTableSql && !ratingTableSql.includes("'episode'")) {
+      database.exec(`
+        CREATE TABLE profile_ratings_v2 (
+          profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+          media_type TEXT NOT NULL CHECK (media_type IN ('movie', 'series', 'episode')),
+          media_id INTEGER NOT NULL,
+          rating TEXT NOT NULL CHECK (rating IN ('okay', 'good', 'great')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+          PRIMARY KEY (profile_id, media_type, media_id)
+        );
+        INSERT INTO profile_ratings_v2 (profile_id, media_type, media_id, rating, updated_at)
+          SELECT profile_id, media_type, media_id, rating, updated_at FROM profile_ratings;
+        DROP TABLE profile_ratings;
+        ALTER TABLE profile_ratings_v2 RENAME TO profile_ratings;
+      `);
+    }
+
     // Ensure at least one default user profile exists and migrate legacy watch progress once.
     const profileCount = (
       database.prepare('SELECT COUNT(*) AS count FROM profiles').get() as { count: number }

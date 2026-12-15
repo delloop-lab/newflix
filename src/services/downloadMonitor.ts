@@ -9,6 +9,13 @@ import { verifyMediaFile } from './mediaHealth.js';
 import { isFileActiveInTorlnk } from './torlnk.js';
 import { isIgnoredSidecarOrExtra } from './filenameParse.js';
 import { isLikelyRemotePath, probePathReachable } from './nasGuard.js';
+import {
+  hasIncompleteDownloadSuffix,
+  minQuietAgeMs,
+  neededStableChecks,
+  verifyBackoffMs,
+} from './downloadImportGuards.js';
+import { isFileLockedByAnotherWriter } from './fileLock.js';
 
 const VIDEO_EXTENSIONS = new Set([
   '.mkv',
@@ -21,13 +28,14 @@ const VIDEO_EXTENSIONS = new Set([
   '.m2ts',
 ]);
 
-const PARTIAL_HINTS = ['.part', '.!ut', '.crdownload', '.tmp', '.bc!', '.download'];
-
 type TrackedFile = {
   path: string;
   lastSize: number;
   lastAllocated: number;
+  lastMtimeMs: number;
   stableChecks: number;
+  /** Do not ffprobe / lock-check until this time (avoids SMB + qBit hammering). */
+  nextProbeAt: number;
 };
 
 type StableHandler = (filePath: string, size: number) => void | Promise<void>;
@@ -88,7 +96,9 @@ export class DownloadMonitor {
 
     this.timer = setInterval(() => {
       this.tickCount += 1;
-      if (this.tickCount % 3 === 0 && this.watchFolders.length) {
+      // Remote trees: seed less often to reduce SMB load (every ~2 min vs ~45s).
+      const seedEvery = this.watchFolders.some((f) => isLikelyRemotePath(f)) ? 8 : 3;
+      if (this.tickCount % seedEvery === 0 && this.watchFolders.length) {
         void this.seedExistingVideos(this.watchFolders);
       }
       void this.checkStability();
@@ -139,22 +149,20 @@ export class DownloadMonitor {
   }
 
   private isVideoCandidate(filePath: string): boolean {
-    const lower = filePath.toLowerCase();
-    if (PARTIAL_HINTS.some((hint) => lower.endsWith(hint) || lower.includes(hint))) {
-      return false;
-    }
+    if (hasIncompleteDownloadSuffix(filePath)) return false;
     if (isIgnoredSidecarOrExtra(filePath)) return false;
-    return VIDEO_EXTENSIONS.has(path.extname(lower));
+    return VIDEO_EXTENSIONS.has(path.extname(filePath.toLowerCase()));
   }
 
   private async onMaybeVideo(filePath: string, eventType: 'add' | 'change'): Promise<void> {
     if (!this.isVideoCandidate(filePath)) return;
 
     let size = 0;
+    let mtimeMs = 0;
     try {
-      size = isLikelyRemotePath(filePath)
-        ? (await statAsync(filePath)).size
-        : statSync(filePath).size;
+      const st = isLikelyRemotePath(filePath) ? await statAsync(filePath) : statSync(filePath);
+      size = st.size;
+      mtimeMs = st.mtimeMs;
     } catch {
       return;
     }
@@ -166,15 +174,22 @@ export class DownloadMonitor {
         path: filePath,
         lastSize: size,
         lastAllocated: allocated,
+        lastMtimeMs: mtimeMs,
         stableChecks: 0,
+        nextProbeAt: 0,
       });
       this.recordEvent(filePath, eventType, false, allocated, 'Detected potential media file');
       return;
     }
 
-    if (existing.lastSize !== size || existing.lastAllocated !== allocated) {
+    if (
+      existing.lastSize !== size ||
+      existing.lastAllocated !== allocated ||
+      existing.lastMtimeMs !== mtimeMs
+    ) {
       existing.lastSize = size;
       existing.lastAllocated = allocated;
+      existing.lastMtimeMs = mtimeMs;
       existing.stableChecks = 0;
       this.recordEvent(filePath, eventType, false, allocated, 'Download still writing data');
     }
@@ -190,14 +205,19 @@ export class DownloadMonitor {
 
   private async checkStability(): Promise<void> {
     for (const tracked of this.tracked.values()) {
+      const remote = isLikelyRemotePath(tracked.path);
       let size = 0;
+      let mtimeMs = 0;
       try {
-        size = isLikelyRemotePath(tracked.path)
-          ? (await statAsync(tracked.path)).size
-          : existsSync(tracked.path)
-            ? statSync(tracked.path).size
-            : 0;
-        if (!size && !isLikelyRemotePath(tracked.path) && !existsSync(tracked.path)) {
+        if (remote) {
+          const st = await statAsync(tracked.path);
+          size = st.size;
+          mtimeMs = st.mtimeMs;
+        } else if (existsSync(tracked.path)) {
+          const st = statSync(tracked.path);
+          size = st.size;
+          mtimeMs = st.mtimeMs;
+        } else {
           this.tracked.delete(tracked.path);
           continue;
         }
@@ -212,31 +232,58 @@ export class DownloadMonitor {
         continue;
       }
 
-      if (size === tracked.lastSize && allocated === tracked.lastAllocated && size > 0) {
+      if (
+        size === tracked.lastSize &&
+        allocated === tracked.lastAllocated &&
+        mtimeMs === tracked.lastMtimeMs &&
+        size > 0
+      ) {
         tracked.stableChecks += 1;
       } else {
         tracked.lastSize = size;
         tracked.lastAllocated = allocated;
+        tracked.lastMtimeMs = mtimeMs;
         tracked.stableChecks = 0;
         continue;
       }
 
       // Sparse torrents keep a fixed logical size while still downloading.
-      // Only import when allocated data is ~complete, stable for ~30s, AND passes
-      // media header/ffprobe validation (rejects pre-allocated zero-filled files).
+      // On NAS, getAllocatedBytes cannot see sparse progress (always ≈ size), so we
+      // require a longer unchanged-size + mtime-quiet window before trusting completeness.
+      const neededStable = neededStableChecks(remote);
+      const quietEnough = Date.now() - mtimeMs >= minQuietAgeMs(remote);
       if (
-        tracked.stableChecks >= 3 &&
+        tracked.stableChecks >= neededStable &&
+        quietEnough &&
         isEffectivelyComplete(allocated, size) &&
         !this.probing.has(tracked.path)
       ) {
+        if (tracked.nextProbeAt && Date.now() < tracked.nextProbeAt) {
+          continue;
+        }
         this.probing.add(tracked.path);
         const filePath = tracked.path;
-        void verifyMediaFile(filePath)
-          .then((health) => {
-            this.probing.delete(filePath);
+        void (async () => {
+          try {
+            // If qBittorrent still holds the file, do not ffprobe/import.
+            if (await isFileLockedByAnotherWriter(filePath)) {
+              tracked.nextProbeAt = Date.now() + verifyBackoffMs(remote);
+              if (this.lastWarnReason.get(filePath) !== 'locked') {
+                this.lastWarnReason.set(filePath, 'locked');
+                this.recordEvent(
+                  filePath,
+                  'incomplete',
+                  false,
+                  allocated,
+                  'Waiting — download client still has the file open',
+                );
+              }
+              return;
+            }
+            const health = await verifyMediaFile(filePath);
             if (!this.tracked.has(filePath)) return;
             if (!health.ok) {
-              tracked.stableChecks = 0;
+              tracked.nextProbeAt = Date.now() + verifyBackoffMs(remote);
               if (this.lastWarnReason.get(filePath) !== health.reason) {
                 this.lastWarnReason.set(filePath, health.reason);
                 this.recordEvent(
@@ -263,20 +310,21 @@ export class DownloadMonitor {
               'stable',
               true,
               allocated,
-              'Download verified playable — queued for library import',
+              'Download verified playable — queued for library import (copy, not move)',
             );
             if (this.onStable) {
-              void Promise.resolve(this.onStable(filePath, size)).catch((error: unknown) => {
-                logActivity('error', 'downloads', 'Stable-download handler failed', {
-                  path: filePath,
-                  error: error instanceof Error ? error.message : String(error),
-                });
-              });
+              await Promise.resolve(this.onStable(filePath, size));
             }
-          })
-          .catch(() => {
+          } catch (error: unknown) {
+            tracked.nextProbeAt = Date.now() + verifyBackoffMs(remote);
+            logActivity('error', 'downloads', 'Stable-download handler failed', {
+              path: filePath,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          } finally {
             this.probing.delete(filePath);
-          });
+          }
+        })();
       }
     }
   }

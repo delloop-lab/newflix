@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { readdir as readdirAsync } from 'node:fs/promises';
 import path from 'node:path';
 import { getAllMovieFolders, type AppPaths } from '../config/loadPaths.js';
@@ -13,6 +13,14 @@ import { scanLibraryFolders, isLibraryScanRunning } from './libraryScanner.js';
 import { verifyMediaFile } from './mediaHealth.js';
 import { isLibraryPathExcluded } from './libraryExclusions.js';
 import { isLikelyRemotePath, probePathReachable } from './nasGuard.js';
+import {
+  hasIncompleteDownloadSuffix,
+  minQuietAgeMs,
+  shouldUpgradeLibraryCopy,
+  verifyBackoffMs,
+} from './downloadImportGuards.js';
+import { isFileLockedByAnotherWriter } from './fileLock.js';
+import { isFileActiveInTorlnk } from './torlnk.js';
 
 export class AutoLibraryService {
   private timer: NodeJS.Timeout | null = null;
@@ -20,6 +28,8 @@ export class AutoLibraryService {
   private libraryScanTicks = 0;
   private readonly paths: AppPaths;
   private readonly autoRoots: string[];
+  /** Skip re-verify / re-enqueue until this time (path → epoch ms). */
+  private readonly nextScanProbeAt = new Map<string, number>();
 
   constructor(paths: AppPaths) {
     this.paths = paths;
@@ -66,6 +76,7 @@ export class AutoLibraryService {
 
   private shouldAutoProcess(filePath: string): boolean {
     if (!isVideoFile(filePath)) return false;
+    if (hasIncompleteDownloadSuffix(filePath)) return false;
     for (const movieFolder of getAllMovieFolders(this.paths)) {
       if (isUnderDirectory(filePath, movieFolder)) return false;
     }
@@ -94,6 +105,10 @@ export class AutoLibraryService {
     }
   }
 
+  /**
+   * Discover settled downloads. Does NOT ffprobe here — that lives in
+   * processQueueItem / downloadMonitor so we do not hammer SMB every 20s.
+   */
   private async scanDownloadFoldersIntoQueue(): Promise<void> {
     for (const root of this.autoRoots) {
       if (isLikelyRemotePath(root)) {
@@ -103,16 +118,20 @@ export class AutoLibraryService {
       }
       for (const filePath of await this.listVideos(root)) {
         if (isLibraryPathExcluded(filePath)) continue;
+        if (hasIncompleteDownloadSuffix(filePath)) continue;
+        if (isFileActiveInTorlnk(filePath)) continue;
+        const backoffUntil = this.nextScanProbeAt.get(filePath) || 0;
+        if (Date.now() < backoffUntil) continue;
         if (!(await this.isFileStable(filePath))) continue;
-        if (this.isAlreadyInLibrary(filePath)) continue;
-        const health = await verifyMediaFile(filePath);
-        if (!health.ok) {
-          // Leave pre-allocated / incomplete downloads untouched until they finish.
-          if (health.code === 'incomplete') continue;
-          this.enqueue(filePath, 'review', `Faulty download detected: ${health.reason}`);
+        if (await isFileLockedByAnotherWriter(filePath)) {
+          this.nextScanProbeAt.set(
+            filePath,
+            Date.now() + verifyBackoffMs(isLikelyRemotePath(filePath)),
+          );
           continue;
         }
-        this.enqueue(filePath, 'pending', 'Discovered verified download during folder scan');
+        if (this.isAlreadyInLibrary(filePath)) continue;
+        this.enqueue(filePath, 'pending', 'Discovered settled download during folder scan');
       }
     }
   }
@@ -131,7 +150,7 @@ export class AutoLibraryService {
       for (const entry of entries) {
         const full = path.join(dir, entry.name);
         if (entry.isDirectory()) await walk(full, depth + 1);
-        else if (entry.isFile() && isVideoFile(full)) {
+        else if (entry.isFile() && isVideoFile(full) && !hasIncompleteDownloadSuffix(full)) {
           found.push(full);
         }
         visited += 1;
@@ -150,8 +169,16 @@ export class AutoLibraryService {
       const { stat } = await import('node:fs/promises');
       const first = await stat(filePath);
       if (first.size <= 0) return false;
-      // Skip brand-new files (< 45s) so we don't grab active downloads
-      if (Date.now() - first.mtimeMs < 45_000) return false;
+      // On NAS, allocated-bytes ≈ logical size always — do not treat that as "complete".
+      // Require a long quiet mtime AND an unchanged size across a second sample.
+      const remote = isLikelyRemotePath(filePath);
+      if (Date.now() - first.mtimeMs < minQuietAgeMs(remote)) return false;
+      if (remote) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 8_000));
+        const second = await stat(filePath);
+        if (second.size !== first.size || second.mtimeMs !== first.mtimeMs) return false;
+        return true;
+      }
       const allocated = await getAllocatedBytes(filePath, first.size);
       return isEffectivelyComplete(allocated, first.size);
     } catch {
@@ -185,12 +212,27 @@ export class AutoLibraryService {
     if (movieParsed.title) {
       const row = db
         .prepare(
-          `SELECT id FROM movies
+          `SELECT id, file_path, file_size FROM movies
            WHERE lower(title) = lower(?)
              AND (? IS NULL OR year = ?)`,
         )
-        .get(movieParsed.title, movieParsed.year, movieParsed.year);
-      return Boolean(row);
+        .get(movieParsed.title, movieParsed.year, movieParsed.year) as
+        | { id: number; file_path: string; file_size: number | null }
+        | undefined;
+      if (!row) return false;
+      // Allow re-import when the download is meaningfully larger than the library
+      // copy (fixes premature imports that left a partial file in the catalogue).
+      try {
+        const incomingBytes = statSync(filePath).size;
+        let libraryBytes = Number(row.file_size) || 0;
+        if (libraryBytes <= 0 && row.file_path && existsSync(row.file_path)) {
+          libraryBytes = statSync(row.file_path).size;
+        }
+        if (shouldUpgradeLibraryCopy(incomingBytes, libraryBytes)) return false;
+      } catch {
+        return true;
+      }
+      return true;
     }
 
     return false;
@@ -228,15 +270,28 @@ export class AutoLibraryService {
     const db = getDb();
     const rows = db
       .prepare(
-        `SELECT id, source_path FROM processing_queue
+        `SELECT id, source_path, error_message, updated_at FROM processing_queue
          WHERE status = 'pending'
          ORDER BY id ASC
          LIMIT 5`,
       )
-      .all() as Array<{ id: number; source_path: string }>;
+      .all() as Array<{
+      id: number;
+      source_path: string;
+      error_message: string | null;
+      updated_at: string;
+    }>;
 
     for (const row of rows) {
       if (!this.shouldAutoProcess(row.source_path)) continue;
+      // Waiting rows: do not re-ffprobe every 20s (SMB thrash / EMFILE).
+      if (row.error_message && /^Waiting/i.test(row.error_message)) {
+        const remote = isLikelyRemotePath(row.source_path);
+        const updatedMs = Date.parse(String(row.updated_at).replace(' ', 'T') + 'Z');
+        if (Number.isFinite(updatedMs) && Date.now() - updatedMs < verifyBackoffMs(remote)) {
+          continue;
+        }
+      }
       await this.processQueueItem(row.id, row.source_path);
     }
   }
@@ -252,15 +307,52 @@ export class AutoLibraryService {
       return;
     }
 
+    if (isFileActiveInTorlnk(filePath)) {
+      db.prepare(
+        `UPDATE processing_queue
+         SET error_message = ?, updated_at = datetime('now')
+         WHERE id = ?`,
+      ).run('Waiting — torlnk job still active', queueId);
+      return;
+    }
+
+    // qBittorrent still has the file open → never ffprobe / move / delete it.
+    if (await isFileLockedByAnotherWriter(filePath)) {
+      db.prepare(
+        `UPDATE processing_queue
+         SET error_message = ?, updated_at = datetime('now')
+         WHERE id = ?`,
+      ).run('Waiting — download client still has the file open (not finished)', queueId);
+      this.nextScanProbeAt.set(
+        filePath,
+        Date.now() + verifyBackoffMs(isLikelyRemotePath(filePath)),
+      );
+      return;
+    }
+
+    // Re-check quiet window in case the file was enqueued too early.
+    if (!(await this.isFileStable(filePath))) {
+      db.prepare(
+        `UPDATE processing_queue
+         SET error_message = ?, updated_at = datetime('now')
+         WHERE id = ?`,
+      ).run('Waiting — download still settling (size/mtime not quiet long enough)', queueId);
+      return;
+    }
+
     const health = await verifyMediaFile(filePath);
     if (!health.ok) {
       if (health.code === 'incomplete') {
-        // Still downloading / pre-allocated zeroes — keep pending and retry on future tick.
+        // Still downloading / pre-allocated zeroes — keep pending and retry later.
         db.prepare(
           `UPDATE processing_queue
            SET error_message = ?, updated_at = datetime('now')
            WHERE id = ?`,
         ).run(`Waiting for download to complete (${health.reason})`, queueId);
+        this.nextScanProbeAt.set(
+          filePath,
+          Date.now() + verifyBackoffMs(isLikelyRemotePath(filePath)),
+        );
         return;
       }
       db.prepare(
@@ -292,6 +384,7 @@ export class AutoLibraryService {
                updated_at = datetime('now')
            WHERE id = ?`,
         ).run(result.title ?? path.basename(filePath), result.kind, queueId);
+        this.nextScanProbeAt.delete(filePath);
       } else {
         db.prepare(
           `UPDATE processing_queue
@@ -321,11 +414,14 @@ export class AutoLibraryService {
         kind: 'excluded',
       };
     }
+    // Never move/rename out from under qBittorrent (or any client) — that causes
+    // "Errored: The system cannot open the file". Copy into the library instead;
+    // the torrent client keeps its own path until the user removes the torrent.
     const episodeParsed = parseEpisodeFilename(filePath);
     if (episodeParsed) {
       const result = await importEpisodeFromFile(this.paths, filePath, {
         copyIntoLibrary: true,
-        moveSource: true,
+        moveSource: false,
       });
       return {
         ok: result.ok,
@@ -339,7 +435,7 @@ export class AutoLibraryService {
 
     const result = await importMovieFromFile(this.paths, filePath, {
       organiseIntoLibrary: true,
-      moveSource: true,
+      moveSource: false,
     });
     return {
       ok: result.ok,

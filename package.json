@@ -1,6 +1,6 @@
 {
   "name": "newflix",
-  "version": "1.03.52",
+  "version": "1.03.53",
   "private": true,
   "description": "Self-hosted home movie management and playback system",
   "type": "module",
@@ -12,7 +12,8 @@
     "db:seed-demo": "tsx src/db/seedDemoMovies.ts",
     "import:movie": "tsx src/scripts/importFirstMovie.ts",
     "import:episode": "tsx src/scripts/importEpisode.ts",
-    "sound:intro": "node scripts/generateIntroSound.mjs"
+    "sound:intro": "node scripts/generateIntroSound.mjs",
+    "test:download-guards": "tsx scripts/testDownloadImportGuards.ts"
   },
   "engines": {
     "node": ">=20"

@@ -47,6 +47,112 @@ export async function relocateMediaFile(sourcePath: string, destinationPath: str
   return destinationPath;
 }
 
+/**
+ * Replace an existing library file with a larger finished download.
+ * Writes via a sibling temp name, then swaps — never leaves a half-written dest.
+ *
+ * keepSource: true → copy only (for qBit/external clients still seeding the path).
+ * keepSource: false → prefer rename/move, fall back to copy+delete source.
+ */
+export async function replaceMediaFileWithLarger(
+  sourcePath: string,
+  destinationPath: string,
+  options: { keepSource?: boolean } = {},
+): Promise<string> {
+  const keepSource = Boolean(options.keepSource);
+  if (path.resolve(sourcePath) === path.resolve(destinationPath)) {
+    return destinationPath;
+  }
+  let sourceSize: number;
+  let destSize = 0;
+  try {
+    sourceSize = (await stat(sourcePath)).size;
+  } catch {
+    throw new Error(`Source missing: ${sourcePath}`);
+  }
+  const destinationExists = await access(destinationPath).then(
+    () => true,
+    () => false,
+  );
+  if (destinationExists) {
+    destSize = (await stat(destinationPath)).size;
+    if (sourceSize <= destSize) {
+      throw new Error(
+        `Refusing replace — source (${sourceSize}) is not larger than destination (${destSize})`,
+      );
+    }
+  } else if (keepSource) {
+    await mkdir(path.dirname(destinationPath), { recursive: true });
+    await copyFile(sourcePath, destinationPath, constants.COPYFILE_EXCL);
+    const copied = (await stat(destinationPath)).size;
+    if (copied !== sourceSize) {
+      await unlink(destinationPath).catch(() => {});
+      throw new Error('Upgrade copy verification failed — sizes do not match');
+    }
+    return destinationPath;
+  } else {
+    return relocateMediaFile(sourcePath, destinationPath);
+  }
+
+  await mkdir(path.dirname(destinationPath), { recursive: true });
+  const tempPath = `${destinationPath}.picsee-upgrade`;
+  try {
+    await unlink(tempPath);
+  } catch {
+    /* no temp leftover */
+  }
+
+  if (keepSource) {
+    // Never rename/move out from under a torrent client.
+    await copyFile(sourcePath, tempPath);
+    const copied = (await stat(tempPath)).size;
+    if (copied !== sourceSize) {
+      await unlink(tempPath).catch(() => {});
+      throw new Error('Upgrade copy verification failed — sizes do not match');
+    }
+  } else {
+    try {
+      await rename(sourcePath, tempPath);
+    } catch {
+      await copyFile(sourcePath, tempPath);
+      const copied = (await stat(tempPath)).size;
+      if (copied !== sourceSize) {
+        await unlink(tempPath).catch(() => {});
+        throw new Error('Upgrade copy verification failed — sizes do not match');
+      }
+      await unlink(sourcePath);
+    }
+  }
+
+  const backupPath = `${destinationPath}.picsee-prev`;
+  try {
+    await unlink(backupPath);
+  } catch {
+    /* ignore */
+  }
+  await rename(destinationPath, backupPath);
+  try {
+    await rename(tempPath, destinationPath);
+  } catch (error) {
+    // Roll back if swap failed.
+    try {
+      await rename(backupPath, destinationPath);
+    } catch {
+      /* best effort */
+    }
+    throw error;
+  }
+  try {
+    await unlink(backupPath);
+  } catch {
+    /* leave backup if locked */
+  }
+  if (!keepSource) {
+    cleanupEmptyParents(path.dirname(sourcePath));
+  }
+  return destinationPath;
+}
+
 function cleanupEmptyParents(folder: string): void {
   let current = folder;
   for (let i = 0; i < 3; i += 1) {

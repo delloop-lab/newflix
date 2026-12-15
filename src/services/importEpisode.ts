@@ -16,12 +16,14 @@ import {
 } from './tmdbTv.js';
 import {
   relocateMediaFile,
+  replaceMediaFileWithLarger,
   isUnderDirectory,
   cleanupDownloadReleaseFolder,
 } from './fileOrganize.js';
 import { syncSubtitlesForMedia } from './subtitles.js';
 import { verifyMediaFile } from './mediaHealth.js';
 import { toSqliteUtc } from './freshness.js';
+import { shouldUpgradeLibraryCopy } from './downloadImportGuards.js';
 
 export type EpisodeImportResult = {
   ok: boolean;
@@ -156,22 +158,42 @@ export async function importEpisodeFromFile(
   if (copyIntoLibrary && !isUnderDirectory(filePath, paths.tv)) {
     mkdirSync(path.dirname(targetPath), { recursive: true });
     if (existsSync(targetPath)) {
-      // Already organised — catalogue the existing file and drop the download copy.
-      finalPath = targetPath;
-      if (moveSource && path.normalize(filePath).toLowerCase() !== path.normalize(targetPath).toLowerCase()) {
-        try {
-          unlinkSync(filePath);
-        } catch {
-          /* leave download copy if locked */
+      const destSize = statSync(targetPath).size;
+      const srcSize = statSync(filePath).size;
+      if (
+        shouldUpgradeLibraryCopy(srcSize, destSize) &&
+        path.normalize(filePath).toLowerCase() !== path.normalize(targetPath).toLowerCase()
+      ) {
+        finalPath = await replaceMediaFileWithLarger(filePath, targetPath, {
+          keepSource: !moveSource,
+        });
+        logActivity('info', 'import', 'Upgraded episode file with larger finished download', {
+          show: details.name,
+          previousBytes: destSize,
+          newBytes: srcSize,
+          path: finalPath,
+          keepSource: !moveSource,
+        });
+      } else {
+        // Already organised — catalogue the existing file.
+        finalPath = targetPath;
+        if (
+          moveSource &&
+          path.normalize(filePath).toLowerCase() !== path.normalize(targetPath).toLowerCase()
+        ) {
+          try {
+            unlinkSync(filePath);
+          } catch {
+            /* leave download copy if locked */
+          }
         }
       }
+    } else if (moveSource) {
+      finalPath = await relocateMediaFile(filePath, targetPath);
     } else {
-      if (moveSource) {
-        finalPath = await relocateMediaFile(filePath, targetPath);
-      } else {
-        await copyFile(filePath, targetPath);
-        finalPath = targetPath;
-      }
+      // External/qBit downloads: copy into library, never steal the client's file.
+      await copyFile(filePath, targetPath);
+      finalPath = targetPath;
     }
   }
 

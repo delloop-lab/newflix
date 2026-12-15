@@ -150,7 +150,7 @@ CREATE TABLE IF NOT EXISTS profile_watch_state (
 
 CREATE TABLE IF NOT EXISTS profile_ratings (
   profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
-  media_type TEXT NOT NULL CHECK (media_type IN ('movie', 'series')),
+  media_type TEXT NOT NULL CHECK (media_type IN ('movie', 'series', 'episode')),
   media_id INTEGER NOT NULL,
   rating TEXT NOT NULL CHECK (rating IN ('okay', 'good', 'great')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),

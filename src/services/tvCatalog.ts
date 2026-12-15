@@ -43,7 +43,7 @@ export type UserRatingValue = 'okay' | 'good' | 'great';
 
 function getUserRating(
   profileId: number,
-  mediaType: 'movie' | 'series',
+  mediaType: 'movie' | 'series' | 'episode',
   mediaId: number,
 ): UserRatingValue | null {
   const row = getDb()
@@ -58,7 +58,7 @@ function getUserRating(
 }
 
 export function setMediaRating(
-  mediaType: 'movie' | 'series',
+  mediaType: 'movie' | 'series' | 'episode',
   mediaId: number,
   rating: UserRatingValue | null,
   profileId?: number,
@@ -1288,7 +1288,7 @@ export function getEpisode(id: number, profileId?: number) {
     container,
     browserPlayable: browserPlayableFor(row.file_path),
     playUrl: `/media/episode/${row.id}`,
-    userRating: getUserRating(pid, 'series', row.series_id),
+    userRating: getUserRating(pid, 'episode', row.id),
     nextEpisode: nextRow
       ? {
           id: nextRow.id,

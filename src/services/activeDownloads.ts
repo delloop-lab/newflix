@@ -84,16 +84,26 @@ function downloadIdFor(filePath: string): string {
   return createHash('sha1').update(filePath.toLowerCase()).digest('hex').slice(0, 12);
 }
 
-/** Strip trailing `.picsee-part` so parsers/extensions see the real video name. */
+/** Incomplete suffixes used by clients (qBittorrent, browsers, etc.). */
+const INCOMPLETE_SUFFIXES = ['.picsee-part', '.!qb', '.part', '.parts', '.crdownload', '.tmp'];
+
+/** Strip incomplete / part suffixes so parsers/extensions see the real video name. */
 function effectiveDownloadPath(filePath: string): string {
-  return filePath.toLowerCase().endsWith('.picsee-part')
-    ? filePath.slice(0, -'.picsee-part'.length)
-    : filePath;
+  let current = filePath;
+  let lower = current.toLowerCase();
+  for (const suffix of INCOMPLETE_SUFFIXES) {
+    if (lower.endsWith(suffix)) {
+      current = current.slice(0, -suffix.length);
+      lower = current.toLowerCase();
+    }
+  }
+  return current;
 }
 
 function isDownloadVideoCandidate(filePath: string): boolean {
-  const effective = effectiveDownloadPath(filePath);
-  return isVideoFile(effective);
+  // Include qBittorrent `.!qB` (and similar) incompletes so Admin/TV can show them
+  // while they download — import still ignores these via downloadMonitor PARTIAL_HINTS.
+  return isVideoFile(effectiveDownloadPath(filePath));
 }
 
 async function listVideos(root: string): Promise<string[]> {

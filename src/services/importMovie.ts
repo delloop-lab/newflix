@@ -13,6 +13,7 @@ import {
 } from './tmdb.js';
 import {
   relocateMediaFile,
+  replaceMediaFileWithLarger,
   safeFileName,
   isUnderDirectory,
   cleanupDownloadReleaseFolder,
@@ -20,6 +21,7 @@ import {
 import { syncSubtitlesForMedia } from './subtitles.js';
 import { verifyMediaFile } from './mediaHealth.js';
 import { toSqliteUtc } from './freshness.js';
+import { shouldUpgradeLibraryCopy } from './downloadImportGuards.js';
 
 export type ImportResult = {
   ok: boolean;
@@ -127,21 +129,42 @@ export async function importMovieFromFile(
     );
     mkdirSync(path.dirname(targetPath), { recursive: true });
     if (existsSync(targetPath)) {
-      // Already organised — catalogue the existing file and drop the download copy.
-      finalPath = targetPath;
+      const destSize = statSync(targetPath).size;
+      const srcSize = statSync(filePath).size;
       if (
-        moveSource &&
+        shouldUpgradeLibraryCopy(srcSize, destSize) &&
         path.normalize(filePath).toLowerCase() !== path.normalize(targetPath).toLowerCase()
       ) {
-        try {
-          unlinkSync(filePath);
-        } catch {
-          /* leave download copy if locked */
+        // Premature/smaller library copy — replace from finished download.
+        // keepSource when not moving so qBit/external clients keep their path.
+        finalPath = await replaceMediaFileWithLarger(filePath, targetPath, {
+          keepSource: !moveSource,
+        });
+        logActivity('info', 'import', `Upgraded library file with larger finished download`, {
+          title: details.title,
+          previousBytes: destSize,
+          newBytes: srcSize,
+          path: finalPath,
+          keepSource: !moveSource,
+        });
+      } else {
+        // Already organised — catalogue the existing file.
+        finalPath = targetPath;
+        if (
+          moveSource &&
+          path.normalize(filePath).toLowerCase() !== path.normalize(targetPath).toLowerCase()
+        ) {
+          try {
+            unlinkSync(filePath);
+          } catch {
+            /* leave download copy if locked */
+          }
         }
       }
     } else if (moveSource) {
       finalPath = await relocateMediaFile(filePath, targetPath);
     } else {
+      // External/qBit downloads: copy into library, never steal the client's file.
       await copyFile(filePath, targetPath);
       finalPath = targetPath;
     }
@@ -198,7 +221,7 @@ export async function importMovieFromFile(
       }
 
       // If existing copy is already as large/better, keep it and skip inserting a duplicate row!
-      if (stats.size <= prevSize * 1.05) {
+      if (!shouldUpgradeLibraryCopy(stats.size, prevSize)) {
         logActivity('info', 'import', `Skipped duplicate copy of "${details.title}" (kept existing library file)`, {
           movieId: existingByTmdb.id,
           tmdbId: details.id,
@@ -218,6 +241,18 @@ export async function importMovieFromFile(
         };
       }
       // Otherwise fall through and upgrade existingByTmdb to the higher-quality (larger) copy!
+      if (
+        moveSource &&
+        path.normalize(existingByTmdb.file_path).toLowerCase() !==
+          path.normalize(finalPath).toLowerCase() &&
+        existsSync(existingByTmdb.file_path)
+      ) {
+        try {
+          unlinkSync(existingByTmdb.file_path);
+        } catch {
+          /* old path may be locked — DB will point at the new file anyway */
+        }
+      }
     }
   }
 
