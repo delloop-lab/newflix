@@ -202,22 +202,87 @@ function renderOverview(data) {
     el('recent-movies').innerHTML = data.recentMovies.map((movie) => renderPosterCard(movie)).join('');
   }
 
-  if (!data.recentActivity.length) {
-    el('recent-activity').innerHTML = '<div class="empty">No activity yet.</div>';
-  } else {
-    el('recent-activity').innerHTML = data.recentActivity
-      .map(
-        (item) => `
-        <div class="row">
-          <div>
-            <strong>${escapeHtml(item.category)}</strong> — ${escapeHtml(item.message)}
-            <div class="meta">${escapeHtml(item.created_at)}</div>
-          </div>
-          ${badge(item.level, item.level === 'error' ? 'danger' : item.level === 'warn' ? 'warn' : 'ok')}
-        </div>`,
-      )
-      .join('');
+  renderActivityAccordion(data.recentActivity || []);
+}
+
+const expandedActivityCategories = new Set();
+let activityAccordionBootstrapped = false;
+
+function activityLevelRank(level) {
+  if (level === 'error') return 3;
+  if (level === 'warn') return 2;
+  return 1;
+}
+
+function renderActivityAccordion(items) {
+  const host = el('recent-activity');
+  if (!host) return;
+  if (!items.length) {
+    host.innerHTML = '<div class="empty">No activity yet.</div>';
+    return;
   }
+
+  const groups = new Map();
+  for (const item of items) {
+    const key = String(item.category || 'general');
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(item);
+  }
+
+  if (!activityAccordionBootstrapped) {
+    for (const [category, rows] of groups) {
+      if (rows.some((row) => row.level === 'error' || row.level === 'warn')) {
+        expandedActivityCategories.add(category);
+      }
+    }
+    if (!expandedActivityCategories.size) {
+      expandedActivityCategories.add([...groups.keys()][0]);
+    }
+    activityAccordionBootstrapped = true;
+  }
+
+  host.innerHTML = [...groups.entries()]
+    .map(([category, rows]) => {
+      const worst = rows.reduce(
+        (best, row) => (activityLevelRank(row.level) > activityLevelRank(best) ? row.level : best),
+        'info',
+      );
+      const isOpen = expandedActivityCategories.has(category);
+      const tone = worst === 'error' ? 'danger' : worst === 'warn' ? 'warn' : 'ok';
+      return `
+        <details class="activity-accordion" data-activity-category="${escapeHtml(category)}"${isOpen ? ' open' : ''}>
+          <summary class="activity-accordion-summary">
+            <span class="activity-accordion-chevron">▸</span>
+            <span class="activity-accordion-title">${escapeHtml(category)}</span>
+            <span class="activity-accordion-count">${rows.length}</span>
+            ${badge(worst, tone)}
+          </summary>
+          <div class="activity-accordion-body list">
+            ${rows
+              .map(
+                (item) => `
+              <div class="row">
+                <div>
+                  <strong>${escapeHtml(item.message)}</strong>
+                  <div class="meta">${escapeHtml(item.created_at)}</div>
+                </div>
+                ${badge(item.level, item.level === 'error' ? 'danger' : item.level === 'warn' ? 'warn' : 'ok')}
+              </div>`,
+              )
+              .join('')}
+          </div>
+        </details>`;
+    })
+    .join('');
+
+  host.querySelectorAll('.activity-accordion').forEach((details) => {
+    details.addEventListener('toggle', () => {
+      const key = details.dataset.activityCategory;
+      if (!key) return;
+      if (details.open) expandedActivityCategories.add(key);
+      else expandedActivityCategories.delete(key);
+    });
+  });
 }
 
 const expandedLibraryKeys = new Set();
@@ -2172,6 +2237,7 @@ function openProfileAvatarModal(profile) {
 }
 
 function renderProfilesAdmin(profilesData) {
+  if (!profilesData) return;
   const listMount = el('profiles-list');
   const swatchMount = el('profile-color-swatches');
   if (!listMount) return;
@@ -2491,67 +2557,130 @@ function renderScreensaverSettings(screensaver) {
     .join('');
 }
 
-async function refresh() {
-  const weatherVerAtStart = weatherRegionsSaveVersion;
-  const [
-    overviewResponse,
-    downloadsResponse,
-    pathsResponse,
-    firetvResponse,
-    envResponse,
-    profilesResponse,
-    healthResponse,
-    weatherRegionsResponse,
-    screensaverResponse,
-  ] = await Promise.all([
-    fetch('/api/overview'),
-    fetch('/api/tv/downloads'),
-    fetch('/api/paths'),
-    fetch('/api/firetv'),
-    fetch('/api/settings/env'),
-    fetch('/api/profiles'),
-    fetch('/api/library/health'),
-    fetch('/api/settings/weather-regions', { cache: 'no-store' }),
-    fetch('/api/settings/screensaver', { cache: 'no-store' }),
-  ]);
-  if (!overviewResponse.ok) {
-    throw new Error(`Overview request failed (${overviewResponse.status})`);
-  }
-  const data = await overviewResponse.json();
-  let activeDownloads = [];
-  if (downloadsResponse.ok) {
-    const downloads = await downloadsResponse.json();
-    activeDownloads = downloads.items || [];
-  }
-  const pathsConfig = pathsResponse.ok ? await pathsResponse.json() : null;
-  const firetv = firetvResponse.ok ? await firetvResponse.json() : null;
-  const envSettings = envResponse.ok ? await envResponse.json() : null;
-  const profiles = profilesResponse.ok ? await profilesResponse.json() : null;
-  const weatherRegions =
-    weatherRegionsResponse.ok && weatherRegionsSaveVersion === weatherVerAtStart
-      ? await weatherRegionsResponse.json()
-      : null;
-  const screensaver = screensaverResponse.ok ? await screensaverResponse.json() : null;
-  const healthPayload = healthResponse.ok ? await healthResponse.json() : null;
-  const healthReport = healthPayload?.report ?? latestHealthReport;
-  const healthProgress = healthPayload?.progress ?? null;
-  if (healthReport) latestHealthReport = healthReport;
-  renderAll({
-    ...data,
-    activeDownloads,
-    pathsConfig,
-    firetv,
-    envSettings,
-    profiles,
-    weatherRegions,
-    screensaver,
-    healthReport,
-  });
-  if (healthProgress) {
-    renderHealthProgress(healthProgress);
-    if (healthProgress.running && !healthPollTimer) {
-      healthPollTimer = setInterval(pollMediaHealth, 1200);
+let refreshInFlight = null;
+let settingsCache = {
+  pathsConfig: null,
+  firetv: null,
+  envSettings: null,
+  profiles: null,
+  weatherRegions: null,
+  screensaver: null,
+};
+
+/**
+ * full=true (startup / manual Refresh): load settings + live data.
+ * full=false (background poll): only overview + downloads — keeps Admin snappy.
+ */
+async function refresh(options = {}) {
+  const full = options.full !== false;
+  if (refreshInFlight) return refreshInFlight;
+
+  refreshInFlight = (async () => {
+    const weatherVerAtStart = weatherRegionsSaveVersion;
+    const requests = [
+      fetch('/api/overview'),
+      fetch('/api/tv/downloads'),
+    ];
+    if (full) {
+      requests.push(
+        fetch('/api/paths'),
+        fetch('/api/firetv'),
+        fetch('/api/settings/env'),
+        fetch('/api/profiles'),
+        fetch('/api/library/health'),
+        fetch('/api/settings/weather-regions', { cache: 'no-store' }),
+        fetch('/api/settings/screensaver', { cache: 'no-store' }),
+      );
+    } else if (healthPollTimer || latestHealthReport) {
+      // Cheap progress peek only while a health scan is relevant.
+      requests.push(fetch('/api/library/health'));
     }
+
+    const responses = await Promise.all(requests);
+    const overviewResponse = responses[0];
+    const downloadsResponse = responses[1];
+    if (!overviewResponse.ok) {
+      throw new Error(`Overview request failed (${overviewResponse.status})`);
+    }
+    const data = await overviewResponse.json();
+    let activeDownloads = [];
+    if (downloadsResponse.ok) {
+      const downloads = await downloadsResponse.json();
+      activeDownloads = downloads.items || [];
+    }
+
+    if (full) {
+      const [
+        ,
+        ,
+        pathsResponse,
+        firetvResponse,
+        envResponse,
+        profilesResponse,
+        healthResponse,
+        weatherRegionsResponse,
+        screensaverResponse,
+      ] = responses;
+      if (pathsResponse?.ok) settingsCache.pathsConfig = await pathsResponse.json();
+      if (firetvResponse?.ok) settingsCache.firetv = await firetvResponse.json();
+      if (envResponse?.ok) settingsCache.envSettings = await envResponse.json();
+      if (profilesResponse?.ok) settingsCache.profiles = await profilesResponse.json();
+      if (weatherRegionsResponse?.ok && weatherRegionsSaveVersion === weatherVerAtStart) {
+        settingsCache.weatherRegions = await weatherRegionsResponse.json();
+      }
+      if (screensaverResponse?.ok) settingsCache.screensaver = await screensaverResponse.json();
+      const healthPayload = healthResponse?.ok ? await healthResponse.json() : null;
+      const healthReport = healthPayload?.report ?? latestHealthReport;
+      const healthProgress = healthPayload?.progress ?? null;
+      if (healthReport) latestHealthReport = healthReport;
+      renderAll({
+        ...data,
+        activeDownloads,
+        pathsConfig: settingsCache.pathsConfig,
+        firetv: settingsCache.firetv,
+        envSettings: settingsCache.envSettings,
+        profiles: settingsCache.profiles,
+        weatherRegions: settingsCache.weatherRegions,
+        screensaver: settingsCache.screensaver,
+        healthReport,
+      });
+      if (healthProgress) {
+        renderHealthProgress(healthProgress);
+        if (healthProgress.running && !healthPollTimer) {
+          healthPollTimer = setInterval(pollMediaHealth, 1200);
+        }
+      }
+    } else {
+      let healthProgress = null;
+      if (responses[2]?.ok) {
+        const healthPayload = await responses[2].json();
+        if (healthPayload?.report) latestHealthReport = healthPayload.report;
+        healthProgress = healthPayload?.progress ?? null;
+        if (healthProgress) renderHealthProgress(healthProgress);
+      }
+      // Do not re-push cached settings on light polls — re-rendering would
+      // reset in-progress Settings form controls (radios, dirty weather picks).
+      renderAll({
+        ...data,
+        activeDownloads,
+        pathsConfig: null,
+        firetv: null,
+        envSettings: null,
+        profiles: null,
+        weatherRegions: null,
+        screensaver: null,
+        healthReport: latestHealthReport,
+      });
+      if (healthProgress?.running && !healthPollTimer) {
+        healthPollTimer = setInterval(pollMediaHealth, 1200);
+      }
+    }
+  })();
+
+  try {
+    await refreshInFlight;
+  } finally {
+    refreshInFlight = null;
   }
 }
 
@@ -2561,7 +2690,7 @@ document.querySelectorAll('.nav-item').forEach((button) => {
 
 el('refresh-btn').addEventListener('click', () => {
   void fetch('/api/downloads/refresh', { method: 'POST' }).catch(() => {});
-  refresh().catch((error) => {
+  refresh({ full: true }).catch((error) => {
     alert(error.message);
   });
 });
@@ -3198,22 +3327,23 @@ async function fetchEnglishSubtitles() {
   }
 }
 
-refresh().catch((error) => {
+refresh({ full: true }).catch((error) => {
   el('stat-grid').innerHTML = `<div class="empty">Could not load dashboard: ${escapeHtml(error.message)}</div>`;
 });
 
 void checkForUpdates(true);
 
+// Light poll only — settings/env/weather/screensaver stay cached until manual Refresh.
 setInterval(() => {
   if (document.hidden) return;
-  refresh().catch(() => {
+  refresh({ full: false }).catch(() => {
     /* keep last good view if refresh fails briefly */
   });
-}, 8000);
+}, 15_000);
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
-  refresh().catch(() => {});
+  refresh({ full: false }).catch(() => {});
 });
 
 // ── torlnk Headless Search & Never-Seed Download Panel ─────────────────────

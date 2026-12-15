@@ -372,6 +372,8 @@ export async function rematchMovie(
       poster_path = COALESCE(?, poster_path),
       backdrop_path = COALESCE(?, backdrop_path),
       tmdb_id = ?,
+      collection_id = ?,
+      collection_name = ?,
       identified = 1,
       notes = 'Matched manually via Admin TMDB search',
       date_modified = datetime('now')
@@ -387,6 +389,8 @@ export async function rematchMovie(
     localPoster,
     localBackdrop,
     details.id,
+    details.belongs_to_collection?.id ?? 0,
+    details.belongs_to_collection?.name ?? null,
     id,
   );
 

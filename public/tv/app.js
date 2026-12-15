@@ -3316,19 +3316,24 @@ const RATING_OPTIONS = [
 
 function ratingThumbSvg(tier) {
   if (tier === 'okay') {
-    // Clean outline single thumb-up ("It's Okay")
-    return `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M7 10v10H4a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3zm0 0 3.2-6.1A1.6 1.6 0 0 1 13.1 5l-.8 4.2h6.4a2 2 0 0 1 1.95 2.45l-1.4 6A2.2 2.2 0 0 1 17.1 20H7"/></svg>`;
+    // Neutral face
+    return `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="10" r="1.1" fill="currentColor"/><circle cx="15" cy="10" r="1.1" fill="currentColor"/><path d="M8.5 15.2h7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`;
   }
   if (tier === 'good') {
-    // Solid filled thumb-up ("Good")
-    return `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M2 21h4V9H2v12zm20-11c0-1.1-.9-2-2-2h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L13.17 1 6.59 7.59C6.22 7.95 6 8.45 6 9v10c0 1.1.9 2 2 2h9c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2z"/></svg>`;
+    // Slight smile
+    return `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="10" r="1.1" fill="currentColor"/><circle cx="15" cy="10" r="1.1" fill="currentColor"/><path d="M8.6 14.2c1.1 1.4 2.6 2.1 3.4 2.1s2.3-.7 3.4-2.1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`;
   }
-  // Netflix-style double thumbs-up ("Great")
-  return `<svg viewBox="0 0 28 24" aria-hidden="true"><path fill="currentColor" opacity="0.62" d="M2 20h3V10H2v10zm13.4-9.8h-4.6l.7-3.4.02-.25c0-.3-.12-.58-.33-.78L10.4 5 5.6 9.8c-.27.27-.43.63-.43 1.04V18c0 .83.67 1.5 1.5 1.5h6.5c.62 0 1.15-.37 1.37-.9l2.22-5.2c.07-.17.1-.35.1-.55v-1.15c0-.83-.67-1.5-1.46-1.5z"/><path fill="currentColor" d="M10.5 21h3.2V10.5h-3.2V21zm15.2-10.3c0-.9-.73-1.65-1.65-1.65h-5.2l.78-3.77.03-.27c0-.34-.14-.65-.36-.88L18.42 3 13 8.42c-.3.3-.5.72-.5 1.18v8.25c0 .9.74 1.65 1.65 1.65h7.42c.68 0 1.27-.42 1.52-1.01l2.5-5.82c.07-.18.11-.38.11-.6v-1.37z"/></svg>`;
+  // Big smile / great
+  return `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="10" r="1.15" fill="currentColor"/><circle cx="15" cy="10" r="1.15" fill="currentColor"/><path d="M8.2 13.4c1.3 2.4 3 3.5 3.8 3.5s2.5-1.1 3.8-3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M12 3.2l.7 1.5 1.6.2-1.2 1.1.3 1.6L12 6.8l-1.4.8.3-1.6-1.2-1.1 1.6-.2z" fill="currentColor"/></svg>`;
 }
 
 async function saveUserRating(kind, id, rating) {
-  const endpoint = kind === 'series' ? `/api/tv/series/${id}/rating` : `/api/tv/movies/${id}/rating`;
+  const endpoint =
+    kind === 'series'
+      ? `/api/tv/series/${id}/rating`
+      : kind === 'episode'
+        ? `/api/tv/episodes/${id}/rating`
+        : `/api/tv/movies/${id}/rating`;
   const res = await fetch(endpoint, {
     method: 'POST',
     headers: tvHeaders({ 'Content-Type': 'application/json' }),
@@ -3362,7 +3367,8 @@ function renderDetailRatingStrip(kind, id, currentRating = null) {
 
 function bindRatingContainer(container, { onSaved } = {}) {
   if (!container) return;
-  const kind = container.dataset.ratingKind === 'series' ? 'series' : 'movie';
+  const rawKind = String(container.dataset.ratingKind || 'movie');
+  const kind = rawKind === 'series' || rawKind === 'episode' ? rawKind : 'movie';
   const id = Number(container.dataset.ratingId);
   if (!id) return;
 
@@ -3699,11 +3705,12 @@ function playEpisode(episode, seriesTitle, { fromStart = false, series = null, n
     episodeId: episode.id,
     seriesId: resolvedSeriesId,
     seriesTitle: resolvedSeriesTitle,
-    mediaTitle: resolvedSeriesTitle,
+    mediaTitle: episode.title || resolvedSeriesTitle,
     episodeLabel: `${code}${episode.title ? ` · ${episode.title}` : ''}`,
-    ratingKind: resolvedSeriesId ? 'series' : null,
-    ratingId: resolvedSeriesId,
-    userRating: series?.userRating ?? episode.userRating ?? null,
+    ratingKind: 'episode',
+    ratingId: episode.id,
+    // Never preselect — each episode is rated independently.
+    userRating: null,
     backdropUrl: series?.backdropUrl || episode.backdropUrl || series?.posterUrl || episode.posterUrl || null,
     nextEpisode: resolvedNext
       ? {
@@ -4041,6 +4048,15 @@ function showPlayerError(message) {
 let activePlaybackContext = null;
 let endCountdownTimer = null;
 let pendingNativePlayback = null;
+/** True once the end card has been shown for the current playback session. */
+let endOverlayShownForPlayback = false;
+/** True after the viewer cancels autoplay — episode may finish with ratings only. */
+let endAutoplayCancelled = false;
+
+/** Show the TV end card this many seconds before the episode finishes. */
+const END_CARD_LEAD_SECONDS = 20;
+/** Autoplay countdown length when a next episode/movie is available. */
+const END_AUTOPLAY_SECONDS = 20;
 
 function isPlayerEndOverlayOpen() {
   return Boolean(playerEndOverlay && !playerEndOverlay.classList.contains('hidden'));
@@ -4061,81 +4077,126 @@ function hidePlayerEndOverlay() {
   playerEndOverlay.innerHTML = '';
 }
 
-function showPlayerEndOverlay(ctx, { standalone = false } = {}) {
+function buildUpNextCountdownBar() {
+  return `<div class="player-end-countdown-track" aria-hidden="true">
+            <div id="player-end-countdown-fill" class="player-end-countdown-fill" style="transform:scaleX(1)"></div>
+          </div>`;
+}
+
+function endCardRateTitle(ctx) {
+  if (ctx?.episodeLabel) return ctx.episodeLabel;
+  return ctx?.mediaTitle || ctx?.title || 'this video';
+}
+
+function endCardKindLabel(ctx) {
+  if (ctx?.ratingKind === 'episode') return 'episode';
+  if (ctx?.ratingKind === 'series') return 'TV show';
+  return 'movie';
+}
+
+function buildEndCardRatingPills(ctx) {
+  if (!ctx?.ratingKind || !ctx?.ratingId) return '';
+  const kindLabel = endCardKindLabel(ctx);
+  // Never preselect a rating on the end card.
+  return `<div class="player-end-ratings" data-rating-kind="${escapeHtml(ctx.ratingKind)}" data-rating-id="${ctx.ratingId}" data-current-rating="" role="group" aria-label="Rate this ${kindLabel}">
+            ${RATING_OPTIONS.map(
+              (opt) => `
+              <button
+                type="button"
+                class="end-rate-pill end-rate-pill--${opt.value}"
+                data-rate-value="${opt.value}"
+                aria-pressed="false"
+                tabindex="0"
+              >
+                <span class="end-rate-icon">${ratingThumbSvg(opt.value)}</span>
+                <span class="end-rate-label">${escapeHtml(opt.label)}</span>
+              </button>`,
+            ).join('')}
+          </div>`;
+}
+
+function transitionEndOverlayToRatingsOnly(ctx) {
+  if (!playerEndOverlay || !isPlayerEndOverlayOpen()) return;
+  clearEndCountdown();
+  endAutoplayCancelled = true;
+  const card = playerEndOverlay.querySelector('.player-end-card');
+  if (!card) {
+    showPlayerEndOverlay(ctx || activePlaybackContext, { ratingsOnly: true });
+    return;
+  }
+  card.classList.add('is-ratings-only');
+  const kicker = card.querySelector('.player-end-kicker');
+  if (kicker) {
+    kicker.textContent = ctx?.episodeLabel
+      ? `Finished · ${ctx.episodeLabel}`
+      : 'Finished Watching';
+  }
+  card.querySelector('.player-end-upnext')?.remove();
+  const cancelBtn = document.getElementById('player-end-cancel-next');
+  cancelBtn?.remove();
+  const focusEl =
+    card.querySelector('.end-rate-pill') || document.getElementById('player-end-replay');
+  focusEl?.focus({ preventScroll: true });
+}
+
+function showPlayerEndOverlay(
+  ctx,
+  { standalone = false, early = false, autoplaySeconds = END_AUTOPLAY_SECONDS, ratingsOnly = false } = {},
+) {
   if (!playerEndOverlay || !ctx) return;
   clearEndCountdown();
+  endOverlayShownForPlayback = true;
+  if (ratingsOnly) endAutoplayCancelled = true;
 
-  const title = ctx.mediaTitle || ctx.title || 'this video';
-  const kindLabel = ctx.ratingKind === 'series' ? 'TV show' : 'movie';
-  const nextEp = ctx.nextEpisode || null;
-  const nextCol = !nextEp ? ctx.nextInCollection || null : null;
+  const rateTitle = endCardRateTitle(ctx);
+  const nextEp = !ratingsOnly ? ctx.nextEpisode || null : null;
+  const nextCol = !ratingsOnly && !nextEp ? ctx.nextInCollection || null : null;
   const nextCode = nextEp ? episodeCode(nextEp) : '';
   const hasAutoNext = Boolean(nextEp);
-  let secondsLeft = 10;
+  const hasMovieAutoNext = Boolean(nextCol);
+  const showUpNext = (hasAutoNext || hasMovieAutoNext) && !ratingsOnly;
+  const autoplayTotal = Math.max(1, Math.round(Number(autoplaySeconds) || END_AUTOPLAY_SECONDS));
+  let secondsLeft = autoplayTotal;
+  const kicker = ctx.episodeLabel
+    ? `${early && !ratingsOnly ? 'Ending soon' : 'Finished'} · ${escapeHtml(ctx.episodeLabel)}`
+    : early && !ratingsOnly
+      ? 'Ending soon'
+      : 'Finished Watching';
 
   if (standalone && playerShell) {
     // Fire TV return after native ExoPlayer finishes: show the end-of-video card over a blurred backdrop
     playerShell.classList.remove('hidden');
     playerShell.setAttribute('aria-hidden', 'false');
-    playerTitle.textContent = ctx.title || title;
+    playerTitle.textContent = ctx.title || rateTitle;
   }
 
   playerEndOverlay.innerHTML = `
-    <div class="player-end-backdrop"${ctx.backdropUrl ? ` style="background-image:url('${escapeHtml(ctx.backdropUrl)}')"` : ''}></div>
-    <div class="player-end-card">
-      <div class="player-end-head">
-        <span class="player-end-kicker">${ctx.episodeLabel ? `Finished · ${escapeHtml(ctx.episodeLabel)}` : 'Finished Watching'}</span>
-        <h2 class="player-end-title">How did you rate ${escapeHtml(title)}?</h2>
-        <p class="player-end-sub" id="player-end-rating-status">${
-          ctx.userRating
-            ? `Your rating: ${escapeHtml(RATING_OPTIONS.find((o) => o.value === ctx.userRating)?.label || ctx.userRating)}`
-            : `Tap a rating for this ${kindLabel} — saved for ${escapeHtml(activeProfile?.name || 'your profile')}.`
-        }</p>
-      </div>
-
+    <div class="player-end-card${ratingsOnly || !showUpNext ? ' is-ratings-only' : ''}">
       ${
-        ctx.ratingKind && ctx.ratingId
-          ? `<div class="player-end-ratings" data-rating-kind="${escapeHtml(ctx.ratingKind)}" data-rating-id="${ctx.ratingId}" data-current-rating="${escapeHtml(ctx.userRating || '')}" role="group" aria-label="Rate this ${kindLabel}">
-               ${RATING_OPTIONS.map(
-                 (opt) => `
-                 <button
-                   type="button"
-                   class="end-rate-btn end-rate-btn--${opt.value}${ctx.userRating === opt.value ? ' is-active' : ''}"
-                   data-rate-value="${opt.value}"
-                   aria-pressed="${ctx.userRating === opt.value ? 'true' : 'false'}"
-                   tabindex="0"
-                 >
-                   <span class="end-rate-icon">${ratingThumbSvg(opt.value)}</span>
-                   <span class="end-rate-label">${escapeHtml(opt.label)}</span>
-                 </button>`,
-               ).join('')}
-             </div>`
-          : ''
-      }
-
-      ${
-        nextEp
-          ? `<div class="player-end-upnext">
-               <div class="player-end-upnext-copy">
-                 <span class="player-end-upnext-kicker" id="player-end-countdown">Playing next in ${secondsLeft}s…</span>
-                 <strong class="player-end-upnext-title">${escapeHtml(nextCode)}${nextEp.title ? ` · ${escapeHtml(nextEp.title)}` : ''}</strong>
-                 ${nextEp.overview ? `<p class="player-end-upnext-overview">${escapeHtml(nextEp.overview.slice(0, 140))}${nextEp.overview.length > 140 ? '…' : ''}</p>` : ''}
-               </div>
-               <div class="player-end-upnext-actions">
-                 <button id="player-end-play-next" class="btn btn-primary" type="button" tabindex="0">
-                   <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
-                   Play ${escapeHtml(nextCode)} Now
-                 </button>
-                 <button id="player-end-cancel-next" class="btn btn-secondary" type="button" tabindex="0">
-                   Cancel autoplay
-                 </button>
-               </div>
-             </div>`
-          : nextCol
+        showUpNext
+          ? nextEp
             ? `<div class="player-end-upnext">
                  <div class="player-end-upnext-copy">
-                   <span class="player-end-upnext-kicker" id="player-end-countdown">Playing next in ${secondsLeft}s…</span>
+                   <span class="player-end-upnext-kicker" id="player-end-countdown">Next episode in ${secondsLeft}s</span>
+                   <strong class="player-end-upnext-title">${escapeHtml(nextCode)}${nextEp.title ? ` · ${escapeHtml(nextEp.title)}` : ''}</strong>
+                   ${nextEp.overview ? `<p class="player-end-upnext-overview">${escapeHtml(nextEp.overview.slice(0, 140))}${nextEp.overview.length > 140 ? '…' : ''}</p>` : ''}
+                   ${buildUpNextCountdownBar()}
+                 </div>
+                 <div class="player-end-upnext-actions">
+                   <button id="player-end-play-next" class="btn btn-primary" type="button" tabindex="0">
+                     <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
+                     Play ${escapeHtml(nextCode)} Now
+                   </button>
+                   <button id="player-end-cancel-next" class="btn btn-secondary" type="button" tabindex="0">
+                     Cancel autoplay
+                   </button>
+                 </div>
+               </div>`
+            : `<div class="player-end-upnext">
+                 <div class="player-end-upnext-copy">
+                   <span class="player-end-upnext-kicker" id="player-end-countdown">Next movie in ${secondsLeft}s</span>
                    <strong class="player-end-upnext-title">${escapeHtml(displayTitle(nextCol.title))}${nextCol.year ? ` (${nextCol.year})` : ''}</strong>
+                   ${buildUpNextCountdownBar()}
                  </div>
                  <div class="player-end-upnext-actions">
                    <button id="player-end-play-next-movie" class="btn btn-primary" type="button" tabindex="0">
@@ -4147,8 +4208,14 @@ function showPlayerEndOverlay(ctx, { standalone = false } = {}) {
                    </button>
                  </div>
                </div>`
-            : ''
+          : ''
       }
+
+      <div class="player-end-head">
+        <span class="player-end-kicker">${kicker}</span>
+        <h2 class="player-end-title">How did you rate ${escapeHtml(rateTitle)}?</h2>
+        ${buildEndCardRatingPills(ctx)}
+      </div>
 
       <div class="player-end-footer">
         ${
@@ -4159,30 +4226,25 @@ function showPlayerEndOverlay(ctx, { standalone = false } = {}) {
                </button>`
             : ''
         }
-        <button id="player-end-done" class="btn btn-secondary" type="button" tabindex="0">Done</button>
       </div>
     </div>`;
 
   playerEndOverlay.classList.remove('hidden');
   playerEndOverlay.setAttribute('aria-hidden', 'false');
 
-  const statusEl = document.getElementById('player-end-rating-status');
   const countdownEl = document.getElementById('player-end-countdown');
-  const hasMovieAutoNext = Boolean(nextCol);
+  const countdownFill = document.getElementById('player-end-countdown-fill');
 
-  const stopAutoNext = (label = 'Autoplay cancelled') => {
-    clearEndCountdown();
-    if (countdownEl) countdownEl.textContent = label;
+  const setCountdownProgress = (left) => {
+    const ratio = Math.max(0, Math.min(1, left / autoplayTotal));
+    if (countdownFill) countdownFill.style.transform = `scaleX(${ratio})`;
   };
+  if (showUpNext) setCountdownProgress(secondsLeft);
 
   bindRatingContainer(playerEndOverlay.querySelector('.player-end-ratings'), {
     onSaved: (val) => {
       // Keep countdown running — rating should not cancel next episode.
       ctx.userRating = val;
-      if (statusEl) {
-        const label = RATING_OPTIONS.find((o) => o.value === val)?.label;
-        statusEl.textContent = label ? `Saved: ${label}` : 'Rating cleared.';
-      }
     },
   });
 
@@ -4190,7 +4252,7 @@ function showPlayerEndOverlay(ctx, { standalone = false } = {}) {
     clearEndCountdown();
     hidePlayerEndOverlay();
     if (!nextEp) return;
-    playEpisode(nextEp, ctx.seriesTitle || title, {
+    playEpisode(nextEp, ctx.seriesTitle || rateTitle, {
       fromStart: true,
       series: ctx.series || null,
     });
@@ -4206,42 +4268,78 @@ function showPlayerEndOverlay(ctx, { standalone = false } = {}) {
   document.getElementById('player-end-play-next-movie')?.addEventListener('click', launchNextMovie);
 
   document.getElementById('player-end-cancel-next')?.addEventListener('click', () => {
-    stopAutoNext('Autoplay cancelled — stay here');
-    document.getElementById('player-end-done')?.focus({ preventScroll: true });
+    // Stop autoplay only — keep the episode playing through to the end.
+    endAutoplayCancelled = true;
+    clearEndCountdown();
+    transitionEndOverlayToRatingsOnly(ctx);
   });
 
   document.getElementById('player-end-replay')?.addEventListener('click', () => {
     clearEndCountdown();
+    endOverlayShownForPlayback = false;
+    endAutoplayCancelled = false;
     hidePlayerEndOverlay();
-    player.currentTime = 0;
-    void player.play().catch(() => {});
+    if (liveStream) startLiveStreamAt(0);
+    else {
+      player.currentTime = 0;
+      void player.play().catch(() => {});
+    }
   });
 
-  document.getElementById('player-end-done')?.addEventListener('click', () => {
-    clearEndCountdown();
-    closePlayer();
-  });
-
-  if (hasAutoNext || hasMovieAutoNext) {
+  if (showUpNext) {
+    const startedAt = Date.now();
     endCountdownTimer = window.setInterval(() => {
-      secondsLeft -= 1;
+      const elapsed = (Date.now() - startedAt) / 1000;
+      secondsLeft = Math.max(0, autoplayTotal - elapsed);
+      const whole = Math.ceil(secondsLeft);
       if (countdownEl) {
-        countdownEl.textContent = `Playing next in ${Math.max(0, secondsLeft)}s…`;
+        countdownEl.textContent = hasAutoNext
+          ? `Next episode in ${whole}s`
+          : `Next movie in ${whole}s`;
       }
+      setCountdownProgress(secondsLeft);
       if (secondsLeft <= 0) {
         if (hasAutoNext) launchNextEpisode();
         else launchNextMovie();
       }
-    }, 1000);
+    }, 100);
   }
 
-  // Default focus: Play Next (Yes) so remote OK starts next; Cancel is one move away.
   const initialFocus =
     document.getElementById('player-end-play-next') ||
     document.getElementById('player-end-play-next-movie') ||
-    playerEndOverlay.querySelector('.end-rate-btn--good') ||
-    document.getElementById('player-end-done');
+    playerEndOverlay.querySelector('.end-rate-pill') ||
+    document.getElementById('player-end-replay');
   initialFocus?.focus({ preventScroll: true });
+}
+
+/** Show the end card 20s before a TV episode finishes when a next episode exists. */
+function maybeShowEarlyEndOverlay() {
+  const ctx = activePlaybackContext;
+  if (!ctx?.nextEpisode || !ctx.episodeId) return;
+  if (endOverlayShownForPlayback || isPlayerEndOverlayOpen() || endAutoplayCancelled) return;
+  if (playerShell?.classList.contains('hidden')) return;
+  const dur = playerDuration();
+  const pos = playerPosition();
+  if (!(dur > END_CARD_LEAD_SECONDS) || !(pos >= 0)) return;
+  const remaining = dur - pos;
+  if (remaining > END_CARD_LEAD_SECONDS || remaining < 0) return;
+  const autoplaySeconds = Math.min(END_AUTOPLAY_SECONDS, Math.max(1, Math.ceil(remaining)));
+  showPlayerEndOverlay(ctx, { early: true, autoplaySeconds });
+}
+
+/** If the viewer seeks back out of the end window, dismiss the early card so it can reappear. */
+function maybeDismissEarlyEndOverlayAfterSeek() {
+  if (!endOverlayShownForPlayback || !isPlayerEndOverlayOpen()) return;
+  if (!activePlaybackContext?.nextEpisode) return;
+  if (endAutoplayCancelled || !endCountdownTimer) return;
+  const dur = playerDuration();
+  const pos = playerPosition();
+  if (!(dur > 0)) return;
+  if (dur - pos > END_CARD_LEAD_SECONDS + 2) {
+    hidePlayerEndOverlay();
+    endOverlayShownForPlayback = false;
+  }
 }
 
 // Fire TV native ExoPlayer return hook: if the user finished watching a movie/episode
@@ -4259,10 +4357,10 @@ document.addEventListener('visibilitychange', () => {
           showPlayerEndOverlay(
             {
               ...ctx,
-              userRating: fresh.userRating ?? ctx.userRating,
+              userRating: null,
               nextInCollection: fresh.nextInCollection ?? ctx.nextInCollection,
             },
-            { standalone: true },
+            { standalone: true, ratingsOnly: !fresh.nextInCollection },
           );
         }
       } else if (ctx.episodeId) {
@@ -4271,10 +4369,12 @@ document.addEventListener('visibilitychange', () => {
           showPlayerEndOverlay(
             {
               ...ctx,
-              userRating: fresh.userRating ?? ctx.userRating,
+              ratingKind: 'episode',
+              ratingId: ctx.episodeId,
+              userRating: null,
               nextEpisode: fresh.nextEpisode ?? ctx.nextEpisode,
             },
-            { standalone: true },
+            { standalone: true, ratingsOnly: !fresh.nextEpisode },
           );
         }
       }
@@ -4310,10 +4410,14 @@ function syncPlayerSeeMore(options = {}) {
 function openPlayer(title, src, options = {}) {
   teardownHeroPreview();
   hidePlayerEndOverlay();
+  endOverlayShownForPlayback = false;
+  endAutoplayCancelled = false;
   activePlaybackContext = {
     title,
     src,
     ...options,
+    // End card never preselects a rating.
+    userRating: null,
   };
 
   // Fire TV native app: hand off to ExoPlayer so MKV plays reliably.
@@ -4417,9 +4521,21 @@ function openPlayer(title, src, options = {}) {
         }),
       });
     }
-    if (activePlaybackContext) {
-      showPlayerEndOverlay(activePlaybackContext);
+    if (!activePlaybackContext) return;
+    // Cancelled autoplay (or already on the card): stay on finished frame with ratings only.
+    if (isPlayerEndOverlayOpen()) {
+      if (endAutoplayCancelled || !endCountdownTimer) {
+        transitionEndOverlayToRatingsOnly(activePlaybackContext);
+      }
+      // else countdown still running — leave Up Next alone
+      return;
     }
+    const hasNext = Boolean(
+      activePlaybackContext.nextEpisode || activePlaybackContext.nextInCollection,
+    );
+    showPlayerEndOverlay(activePlaybackContext, {
+      ratingsOnly: endAutoplayCancelled || !hasNext,
+    });
   };
 
   if (progressUrl) {
@@ -4716,6 +4832,8 @@ player.addEventListener('timeupdate', () => {
     setPlayerLoading(false);
   }
   lastPlayerTimeSample = t;
+  maybeShowEarlyEndOverlay();
+  maybeDismissEarlyEndOverlayAfterSeek();
 });
 player.addEventListener('playing', () => {
   playerHasPaintedFrame = true;

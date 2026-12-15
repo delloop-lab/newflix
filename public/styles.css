@@ -474,6 +474,80 @@ main {
   word-break: break-all;
 }
 
+.activity-card-hint {
+  margin: -4px 0 12px;
+  font-size: 0.85rem;
+}
+
+.activity-accordion-list {
+  display: grid;
+  gap: 8px;
+}
+
+.activity-accordion {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(22, 30, 40, 0.72);
+  overflow: hidden;
+}
+
+.activity-accordion[open] {
+  border-color: rgba(255, 255, 255, 0.16);
+  background: rgba(22, 30, 40, 0.92);
+}
+
+.activity-accordion-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.activity-accordion-summary::-webkit-details-marker {
+  display: none;
+}
+
+.activity-accordion-chevron {
+  width: 14px;
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  transition: transform 0.15s ease, color 0.15s ease;
+}
+
+.activity-accordion[open] .activity-accordion-chevron {
+  transform: rotate(90deg);
+  color: var(--text);
+}
+
+.activity-accordion-title {
+  font-size: 0.9rem;
+  font-weight: 650;
+  text-transform: capitalize;
+  flex: 1;
+  min-width: 0;
+}
+
+.activity-accordion-count {
+  font-size: 0.75rem;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+
+.activity-accordion-body {
+  padding: 0 10px 10px;
+}
+
+.activity-accordion-body .row {
+  background: var(--bg-elevated);
+}
+
 .queue-toolbar {
   display: flex;
   flex-wrap: wrap;

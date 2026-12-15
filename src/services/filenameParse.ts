@@ -112,11 +112,24 @@ function parseRawName(raw: string): { title: string; year: number | null } {
     titlePart = raw.slice(0, yearMatch.index);
   }
 
+  // Keep common abbreviation periods (Dr. No, Mr. Smith) so TMDB can match them.
+  // Tokens must avoid `.` / `_` because those are normalized to spaces next.
+  const abbrevSlots: string[] = [];
+  titlePart = titlePart.replace(/\b(Dr|Mr|Mrs|Ms|St|Jr|Sr)\./gi, (match) => {
+    const token = `§ABBREV${abbrevSlots.length}§`;
+    abbrevSlots.push(match);
+    return token;
+  });
+
   titlePart = titlePart
     .replace(/[._]+/g, ' ')
     .replace(/[\[\](){}]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+
+  for (let i = 0; i < abbrevSlots.length; i += 1) {
+    titlePart = titlePart.replace(`§ABBREV${i}§`, abbrevSlots[i]);
+  }
 
   const words = titlePart
     .split(' ')
