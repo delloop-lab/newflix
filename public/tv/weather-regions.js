@@ -1,6 +1,6 @@
 /**
  * PicSee Weather — static fallback catalog.
- * Admin → Settings → Live Weather maps controls which regions the TV shows.
+ * Admin → Settings → Weather maps controls which regions the TV shows.
  * At runtime weather.js loads /api/tv/weather-config and replaces this list.
  *
  * Each city: { id, name, lat, lon, anchor? }

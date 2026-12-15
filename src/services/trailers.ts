@@ -16,6 +16,8 @@ export type LatestTrailerItem = {
   id: string;
   mediaType: 'movie' | 'series';
   tmdbId: number;
+  /** Local catalogue id when this TMDB title is already in the library. */
+  libraryId?: number | null;
   title: string;
   year: number | null;
   releaseDate: string | null;
@@ -350,6 +352,24 @@ async function fetchLatestTrailersFromTmdb(limit: number, bucket: number): Promi
     .slice(0, limit);
 }
 
+/** Attach live library ids at serve time so cached TMDB payloads stay stable. */
+function attachLibraryIds(items: LatestTrailerItem[]): LatestTrailerItem[] {
+  try {
+    const db = getDb();
+    const movieStmt = db.prepare('SELECT id FROM movies WHERE tmdb_id = ? LIMIT 1');
+    const seriesStmt = db.prepare('SELECT id FROM series WHERE tmdb_id = ? LIMIT 1');
+    return items.map((item) => {
+      const row =
+        item.mediaType === 'series'
+          ? (seriesStmt.get(item.tmdbId) as { id: number } | undefined)
+          : (movieStmt.get(item.tmdbId) as { id: number } | undefined);
+      return { ...item, libraryId: row?.id ?? null };
+    });
+  } catch {
+    return items.map((item) => ({ ...item, libraryId: item.libraryId ?? null }));
+  }
+}
+
 export async function getLatestTrailers(limit = LATEST_MAX_TRAILERS): Promise<LatestTrailerItem[]> {
   const cappedLimit = Math.min(Math.max(1, limit), LATEST_MAX_TRAILERS);
   const now = Date.now();
@@ -361,7 +381,7 @@ export async function getLatestTrailers(limit = LATEST_MAX_TRAILERS): Promise<La
     now - memLatestCache.fetchedAt < LATEST_CACHE_TTL_MS &&
     memLatestCache.items.length
   ) {
-    return memLatestCache.items.slice(0, cappedLimit);
+    return attachLibraryIds(memLatestCache.items.slice(0, cappedLimit));
   }
 
   const persisted = readPersistedLatest();
@@ -372,7 +392,7 @@ export async function getLatestTrailers(limit = LATEST_MAX_TRAILERS): Promise<La
     persisted.items.length
   ) {
     memLatestCache = persisted;
-    return persisted.items.slice(0, cappedLimit);
+    return attachLibraryIds(persisted.items.slice(0, cappedLimit));
   }
 
   if (!latestInFlight) {
@@ -397,5 +417,5 @@ export async function getLatestTrailers(limit = LATEST_MAX_TRAILERS): Promise<La
   }
 
   const items = await latestInFlight;
-  return items.slice(0, cappedLimit);
+  return attachLibraryIds(items.slice(0, cappedLimit));
 }

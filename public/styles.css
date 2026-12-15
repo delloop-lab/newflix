@@ -1245,7 +1245,7 @@ select:focus {
   height: 18px;
 }
 
-/* Compact horizontal wrapping layout for Live Weather region toggles */
+/* Compact horizontal wrapping layout for Weather region toggles */
 .weather-home-toolbar {
   display: flex;
   align-items: center;

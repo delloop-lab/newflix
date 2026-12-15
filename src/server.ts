@@ -514,7 +514,7 @@ async function main(): Promise<void> {
       } else if (request.body && 'homeCity' in request.body) {
         homeCity = setWeatherHomeCity(request.body.homeCity ?? null);
       }
-      logActivity('info', 'settings', `Updated Live Weather maps: ${enabledIds.join(', ')}`);
+      logActivity('info', 'settings', `Updated Weather maps: ${enabledIds.join(', ')}`);
       return {
         ok: true,
         available: listWeatherRegionOptions(),

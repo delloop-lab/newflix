@@ -403,3 +403,37 @@
   border-color: rgba(255, 255, 255, 0.32);
   box-shadow: none;
 }
+
+/* Hero actions: keep primary/default the same size as siblings (no focus/hover scale-up). */
+.hero-actions .btn,
+.hero-actions .btn-primary,
+.hero-actions .btn-secondary {
+  padding: 8px 14px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.2;
+  min-height: 0;
+  transform: none;
+}
+
+.hero-actions .btn svg,
+.hero-actions .btn-primary svg,
+.hero-actions .btn-secondary svg {
+  width: 12px;
+  height: 12px;
+}
+
+.hero-actions .btn:hover:not(:disabled),
+.hero-actions .btn:focus,
+.hero-actions .btn:focus-visible,
+.hero-actions .btn:active:not(:disabled),
+.hero-actions .btn-primary:hover:not(:disabled),
+.hero-actions .btn-primary:focus,
+.hero-actions .btn-primary:focus-visible,
+.hero-actions .btn-primary:active:not(:disabled),
+.hero-actions .btn-secondary:hover:not(:disabled),
+.hero-actions .btn-secondary:focus,
+.hero-actions .btn-secondary:focus-visible,
+.hero-actions .btn-secondary:active:not(:disabled) {
+  transform: none;
+}

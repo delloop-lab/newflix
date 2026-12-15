@@ -38,7 +38,7 @@ export type WeatherHomeCity = {
   admin1?: string;
 };
 
-/** Full catalog — Admin chooses which appear on the TV Live Weather screen. */
+/** Full catalog — Admin chooses which appear on the TV Weather screen. */
 export const WEATHER_REGION_CATALOG: WeatherRegion[] = [
   {
     id: 'local-area',

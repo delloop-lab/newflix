@@ -14,8 +14,8 @@
   const RADAR_CATALOG_TTL_MS = 5 * 60 * 1000;
   const RADAR_LAYER_TIMEOUT_MS = 4000;
 
-  const BADGE_W = 92;
-  const BADGE_H = 40;
+  const BADGE_W = 118;
+  const BADGE_H = 34;
 
   /** @type {Map<string, { at: number, cities: Array<Record<string, unknown>> }>} */
   const weatherCache = new Map();
@@ -39,22 +39,24 @@
   let radarGeneration = 0;
 
   let activeRegionId = 'europe';
-  let clockTimer = null;
+  let activeRegionLabel = 'Weather';
   let spotlightCityId = null;
   let lastFocus = null;
-  /** @type {{ left: number, top: number } | null} */
-  let spotlightDragPos = null;
-  let spotlightDragging = false;
 
   const shell = () => document.getElementById('weather-shell');
   const mapEl = () => document.getElementById('weather-map');
-  const regionPills = () => document.getElementById('weather-region-pills');
-  const clockEl = () => document.getElementById('weather-clock');
+  const regionMenu = () => document.getElementById('weather-region-menu');
+  const regionTrigger = () => document.getElementById('weather-region-trigger');
   const regionLabel = () => document.getElementById('weather-region-label');
-  const tickerEl = () => document.getElementById('weather-ticker');
-  const detailEl = () => document.getElementById('weather-detail');
+  const statusEl = () => document.getElementById('weather-status');
+  const heroEl = () => document.getElementById('weather-hero');
   const radarToggle = () => document.getElementById('weather-radar-toggle');
   const musicToggle = () => document.getElementById('weather-music-toggle');
+  const forecastDrawer = () => document.getElementById('weather-forecast-drawer');
+  const forecastBody = () => document.getElementById('weather-forecast-body');
+  const searchPanel = () => document.getElementById('weather-search-panel');
+  const searchInput = () => document.getElementById('weather-search-input');
+  const searchResults = () => document.getElementById('weather-search-results');
 
   const MUSIC_PREF_KEY = 'picsee.weatherMusic';
   const HOME_CITY_KEY = 'picsee.weatherHomeCity';
@@ -398,9 +400,9 @@
       /* fall through to IP */
     }
 
-    const response = await fetch('https://ipwho.is/');
+    const response = await withTimeout(fetch('https://ipwho.is/'), 5000, 'ip-timeout');
     if (!response.ok) throw new Error(`IP location failed (${response.status})`);
-    const data = await response.json();
+    const data = await withTimeout(response.json(), 4000, 'ip-json-timeout');
     if (!data?.success) throw new Error('IP location unavailable');
     const lat = Number(data.latitude);
     const lon = Number(data.longitude);
@@ -544,26 +546,13 @@
     }
   }
 
-  function formatClock(date = new Date()) {
-    return date.toLocaleString(undefined, {
-      weekday: 'short',
-      day: 'numeric',
-      month: 'short',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  }
-
-  function updateClock() {
-    const el = clockEl();
-    if (el) el.textContent = formatClock();
-    if (spotlightCityId) {
-      const city = activeCities.find((c) => c.id === spotlightCityId);
-      if (city) {
-        const timeEl = document.getElementById('wx-spotlight-local-time');
-        if (timeEl) timeEl.textContent = localTimeLabel(city.timezone);
-      }
-    }
+  function setStatus(message) {
+    const el = statusEl();
+    if (!el) return;
+    const text = String(message || '').trim();
+    el.textContent = text;
+    if (text) el.removeAttribute('hidden');
+    else el.setAttribute('hidden', '');
   }
 
   async function fetchRegionWeather(region) {
@@ -637,16 +626,21 @@
 
   function badgeHtml(city) {
     const icon = wmoIcon(city.weatherCode);
-    const band = tempBand(city.temperature);
     const temp = fmtTemp(city.temperature);
     return `
       <button class="wx-badge" type="button" data-city-id="${escapeAttr(city.id)}" tabindex="0" aria-label="${escapeAttr(city.name)} ${escapeAttr(temp)} ${escapeAttr(icon.label)}" title="${escapeAttr(city.name)} · ${escapeAttr(icon.label)}">
+        ${glyphHtml(icon)}
         <span class="wx-badge-name">${escapeHtml(String(city.name || ''))}</span>
-        <span class="wx-badge-row">
-          ${glyphHtml(icon)}
-          <span class="wx-badge-temp wx-temp-pill wx-band-${band}">${escapeHtml(temp)}</span>
-        </span>
+        <span class="wx-badge-temp">${escapeHtml(temp)}</span>
       </button>`;
+  }
+
+  function forecastBlurb(city, regionName) {
+    const icon = wmoIcon(city.weatherCode);
+    const area = String(regionName || activeRegionLabel || 'the region').trim();
+    const high = fmtTemp(city.high);
+    const low = fmtTemp(city.low);
+    return `${icon.label} conditions across ${area} with highs near ${high} and lows around ${low}.`;
   }
 
   function escapeHtml(value) {
@@ -661,15 +655,38 @@
     return escapeHtml(value).replace(/'/g, '&#39;');
   }
 
-  function renderRegionPills() {
-    const host = regionPills();
+  function closeRegionMenu() {
+    const menu = regionMenu();
+    const trigger = regionTrigger();
+    if (menu) menu.hidden = true;
+    if (trigger) trigger.setAttribute('aria-expanded', 'false');
+  }
+
+  function openRegionMenu() {
+    const menu = regionMenu();
+    const trigger = regionTrigger();
+    if (!menu || !trigger) return;
+    renderRegionMenu();
+    menu.hidden = false;
+    trigger.setAttribute('aria-expanded', 'true');
+  }
+
+  function renderRegionMenu() {
+    const host = regionMenu();
+    const label = regionLabel();
     if (!host) return;
+    const active = findRegion(activeRegionId);
+    // Keep the trigger short like Movies Genres — city belongs in the hero.
+    if (label) label.textContent = String(active?.label || 'Region');
+
     host.innerHTML = regions()
       .map(
         (region) => `
         <button
-          class="wx-region-pill${region.id === activeRegionId ? ' is-active' : ''}"
+          class="weather-region-option${region.id === activeRegionId ? ' is-active' : ''}"
           type="button"
+          role="menuitemradio"
+          aria-checked="${region.id === activeRegionId ? 'true' : 'false'}"
           data-region-id="${escapeAttr(region.id)}"
           tabindex="0"
         >${escapeHtml(region.label)}</button>`,
@@ -678,6 +695,7 @@
 
     host.querySelectorAll('[data-region-id]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        closeRegionMenu();
         void selectRegion(btn.getAttribute('data-region-id'));
       });
     });
@@ -686,17 +704,15 @@
   function syncRadarToggle() {
     const btn = radarToggle();
     if (!btn) return;
-    btn.textContent = radarEnabled ? 'Radar: ON' : 'Radar: OFF';
     btn.setAttribute('aria-pressed', radarEnabled ? 'true' : 'false');
-    btn.classList.toggle('is-on', radarEnabled);
+    btn.classList.toggle('is-active', radarEnabled);
   }
 
   function syncMusicToggle() {
     const btn = musicToggle();
     if (!btn) return;
-    btn.textContent = musicEnabled ? 'Music: ON' : 'Music: OFF';
     btn.setAttribute('aria-pressed', musicEnabled ? 'true' : 'false');
-    btn.classList.toggle('is-on', musicEnabled);
+    btn.classList.toggle('is-active', musicEnabled);
   }
 
   const MUSIC_CHORDS = [
@@ -1029,83 +1045,15 @@
     return activeCities.find((c) => c.id === id) || null;
   }
 
-  function placeSpotlightPanel(city) {
-    const el = detailEl();
-    if (!el) return;
-    const stage = el.parentElement;
-    if (!stage) return;
-
-    if (spotlightDragPos) {
-      el.classList.remove('is-right');
-      el.style.left = `${spotlightDragPos.left}px`;
-      el.style.right = 'auto';
-      el.style.top = `${spotlightDragPos.top}px`;
-      el.style.bottom = 'auto';
-      return;
-    }
-
-    el.style.left = '';
-    el.style.right = '';
-    el.style.top = '';
-    el.style.bottom = '';
-    el.classList.add('is-right');
-  }
-
-  function bindSpotlightDrag(el) {
-    const card = el.querySelector('.wx-detail-card');
-    if (!card || card.dataset.dragBound === '1') return;
-    card.dataset.dragBound = '1';
-    card.addEventListener('pointerdown', (event) => {
-      if (event.button != null && event.button !== 0) return;
-      const stage = el.parentElement;
-      if (!stage) return;
-      const start = el.getBoundingClientRect();
-      const stageBox = stage.getBoundingClientRect();
-      const offsetX = event.clientX - start.left;
-      const offsetY = event.clientY - start.top;
-      spotlightDragging = true;
-      el.classList.add('is-dragging');
-      try {
-        card.setPointerCapture(event.pointerId);
-      } catch {
-        /* ignore */
-      }
-
-      const onMove = (moveEvent) => {
-        const maxLeft = Math.max(8, stageBox.width - start.width - 8);
-        const maxTop = Math.max(8, stageBox.height - start.height - 8);
-        const left = Math.min(maxLeft, Math.max(8, moveEvent.clientX - stageBox.left - offsetX));
-        const top = Math.min(maxTop, Math.max(8, moveEvent.clientY - stageBox.top - offsetY));
-        spotlightDragPos = { left, top };
-        el.classList.remove('is-right');
-        el.style.left = `${left}px`;
-        el.style.right = 'auto';
-        el.style.top = `${top}px`;
-        el.style.bottom = 'auto';
-      };
-      const onUp = () => {
-        spotlightDragging = false;
-        el.classList.remove('is-dragging');
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-      };
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
-    });
-  }
-
   function renderSpotlight(city) {
-    const el = detailEl();
+    const el = heroEl();
     if (!el || !city) return;
 
     spotlightCityId = city.id;
     setBadgeSpotlight(city.id);
-    el.removeAttribute('hidden');
-    el.classList.add('is-visible');
-    placeSpotlightPanel(city);
+    setStatus('');
 
     const icon = wmoIcon(city.weatherCode);
-    const band = tempBand(city.temperature);
     const temp = fmtTemp(city.temperature);
     const feels = fmtTemp(city.feelsLike);
     const high = fmtTemp(city.high);
@@ -1115,58 +1063,121 @@
       : '--';
     const windDir = windCompass(city.windDirection);
     const humidity = fmtPct(city.humidity);
-    const rain = fmtPct(city.rainChance);
-    const localTime = localTimeLabel(city.timezone);
-
-    const forecastHtml = (Array.isArray(city.forecast) ? city.forecast : [])
-      .map((day) => {
-        const dayIcon = wmoIcon(day.weatherCode);
-        return `
-          <div class="wx-forecast-day">
-            <span class="wx-forecast-name">${escapeHtml(dayName(day.date))}</span>
-            <span class="wx-forecast-glyph">${glyphHtml(dayIcon, 'wx-ani-sm')}</span>
-            <span class="wx-forecast-temps">${escapeHtml(fmtTemp(day.high))}<span class="wx-forecast-low">/${escapeHtml(fmtTemp(day.low))}</span></span>
-          </div>`;
-      })
-      .join('');
+    const metaBits = [
+      icon.label,
+      `Feels ${feels}`,
+      `High ${high} / Low ${low}`,
+      `Wind ${windSpeed} ${windDir}`,
+      `Humidity ${humidity}`,
+    ].filter(Boolean);
+    const blurb = forecastBlurb(city, activeRegionLabel);
 
     el.innerHTML = `
-      <div class="wx-detail-card" role="status" aria-live="polite">
-        <div class="wx-detail-kicker">CITY SPOTLIGHT</div>
-        <div class="wx-detail-head">
-          <strong>${escapeHtml(String(city.name).toUpperCase())}</strong>
-          <span id="wx-spotlight-local-time" class="wx-detail-local">${escapeHtml(localTime)}</span>
-        </div>
-        <div class="wx-detail-temp-row">
-          <span class="wx-detail-glyph">${glyphHtml(icon, 'wx-ani-lg')}</span>
-          <span class="wx-detail-temp wx-temp-pill wx-band-${band}">${escapeHtml(temp)}</span>
-          <span class="wx-detail-cond">${escapeHtml(icon.label)}</span>
-        </div>
-        <div class="wx-detail-stats">
-          <span>Feels ${escapeHtml(feels)}</span>
-          <span>High ${escapeHtml(high)}</span>
-          <span>Low ${escapeHtml(low)}</span>
-          <span>Wind ${escapeHtml(windSpeed)} ${escapeHtml(windDir)}</span>
-          <span>Humidity ${escapeHtml(humidity)}</span>
-          <span>Rain ${escapeHtml(rain)}</span>
-        </div>
-        ${
-          forecastHtml
-            ? `<div class="wx-forecast-row" aria-label="Ten day forecast">${forecastHtml}</div>`
-            : ''
-        }
-      </div>`;
-    bindSpotlightDrag(el);
+      <h1 class="weather-hero-title">${escapeHtml(String(city.name))} ${escapeHtml(temp)}</h1>
+      <div class="weather-hero-meta">
+        <span class="hero-meta-badge hero-meta-badge--new">LIVE</span>
+        <span class="hero-meta-sep" aria-hidden="true">•</span>
+        <span class="hero-meta-text">${escapeHtml(metaBits.join(' • '))}</span>
+      </div>
+      <p class="weather-hero-overview">${escapeHtml(blurb)}</p>
+      <div class="weather-hero-actions hero-actions">
+        <button id="weather-hero-forecast" class="btn btn-secondary" type="button" tabindex="0">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
+          7-Day Forecast
+        </button>
+      </div>
+      <div id="weather-status" class="weather-status" hidden></div>`;
+
+    document.getElementById('weather-hero-forecast')?.addEventListener('click', () => {
+      openForecastDrawer(city);
+    });
   }
 
   function hideSpotlight() {
-    const el = detailEl();
-    if (!el) return;
-    el.classList.remove('is-visible');
-    el.setAttribute('hidden', '');
-    el.innerHTML = '';
+    const el = heroEl();
+    if (el) {
+      el.innerHTML = `<div id="weather-status" class="weather-status">Loading weather…</div>`;
+    }
     spotlightCityId = null;
     setBadgeSpotlight(null);
+  }
+
+  function openForecastDrawer(city) {
+    const drawer = forecastDrawer();
+    const body = forecastBody();
+    const title = document.getElementById('weather-forecast-title');
+    if (!drawer || !body || !city) return;
+    if (title) title.textContent = `${city.name} · 7-Day Forecast`;
+    const days = (Array.isArray(city.forecast) ? city.forecast : []).slice(0, 7);
+    body.innerHTML = days.length
+      ? days
+          .map((day, idx) => {
+            const dayIcon = wmoIcon(day.weatherCode);
+            return `
+              <div class="wx-forecast-day${idx === 0 ? ' is-today' : ''}">
+                <span class="wx-forecast-name">${escapeHtml(dayName(day.date))}</span>
+                <span class="wx-forecast-glyph">${glyphHtml(dayIcon, 'wx-ani-sm')}</span>
+                <span class="wx-forecast-temps">${escapeHtml(fmtTemp(day.high))}<span class="wx-forecast-low">/${escapeHtml(fmtTemp(day.low))}</span></span>
+              </div>`;
+          })
+          .join('')
+      : `<div class="empty">No forecast available for ${escapeHtml(city.name)}.</div>`;
+    drawer.classList.remove('hidden');
+    drawer.setAttribute('aria-hidden', 'false');
+    document.getElementById('weather-forecast-close')?.focus({ preventScroll: true });
+  }
+
+  function closeForecastDrawer() {
+    const drawer = forecastDrawer();
+    if (!drawer) return;
+    drawer.classList.add('hidden');
+    drawer.setAttribute('aria-hidden', 'true');
+  }
+
+  function openSearchPanel() {
+    const panel = searchPanel();
+    if (!panel) return;
+    panel.classList.remove('hidden');
+    panel.setAttribute('aria-hidden', 'false');
+    renderSearchResults('');
+    const input = searchInput();
+    input?.focus({ preventScroll: true });
+  }
+
+  function closeSearchPanel() {
+    const panel = searchPanel();
+    if (!panel) return;
+    panel.classList.add('hidden');
+    panel.setAttribute('aria-hidden', 'true');
+    const input = searchInput();
+    if (input) input.value = '';
+  }
+
+  function renderSearchResults(query) {
+    const host = searchResults();
+    if (!host) return;
+    const q = String(query || '').trim().toLowerCase();
+    const matches = activeCities.filter((city) => {
+      if (!q) return true;
+      return String(city.name || '').toLowerCase().includes(q);
+    });
+    host.innerHTML = matches.length
+      ? matches
+          .map((city) => {
+            const icon = wmoIcon(city.weatherCode);
+            return `<button class="weather-search-result" type="button" data-city-id="${escapeAttr(city.id)}" tabindex="0">${glyphHtml(icon)} <span>${escapeHtml(city.name)}</span> <strong>${escapeHtml(fmtTemp(city.temperature))}</strong></button>`;
+          })
+          .join('')
+      : `<div class="empty">No cities match “${escapeHtml(query)}”.</div>`;
+    host.querySelectorAll('[data-city-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const city = activeCities.find((c) => c.id === btn.getAttribute('data-city-id'));
+        if (!city) return;
+        closeSearchPanel();
+        renderSpotlight(city);
+        shell()?.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+    });
   }
 
   function clearMarkers() {
@@ -1219,25 +1230,6 @@
 
     bindBadgeInteractions();
     if (cities[0]) renderSpotlight(cities[0]);
-
-    updateTicker(cities);
-  }
-
-  function updateTicker(cities) {
-    const el = tickerEl();
-    if (!el) return;
-    const bits = cities
-      .slice()
-      .sort((a, b) => Number(b.temperature) - Number(a.temperature))
-      .slice(0, 6)
-      .map((city) => {
-        const icon = wmoIcon(city.weatherCode);
-        const band = tempBand(city.temperature);
-        return `<span class="wx-ticker-item">${escapeHtml(String(city.name).toUpperCase())} <span class="wx-temp-pill wx-band-${band}">${escapeHtml(fmtTemp(city.temperature))}</span> ${escapeHtml(icon.label)}</span>`;
-      });
-    el.innerHTML = bits.length
-      ? `LIVE · ${bits.join('<span class="wx-ticker-dot">·</span>')}`
-      : 'LIVE · Waiting for regional weather…';
   }
 
   function ensureMap() {
@@ -1299,21 +1291,19 @@
     const base = findRegion(regionId);
     if (!base) return;
     activeRegionId = base.id;
-    renderRegionPills();
-    const label = regionLabel();
-    if (label) {
-      label.textContent =
-        base.id === 'local-area' ? 'LOCAL AREA' : String(base.label || '').toUpperCase();
-    }
+    activeRegionLabel = String(base.label || 'Weather');
+    renderRegionMenu();
+    closeRegionMenu();
 
     ensureMap();
     if (!map) {
-      if (tickerEl()) tickerEl().textContent = 'Map library failed to load.';
+      setStatus('Map library failed to load.');
       return;
     }
 
-    if (tickerEl() && (base.dynamic || base.id === 'local-area')) {
-      tickerEl().textContent = 'LIVE · Finding local area…';
+    if (base.dynamic || base.id === 'local-area') {
+      setStatus('Finding local area…');
+      hideSpotlight();
     }
 
     let region;
@@ -1321,25 +1311,21 @@
       region = await materializeRegion(base);
     } catch (error) {
       if (activeRegionId !== base.id) return;
-      if (tickerEl()) {
-        tickerEl().textContent =
-          error instanceof Error ? `LIVE · ${error.message}` : 'LIVE · Local area unavailable';
-      }
+      setStatus(error instanceof Error ? error.message : 'Local area unavailable');
       return;
     }
     if (!region || activeRegionId !== base.id) return;
 
-    if (label) {
-      label.textContent = region.headerLabel
-        ? String(region.headerLabel).toUpperCase()
-        : String(region.label || '').toUpperCase();
-    }
+    // Short trigger label (Local Area) — never headerLabel / city name.
+    activeRegionLabel = String(base.label || region.label || 'Weather');
+    const label = regionLabel();
+    if (label) label.textContent = activeRegionLabel;
 
     clearRadarLayers();
     map.setView(region.center, region.zoom, { animate: false });
     const cacheKey = region._localKey ? `local-area:${region._localKey}` : region.id;
-    if (!weatherCache.has(cacheKey) && tickerEl()) {
-      tickerEl().textContent = `LIVE · Loading ${region.label}…`;
+    if (!weatherCache.has(cacheKey)) {
+      setStatus(`Loading ${region.label}…`);
     }
 
     try {
@@ -1350,10 +1336,7 @@
       refreshRadar();
       prefetchOtherRegions(region.id);
     } catch (error) {
-      if (tickerEl()) {
-        tickerEl().textContent =
-          error instanceof Error ? `LIVE · ${error.message}` : 'LIVE · Weather unavailable';
-      }
+      setStatus(error instanceof Error ? error.message : 'Weather unavailable');
     }
   }
 
@@ -1382,29 +1365,39 @@
     return Boolean(el && !el.classList.contains('hidden'));
   }
 
+  function focusWeatherChrome() {
+    const target = regionTrigger() || radarToggle() || musicToggle();
+    if (!target || typeof target.focus !== 'function') return;
+    try {
+      target.focus({ preventScroll: true });
+    } catch {
+      target.focus();
+    }
+  }
+
   async function openWeatherMap(regionId) {
     const el = shell();
     if (!el) return;
     lastFocus = document.activeElement;
+    document.documentElement.classList.add('weather-open');
+    document.body.classList.add('weather-open');
+    window.__picseeMarkWeatherNav?.();
     el.classList.remove('hidden');
     el.setAttribute('aria-hidden', 'false');
-    updateClock();
+    el.scrollTop = 0;
     syncRadarToggle();
     syncMusicToggle();
     startWeatherMusic();
-    if (clockTimer) clearInterval(clockTimer);
-    clockTimer = window.setInterval(updateClock, 30_000);
+    // Leave the topnav pill immediately so Weather doesn't keep the :focus cursor/halo.
+    focusWeatherChrome();
 
     await loadEnabledRegions();
     const list = regions();
     if (!list.length) {
-      renderRegionPills();
-      const label = regionLabel();
-      if (label) label.textContent = 'NO MAPS';
-      if (tickerEl()) {
-        tickerEl().textContent =
-          'LIVE · No maps enabled — choose regions in Admin → Settings → Live Weather maps';
-      }
+      activeRegionLabel = 'Weather';
+      renderRegionMenu();
+      setStatus('No maps enabled — choose regions in Admin → Settings → Weather maps');
+      focusWeatherChrome();
       return;
     }
 
@@ -1413,24 +1406,23 @@
       (findRegion(activeRegionId)?.id) ||
       list[0].id;
     await selectRegion(preferred);
-    window.setTimeout(() => {
-      regionPills()?.querySelector('.wx-region-pill.is-active')?.focus();
-    }, 80);
+    window.setTimeout(focusWeatherChrome, 80);
   }
 
   function closeWeatherMap({ force = false } = {}) {
     void force;
     const el = shell();
     if (!el) return;
+    document.documentElement.classList.remove('weather-open');
+    document.body.classList.remove('weather-open');
     el.classList.add('hidden');
     el.setAttribute('aria-hidden', 'true');
+    closeRegionMenu();
+    closeForecastDrawer();
+    closeSearchPanel();
     hideSpotlight();
     stopRadarLoop();
     stopWeatherMusic();
-    if (clockTimer) {
-      clearInterval(clockTimer);
-      clockTimer = null;
-    }
     if (lastFocus && typeof lastFocus.focus === 'function') {
       try {
         lastFocus.focus({ preventScroll: true });
@@ -1441,15 +1433,52 @@
   }
 
   function bindChrome() {
-    document.getElementById('weather-back-movies')?.addEventListener('click', () =>
-      closeWeatherMap({ force: true }),
-    );
     radarToggle()?.addEventListener('click', () => {
       setRadarEnabled(!radarEnabled);
     });
     musicToggle()?.addEventListener('click', () => {
       setMusicEnabled(!musicEnabled);
     });
+    regionTrigger()?.addEventListener('click', () => {
+      const menu = regionMenu();
+      if (!menu) return;
+      if (menu.hidden) openRegionMenu();
+      else closeRegionMenu();
+    });
+    document.getElementById('weather-back-movies')?.addEventListener('click', () => {
+      closeWeatherMap();
+      window.__picseeGoNav?.('movies');
+    });
+    document.getElementById('weather-search-jump')?.addEventListener('click', () => {
+      closeRegionMenu();
+      openSearchPanel();
+    });
+    document.getElementById('weather-forecast-close')?.addEventListener('click', () => {
+      closeForecastDrawer();
+    });
+    document.getElementById('weather-search-close')?.addEventListener('click', () => {
+      closeSearchPanel();
+    });
+    searchInput()?.addEventListener('input', (event) => {
+      renderSearchResults(event.target?.value || '');
+    });
+  }
+
+  function handleEscape() {
+    if (!isOpen()) return false;
+    if (forecastDrawer() && !forecastDrawer().classList.contains('hidden')) {
+      closeForecastDrawer();
+      return true;
+    }
+    if (searchPanel() && !searchPanel().classList.contains('hidden')) {
+      closeSearchPanel();
+      return true;
+    }
+    if (regionMenu() && !regionMenu().hidden) {
+      closeRegionMenu();
+      return true;
+    }
+    return false;
   }
 
   if (document.readyState === 'loading') {
@@ -1461,4 +1490,5 @@
   window.openPicSeeWeather = openWeatherMap;
   window.closePicSeeWeather = closeWeatherMap;
   window.isPicSeeWeatherOpen = isOpen;
+  window.handlePicSeeWeatherEscape = handleEscape;
 })();

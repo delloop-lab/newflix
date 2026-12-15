@@ -388,6 +388,16 @@ function filterByGenre(items, genre) {
   );
 }
 
+function heroRecommendBadge(item) {
+  if ((item.resumePositionSeconds || 0) > 0 && !item.watched) {
+    return { className: 'hero-meta-badge hero-meta-badge--continue', label: 'CONTINUE' };
+  }
+  if (item.isNew) {
+    return { className: 'hero-meta-badge hero-meta-badge--new', label: 'NEW' };
+  }
+  return { className: 'hero-meta-badge hero-meta-badge--recommended', label: 'RECOMMENDED' };
+}
+
 function heroMetaLine(item) {
   const kind = item.type === 'series' ? 'TV Series' : 'Movie';
   const bits = [
@@ -395,50 +405,26 @@ function heroMetaLine(item) {
     item.year,
     kind,
     item.runtimeMinutes ? `${item.runtimeMinutes} min` : null,
-    item.rating != null ? `★ ${item.rating}` : null,
+    item.rating != null ? `★ ${Number(item.rating).toFixed(1).replace(/\.0$/, '')}` : null,
   ].filter(Boolean);
   return bits.join(' • ');
 }
 
-function truncatePillText(raw, maxLen = 38) {
-  const text = String(raw || '').trim();
-  if (!text || text.length <= maxLen) return text;
-  const cut = text.slice(0, maxLen - 1);
-  const lastSpace = cut.lastIndexOf(' ');
-  const trimmed = (lastSpace > 18 ? cut.slice(0, lastSpace) : cut).replace(/[,;:\s]+$/, '');
-  return `${trimmed}…`;
+function heroMetaMarkup(item) {
+  const badge = heroRecommendBadge(item);
+  return `<div class="hero-meta"><span class="${badge.className}">${escapeHtml(badge.label)}</span><span class="hero-meta-sep" aria-hidden="true">•</span><span class="hero-meta-text">${escapeHtml(heroMetaLine(item))}</span></div>`;
 }
 
-function heroTagsMarkup(item) {
-  const tags = [];
-  if ((item.resumePositionSeconds || 0) > 0 && !item.watched) {
-    tags.push('Continue watching');
-  } else if (item.isNew) {
-    tags.push('New on PicSee');
-  } else {
-    tags.push("We think you'll love this!");
-  }
-  const tagline = String(item.tagline || '').trim();
-  const blurb = String(item.overview || '')
-    .split(/[.!?]/)[0]
-    .trim();
-  const genre = primaryGenre(item);
-  if (tagline && tagline.length <= 40) {
-    tags.push(tagline);
-  } else if (blurb && blurb.length > 12 && blurb.length <= 38) {
-    tags.push(blurb);
-  } else if (genre) {
-    tags.push(genre);
-  } else if (blurb && blurb.length > 12) {
-    tags.push(truncatePillText(blurb, 38));
-  }
-  return tags
-    .slice(0, 2)
-    .map(
-      (text) =>
-        `<span class="hero-tag" title="${escapeHtml(text)}"><span class="hero-tag-dot"></span><span class="hero-tag-text">${escapeHtml(text)}</span></span>`,
-    )
-    .join('');
+function heroTagsMarkup() {
+  // Bottom hero pills removed — recommendation status lives in the meta line badge.
+  return '';
+}
+
+function sortModeLabel(sort) {
+  if (sort === 'recent') return 'Newest';
+  if (sort === 'rating') return 'Top Rated';
+  if (sort === 'year') return 'Year';
+  return 'A–Z';
 }
 
 function renderHero(item, { showOverview = true, showPickForMe = false, libraryCount = '' } = {}) {
@@ -474,7 +460,6 @@ function renderHero(item, { showOverview = true, showPickForMe = false, libraryC
           : ''
       }
       ${countOverlay}
-      <img class="hero-brand-badge" src="/picsee_p.png?v=20261213i" alt="PicSee" />
       <button
         class="hero-mute"
         type="button"
@@ -487,7 +472,7 @@ function renderHero(item, { showOverview = true, showPickForMe = false, libraryC
       </button>
       <div class="hero-copy">
         <h1>${escapeHtml(displayTitle(item.title))}</h1>
-        <div class="hero-meta">${escapeHtml(heroMetaLine(item))}</div>
+        ${heroMetaMarkup(item)}
         ${
           showOverview
             ? `<p>${escapeHtml(item.overview || 'No plot summary available yet.')}</p>`
@@ -533,7 +518,6 @@ function renderHero(item, { showOverview = true, showPickForMe = false, libraryC
               : ''
           }
         </div>
-        <div class="hero-tags">${heroTagsMarkup(item)}</div>
       </div>
     </section>`;
 }
@@ -786,15 +770,19 @@ function categoryBarMarkup(title, genres, selectedGenre = 'all', options = {}) {
     ),
   ].join('');
 
+  const overlay = Boolean(options.overlay);
+  const controlClass = overlay ? 'category-overlay-control' : 'category-pill';
+  const selectClass = overlay ? 'category-overlay-control' : 'genre-select';
+
   const unwatchedQuickBtn = showMovieFilters
-    ? `<button id="category-unwatched-toggle" class="category-pill${watch === 'unwatched' ? ' is-active' : ''}" type="button" aria-pressed="${watch === 'unwatched' ? 'true' : 'false'}" tabindex="0">Unwatched</button>`
+    ? `<button id="category-unwatched-toggle" class="${controlClass}${watch === 'unwatched' ? ' is-active' : ''}${overlay ? ' category-overlay-toggle' : ''}" type="button" aria-pressed="${watch === 'unwatched' ? 'true' : 'false'}" tabindex="0">${overlay ? '<span class="category-overlay-dot" aria-hidden="true"></span>' : ''}<span>Unwatched</span></button>`
     : '';
 
   const filterModalMarkup = showMovieFilters
     ? `<div class="genre-picker">
          <button
            id="category-filter-trigger"
-           class="genre-select${activeExtraFilters > 0 || watch !== 'all' ? ' is-filtered' : ''}"
+           class="${selectClass}${activeExtraFilters > 0 || watch !== 'all' ? ' is-filtered' : ''}"
            type="button"
            aria-haspopup="dialog"
            aria-expanded="false"
@@ -849,13 +837,38 @@ function categoryBarMarkup(title, genres, selectedGenre = 'all', options = {}) {
        </div>`
     : '';
 
-  const sortPills = sort
-    ? `<div class="category-sort-pills" role="group" aria-label="Sort movies">
-         <button class="category-pill${sort === 'alpha' ? ' is-active' : ''}" type="button" data-sort="alpha" tabindex="0">A–Z</button>
-         <button class="category-pill${sort === 'recent' ? ' is-active' : ''}" type="button" data-sort="recent" tabindex="0">Newest</button>
-         <button class="category-pill${sort === 'rating' ? ' is-active' : ''}" type="button" data-sort="rating" tabindex="0">Top Rated</button>
-         <button class="category-pill${sort === 'year' ? ' is-active' : ''}" type="button" data-sort="year" tabindex="0">Year</button>
-         <button class="category-pill${sort === 'random' ? ' is-active' : ''}" type="button" data-sort="random" tabindex="0">Shuffle</button>
+  const contentSort = sort === 'random' ? 'alpha' : sort;
+  const sortControls = sort
+    ? `<div class="category-sort-group">
+         <div class="genre-picker category-sort-picker">
+           <button
+             id="category-sort-trigger"
+             class="${selectClass}${sort && sort !== 'random' ? ' is-filtered' : ''}"
+             type="button"
+             aria-haspopup="menu"
+             aria-expanded="false"
+             tabindex="0"
+           >
+             <span>Sort: ${escapeHtml(sortModeLabel(contentSort))}</span>
+             <span class="genre-caret" aria-hidden="true">▾</span>
+           </button>
+           <div id="sort-menu" class="category-sort-menu" role="menu" aria-label="Sort movies" hidden>
+             <button class="genre-option${contentSort === 'alpha' ? ' is-active' : ''}" type="button" role="menuitemradio" aria-checked="${contentSort === 'alpha' ? 'true' : 'false'}" data-sort="alpha" tabindex="0">A–Z</button>
+             <button class="genre-option${contentSort === 'recent' ? ' is-active' : ''}" type="button" role="menuitemradio" aria-checked="${contentSort === 'recent' ? 'true' : 'false'}" data-sort="recent" tabindex="0">Newest</button>
+             <button class="genre-option${contentSort === 'rating' ? ' is-active' : ''}" type="button" role="menuitemradio" aria-checked="${contentSort === 'rating' ? 'true' : 'false'}" data-sort="rating" tabindex="0">Top Rated</button>
+             <button class="genre-option${contentSort === 'year' ? ' is-active' : ''}" type="button" role="menuitemradio" aria-checked="${contentSort === 'year' ? 'true' : 'false'}" data-sort="year" tabindex="0">Year</button>
+           </div>
+         </div>
+         <button
+           class="${controlClass} category-shuffle-btn${sort === 'random' ? ' is-active' : ''}"
+           type="button"
+           data-sort="random"
+           title="Shuffle"
+           aria-label="Shuffle"
+           tabindex="0"
+         >
+           <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M10.59 9.17 5.41 4 4 5.41l5.17 5.17 1.42-1.41zm4.58-5.01L17.17 6.2l-2.88 2.88 1.41 1.41L18.6 7.6l2.04 2.04V4.16h-5.47zM14.5 14.5l-1.41 1.41 3.13 3.13L14.5 20.8H20v-5.5l-2.04 2.04-3.46-3.84zM5.41 18.59 4 20l5.17-5.17 1.41 1.41L5.41 18.59z"/></svg>
+         </button>
        </div>`
     : '';
 
@@ -866,48 +879,66 @@ function categoryBarMarkup(title, genres, selectedGenre = 'all', options = {}) {
     showMovieFilters,
     watch,
   });
-  // When a hero is present the count sits on the image; keep it in the bar only as fallback.
+  // When a hero is present the count sits in the overlay right cluster.
   const countChip =
     countLabel && !hideCountChip ? `<span class="category-count">${escapeHtml(countLabel)}</span>` : '';
 
   const searchJump = showSearchJump
-    ? `<button id="category-search-jump" class="category-pill category-pill--search" type="button" tabindex="0">
+    ? `<button id="category-search-jump" class="${controlClass} category-pill--search" type="button" tabindex="0">
          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-3.5-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
          <span>Search</span>
        </button>`
     : '';
+
+  const genresControl = hasGenres
+    ? `<div class="genre-picker">
+        <button
+          id="genre-filter"
+          class="${selectClass}${selectedGenre !== 'all' ? ' is-filtered' : ''}"
+          type="button"
+          aria-haspopup="dialog"
+          aria-expanded="false"
+          tabindex="0"
+        >
+          <span>${escapeHtml(activeLabel === 'Genres' ? 'Genres' : activeLabel)}</span>
+          <span class="genre-caret" aria-hidden="true">▾</span>
+        </button>
+        <div id="genre-menu" class="genre-menu-backdrop" role="dialog" aria-modal="true" aria-label="Filter by genre" hidden>
+          <div class="genre-menu-panel">
+            <div class="genre-menu-head">
+              <h2 class="genre-menu-title">Filter by Genre</h2>
+              <button id="genre-menu-close" class="genre-menu-close" type="button" tabindex="0">Close</button>
+            </div>
+            <div class="genre-menu-grid">${allOptions}</div>
+          </div>
+        </div>
+      </div>`
+    : '';
+
+  if (overlay) {
+    return `
+      <div class="category-overlay-bar">
+        <div class="category-overlay-left">
+          <h1>${escapeHtml(title)}</h1>
+          ${genresControl}
+          ${unwatchedQuickBtn}
+          ${filterModalMarkup}
+          ${sortControls}
+          ${searchJump}
+        </div>
+        <div class="category-overlay-right">
+          ${countChip}
+        </div>
+      </div>`;
+  }
+
   return `
     <div class="category-bar">
       <h1>${escapeHtml(title)}</h1>
-      ${
-        hasGenres
-          ? `<div class="genre-picker">
-              <button
-                id="genre-filter"
-                class="genre-select${selectedGenre !== 'all' ? ' is-filtered' : ''}"
-                type="button"
-                aria-haspopup="dialog"
-                aria-expanded="false"
-                tabindex="0"
-              >
-                <span>${escapeHtml(activeLabel)}</span>
-                <span class="genre-caret" aria-hidden="true">▾</span>
-              </button>
-              <div id="genre-menu" class="genre-menu-backdrop" role="dialog" aria-modal="true" aria-label="Filter by genre" hidden>
-                <div class="genre-menu-panel">
-                  <div class="genre-menu-head">
-                    <h2 class="genre-menu-title">Filter by Genre</h2>
-                    <button id="genre-menu-close" class="genre-menu-close" type="button" tabindex="0">Close</button>
-                  </div>
-                  <div class="genre-menu-grid">${allOptions}</div>
-                </div>
-              </div>
-            </div>`
-          : ''
-      }
+      ${genresControl}
       ${unwatchedQuickBtn}
       ${filterModalMarkup}
-      ${sortPills}
+      ${sortControls}
       ${searchJump}
       ${countChip}
     </div>`;
@@ -1936,20 +1967,30 @@ function renderCategoryPage({
 
   const CHUNK_SIZE = 72;
   let renderedCount = Math.min(CHUNK_SIZE, gridItems.length);
+  const useOverlayHero = Boolean(featured) && (nav === 'movies' || nav === 'series');
+  const categoryBar = categoryBarMarkup(title, genres, selectedGenre, {
+    totalCount: readyFiltered.length,
+    unfilteredCount: readyAll.length,
+    unwatchedCount: unwatchedFilteredCount,
+    sort,
+    showSearchJump: nav === 'movies' || nav === 'series',
+    showMovieFilters: isMovies,
+    hideCountChip: false,
+    overlay: useOverlayHero,
+    filters,
+    decades,
+  });
+  const heroBlock = featured
+    ? useOverlayHero
+      ? `<div class="category-hero-stage">
+           ${categoryBar}
+           ${renderHero(featured)}
+         </div>`
+      : `${categoryBar}${renderHero(featured, { libraryCount })}`
+    : categoryBar;
 
   screen.innerHTML = `
-    ${categoryBarMarkup(title, genres, selectedGenre, {
-      totalCount: readyFiltered.length,
-      unfilteredCount: readyAll.length,
-      unwatchedCount: unwatchedFilteredCount,
-      sort,
-      showSearchJump: nav === 'movies' || nav === 'series',
-      showMovieFilters: isMovies,
-      hideCountChip: Boolean(featured),
-      filters,
-      decades,
-    })}
-    ${featured ? renderHero(featured, { libraryCount }) : ''}
+    ${heroBlock}
     <div class="grid" id="category-grid">
       ${
         renderedCount > 0
@@ -2046,20 +2087,44 @@ function renderCategoryPage({
     });
   }
 
-  screen.querySelectorAll('.category-sort-pills [data-sort]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const nextSort = btn.dataset.sort || 'alpha';
-      if (nextSort === sort && nextSort !== 'random') return;
-      renderCategoryPage({
-        nav,
-        title,
-        items,
-        selectedGenre,
-        sort: nextSort,
-        filters,
-        emptyText,
+  const applySort = (nextSort) => {
+    if (nextSort === sort && nextSort !== 'random') return;
+    renderCategoryPage({
+      nav,
+      title,
+      items,
+      selectedGenre,
+      sort: nextSort,
+      filters,
+      emptyText,
+    });
+  };
+
+  const sortTrigger = document.getElementById('category-sort-trigger');
+  const sortMenu = document.getElementById('sort-menu');
+  if (sortTrigger && sortMenu) {
+    sortTrigger.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const open = sortMenu.hidden;
+      sortMenu.hidden = !open;
+      sortTrigger.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+    sortMenu.querySelectorAll('[data-sort]').forEach((btn) => {
+      btn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        sortMenu.hidden = true;
+        sortTrigger.setAttribute('aria-expanded', 'false');
+        applySort(btn.dataset.sort || 'alpha');
       });
     });
+    screen.addEventListener('click', () => {
+      if (sortMenu.hidden) return;
+      sortMenu.hidden = true;
+      sortTrigger.setAttribute('aria-expanded', 'false');
+    });
+  }
+  screen.querySelectorAll('.category-shuffle-btn[data-sort]').forEach((btn) => {
+    btn.addEventListener('click', () => applySort(btn.dataset.sort || 'random'));
   });
 
   document.getElementById('category-search-jump')?.addEventListener('click', () => {
@@ -2628,26 +2693,40 @@ function trailerCardHtml(item, idx) {
   `;
 }
 
+function openLatestTrailerItem(items, idx) {
+  const item = items[idx];
+  if (!item) return;
+  const clips = item.clips && item.clips.length ? item.clips : [item.trailer];
+  openTrailerClips(
+    item.title,
+    clips,
+    {
+      mediaType: item.mediaType,
+      posterUrl: item.posterUrl,
+      year: item.year,
+      releaseDate: item.releaseDate,
+      overview: item.overview,
+    },
+    items,
+    idx,
+  );
+}
+
 function bindLatestTrailerCards(root, items) {
   root.querySelectorAll('[data-latest-trailer-idx]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const idx = Number(btn.dataset.latestTrailerIdx);
-      const item = items[idx];
-      if (!item) return;
-      const clips = item.clips && item.clips.length ? item.clips : [item.trailer];
-      openTrailerClips(
-        item.title,
-        clips,
-        {
-          mediaType: item.mediaType,
-          posterUrl: item.posterUrl,
-          year: item.year,
-          releaseDate: item.releaseDate,
-          overview: item.overview,
-        },
-        items,
-        idx,
-      );
+      if (!Number.isFinite(idx)) return;
+      openLatestTrailerItem(items, idx);
+    });
+  });
+  // More Info fallback when the title is not in the local library — opens the trailer
+  // modal (synopsis + play) instead of a dead catalogue detail page.
+  root.querySelectorAll('[data-latest-trailer-info-idx]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.latestTrailerInfoIdx);
+      if (!Number.isFinite(idx)) return;
+      openLatestTrailerItem(items, idx);
     });
   });
 }
@@ -2715,48 +2794,61 @@ async function showLatestTrailers() {
     ]
       .filter(Boolean)
       .join(' · ');
-    const leadTags = heroTagsMarkup({
-      isNew: true,
-      overview: lead.overview,
-      genres: lead.mediaType === 'series' ? 'TV Series' : 'Official Trailer',
-    }).replace('New on PicSee', 'Latest Trailer');
-
+    const libraryId = Number(lead.libraryId);
+    const hasLibrary = Number.isFinite(libraryId) && libraryId > 0;
+    const moreInfoBtn = hasLibrary
+      ? `<button class="btn btn-secondary" type="button" data-open-type="${escapeHtml(
+          lead.mediaType === 'series' ? 'series' : 'movie',
+        )}" data-open-id="${libraryId}" tabindex="0">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
+            More Info
+          </button>`
+      : `<button class="btn btn-secondary" type="button" data-latest-trailer-info-idx="${leadIndex}" tabindex="0">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
+            More Info
+          </button>`;
+    const overlayBar = categoryBarMarkup('Latest Trailers', [], 'all', {
+      overlay: true,
+      hideCountChip: true,
+    });
     screen.innerHTML = `
-      ${categoryBarMarkup('Latest Trailers', [], 'all')}
-      <section class="hero ${heroArtUrl ? 'has-backdrop' : 'poster-only'}">
-        ${
-          heroArtUrl
-            ? `<div class="hero-art" style="background-image:url('${escapeHtml(heroArtUrl)}')"></div>`
-            : `<div class="hero-art hero-art-fallback"></div>
-               <div class="hero-side-poster">${posterMarkup(lead)}</div>`
-        }
-        <img class="hero-brand-badge" src="/picsee_p.png?v=20261213i" alt="PicSee" />
-        <button
-          class="hero-mute"
-          type="button"
-          tabindex="0"
-          aria-pressed="${soundOn ? 'true' : 'false'}"
-          title="${soundOn ? 'Mute sound' : 'Unmute sound'}"
-        >
-          <svg class="icon-sound-on" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4zm11.5 3a3.5 3.5 0 0 0-1.5-2.9v5.8A3.5 3.5 0 0 0 15.5 12z"/></svg>
-          <svg class="icon-sound-off" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4zm12.5 3l2.1-2.1 1.4 1.4L18 13.4l2 2-1.4 1.4-2.1-2.1-2.1 2.1-1.4-1.4 2.1-2 2.1-2.1-1.4-1.4z"/></svg>
-        </button>
-        <div class="hero-copy">
-          <h1>${escapeHtml(lead.title)}</h1>
-          <div class="hero-meta">${escapeHtml(leadMeta)}</div>
-          ${lead.overview ? `<p>${escapeHtml(lead.overview)}</p>` : ''}
-          <div class="hero-actions">
-            <button class="btn btn-primary" type="button" data-latest-trailer-idx="${leadIndex}" tabindex="0">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
-              Watch Trailer
-            </button>
+      <div class="category-hero-stage">
+        ${overlayBar}
+        <section class="hero ${heroArtUrl ? 'has-backdrop' : 'poster-only'}">
+          ${
+            heroArtUrl
+              ? `<div class="hero-art" style="background-image:url('${escapeHtml(heroArtUrl)}')"></div>`
+              : `<div class="hero-art hero-art-fallback"></div>
+                 <div class="hero-side-poster">${posterMarkup(lead)}</div>`
+          }
+          <button
+            class="hero-mute"
+            type="button"
+            tabindex="0"
+            aria-pressed="${soundOn ? 'true' : 'false'}"
+            title="${soundOn ? 'Mute sound' : 'Unmute sound'}"
+          >
+            <svg class="icon-sound-on" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4zm11.5 3a3.5 3.5 0 0 0-1.5-2.9v5.8A3.5 3.5 0 0 0 15.5 12z"/></svg>
+            <svg class="icon-sound-off" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4zm12.5 3l2.1-2.1 1.4 1.4L18 13.4l2 2-1.4 1.4-2.1-2.1-2.1 2.1-1.4-1.4 2.1-2 2.1-2.1-1.4-1.4z"/></svg>
+          </button>
+          <div class="hero-copy">
+            <h1>${escapeHtml(lead.title)}</h1>
+            <div class="hero-meta"><span class="hero-meta-badge hero-meta-badge--new">TRAILER</span><span class="hero-meta-sep" aria-hidden="true">•</span><span class="hero-meta-text">${escapeHtml(leadMeta)}</span></div>
+            ${lead.overview ? `<p class="hero-overview">${escapeHtml(lead.overview)}</p>` : ''}
+            <div class="hero-actions">
+              <button class="btn btn-primary" type="button" data-latest-trailer-idx="${leadIndex}" tabindex="0">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
+                Watch Trailer
+              </button>
+              ${moreInfoBtn}
+            </div>
           </div>
-          <div class="hero-tags">${leadTags}</div>
-        </div>
-      </section>
+        </section>
+      </div>
       <section class="row row-latest-trailers">
         <div class="row-heading">
-          <h2 class="row-title">All Latest Trailers</h2>
+          <h2 class="row-title row-title--accent">Browse Trailers</h2>
+          <span class="row-count">${items.length}</span>
         </div>
         <div class="trailer-grid">
           ${items.map((item, idx) => trailerCardHtml(item, idx)).join('')}
@@ -4878,14 +4970,27 @@ function focusFirst() {
 function openWeatherBroadcast() {
   stopDownloadRefresh();
   stopHomeHeroRefresh();
+  setActiveNav('weather');
   if (typeof window.openPicSeeWeather === 'function') {
     window.openPicSeeWeather();
   }
 }
 
+// Keep Weather highlighted if weather is opened from outside goNav.
+window.__picseeMarkWeatherNav = () => setActiveNav('weather');
+window.__picseeGoNav = (name) => void goNav(name);
+
 function goNav(name) {
   stopDownloadRefresh();
   if (name !== 'home') stopHomeHeroRefresh();
+  // Leaving Weather via the main PicSee menu should close the map overlay first.
+  if (
+    name !== 'weather' &&
+    typeof window.isPicSeeWeatherOpen === 'function' &&
+    window.isPicSeeWeatherOpen()
+  ) {
+    window.closePicSeeWeather?.();
+  }
   if (name === 'weather') return openWeatherBroadcast();
   if (name === 'home') return showHome();
   if (name === 'movies') return showMovies();
@@ -5115,6 +5220,9 @@ function findSpatialFocusTarget(current, key) {
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && typeof window.isPicSeeWeatherOpen === 'function' && window.isPicSeeWeatherOpen()) {
     event.preventDefault();
+    if (typeof window.handlePicSeeWeatherEscape === 'function' && window.handlePicSeeWeatherEscape()) {
+      return;
+    }
     window.closePicSeeWeather?.();
     return;
   }
