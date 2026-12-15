@@ -51,16 +51,44 @@ function writeVersionFile(data: AppVersionFile): void {
   writeFileSync(file, JSON.stringify(data, null, 2) + '\n', 'utf8');
 }
 
+function readPackageVersion(): string | null {
+  try {
+    const pkgPath = path.join(getProjectRoot(), 'package.json');
+    const pkg = JSON.parse(readFileSync(pkgPath, 'utf8').replace(/^\uFEFF/, '')) as { version?: string };
+    const v = String(pkg.version || '').trim().replace(/^v/i, '');
+    return parseAppVersion(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+function versionRank(v: string): number {
+  const p = parseAppVersion(v);
+  if (!p) return -1;
+  return p.major * 10000 + p.minor * 100 + p.patch;
+}
+
 /** User-facing PicSee version (e.g. 1.03.00). Stored under config/ so zip updates keep it. */
 export function readAppVersion(): string {
-  const fromFile = String(readVersionFile()?.version || '').trim();
-  if (parseAppVersion(fromFile)) return fromFile.replace(/^v/i, '');
+  const fromFile = String(readVersionFile()?.version || '')
+    .trim()
+    .replace(/^v/i, '');
+  const fileOk = parseAppVersion(fromFile) ? fromFile : null;
+  const fromPkg = readPackageVersion();
+  if (fileOk && fromPkg) {
+    return versionRank(fromPkg) > versionRank(fileOk) ? fromPkg : fileOk;
+  }
+  if (fileOk) return fileOk;
+  if (fromPkg) return fromPkg;
   return START_VERSION;
 }
 
 export function ensureAppVersionFile(): string {
   const current = readAppVersion();
-  if (!readVersionFile()?.version) {
+  const stored = String(readVersionFile()?.version || '')
+    .trim()
+    .replace(/^v/i, '');
+  if (!parseAppVersion(stored) || versionRank(current) > versionRank(stored)) {
     writeVersionFile({ version: current, updatedAt: new Date().toISOString() });
   }
   return current;

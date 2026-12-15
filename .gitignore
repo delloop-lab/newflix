@@ -20,6 +20,7 @@ config/version.json
 config/app-version.json
 config/profiles.seed.json
 config/seed-avatars/
+screenshots/
 
 # Android / Fire TV
 android/.gradle/

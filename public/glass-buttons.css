@@ -348,3 +348,58 @@
   padding: 6px 14px;
   font-size: 0.8rem;
 }
+
+/* Admin Settings: flat controls — no frosted glass / shaded pills */
+#panel-settings .btn-secondary,
+#panel-settings .glass-btn,
+#panel-settings .btn-plain,
+#panel-settings .card button[type="submit"],
+#panel-settings .btn-tiny {
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background-color: rgba(32, 38, 50, 0.95);
+  background-image: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+  text-shadow: none;
+  color: #e8eef6;
+}
+
+#panel-settings .btn-secondary:hover:not(:disabled),
+#panel-settings .glass-btn:hover:not(:disabled),
+#panel-settings .btn-plain:hover:not(:disabled),
+#panel-settings .card button[type="submit"]:hover:not(:disabled),
+#panel-settings .btn-tiny:hover:not(:disabled) {
+  background-color: rgba(48, 56, 72, 0.98);
+  border-color: rgba(255, 255, 255, 0.28);
+  box-shadow: none;
+  transform: none;
+}
+
+#panel-settings .btn-secondary:focus,
+#panel-settings .btn-secondary:focus-visible,
+#panel-settings .glass-btn:focus,
+#panel-settings .glass-btn:focus-visible,
+#panel-settings .btn-plain:focus,
+#panel-settings .btn-plain:focus-visible,
+#panel-settings .card button[type="submit"]:focus,
+#panel-settings .card button[type="submit"]:focus-visible {
+  background-color: rgba(48, 56, 72, 0.98);
+  border-color: rgba(203, 213, 225, 0.55);
+  box-shadow: 0 0 0 2px rgba(148, 163, 184, 0.28);
+}
+
+#panel-settings .glass-btn--primary,
+#panel-settings .card button[type="submit"] {
+  background-color: #3d4658;
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #f1f5f9;
+}
+
+#panel-settings .glass-btn--primary:hover:not(:disabled),
+#panel-settings .card button[type="submit"]:hover:not(:disabled) {
+  background-color: #4a5568;
+  border-color: rgba(255, 255, 255, 0.32);
+  box-shadow: none;
+}
