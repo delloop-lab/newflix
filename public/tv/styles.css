@@ -4275,6 +4275,21 @@ html.firetv .sports-ticker-pill:focus {
   display: none !important;
 }
 
+.sports-ticker-favorite-logo {
+  display: block;
+  height: 34px;
+  width: 34px;
+  margin-left: 4px;
+  object-fit: contain;
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+}
+
+.sports-ticker-favorite-logo[hidden] {
+  display: none !important;
+}
+
 .sports-ticker-modal-head h2 {
   margin: 0;
   font-size: 1.2rem;

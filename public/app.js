@@ -2670,9 +2670,30 @@ function renderScreensaverSettings(screensaver) {
     .join('');
 }
 
+function sportsTickerFeedHint(sport) {
+  switch (String(sport || 'f1')) {
+    case 'f1':
+      return 'Formula 1 includes a built-in session calendar (NextRaceF1) for FP / quali / sprint / race times. Prefer your own schedule? Choose Custom iCal and paste a public .ics URL.';
+    case 'ical':
+      return 'Paste any public .ics calendar URL below — team schedules, race calendars, or your own export. PicSee will show upcoming events from that feed.';
+    case 'motogp':
+    case 'premier-league':
+    case 'ucl':
+    case 'nba':
+    case 'nfl':
+      return 'This league uses TheSportsDB for fixtures and results. For a custom calendar instead, choose Custom iCal.';
+    case 'none':
+      return 'Sports pill stays hidden on Home.';
+    default:
+      return 'Choose a sport feed for the Home pill, or Custom iCal to use your own .ics calendar.';
+  }
+}
+
 function syncSportsTickerIcalVisibility() {
   const sport = el('sports-ticker-sport')?.value || 'f1';
   const row = el('sports-ticker-ical-row');
+  const hint = el('sports-ticker-feed-hint');
+  if (hint) hint.textContent = sportsTickerFeedHint(sport);
   if (!row) return;
   const show = sport === 'ical';
   row.hidden = !show;

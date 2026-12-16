@@ -2855,6 +2855,7 @@ function renderSportsTickerModal(payload) {
     }
     return;
   }
+  const favoriteLogo = document.getElementById('sports-ticker-favorite-logo');
   if (title) title.textContent = details.sportLabel || 'Sports';
   if (brand) {
     if (details.sport === 'f1' && details.brandLogoUrl) {
@@ -2865,6 +2866,19 @@ function renderSportsTickerModal(payload) {
     } else {
       brand.hidden = true;
       brand.setAttribute('hidden', '');
+    }
+  }
+  if (favoriteLogo) {
+    if (details.sport === 'f1' && details.favoriteLogoUrl) {
+      favoriteLogo.src = details.favoriteLogoUrl;
+      favoriteLogo.alt = details.favorite ? String(details.favorite) : 'Favorite';
+      favoriteLogo.hidden = false;
+      favoriteLogo.removeAttribute('hidden');
+    } else {
+      favoriteLogo.removeAttribute('src');
+      favoriteLogo.alt = '';
+      favoriteLogo.hidden = true;
+      favoriteLogo.setAttribute('hidden', '');
     }
   }
   const favorite = details.favorite || '';

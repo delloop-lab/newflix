@@ -65,6 +65,7 @@ export type SportsTickerPayload = {
     sport: SportsTickerSport;
     sportLabel: string;
     brandLogoUrl?: string | null;
+    favoriteLogoUrl?: string | null;
     favorite: string | null;
     upcoming: SportsTickerEvent[];
     recent: SportsTickerEvent[];
@@ -148,12 +149,33 @@ function f1TeamLogoUrl(constructorId?: string | null, constructorName?: string |
     else if (name.includes('haas')) slug = 'haas';
   }
   if (!slug) return null;
-  return `/f1-teams/${slug}.png?v=20261216b`;
+  // Ferrari uses a crisp SVG shield; other constructors stay on transparent PNGs.
+  if (slug === 'ferrari') return `/f1-teams/ferrari.svg?v=20261216a`;
+  return `/f1-teams/${slug}.png?v=20261216c`;
 }
 
 function sportBrandLogoUrl(sport: SportsTickerSport): string | null {
   if (sport === 'f1') return '/f1-logo.svg?v=20261216a';
   return null;
+}
+
+function resolveFavoriteLogoUrl(
+  sport: SportsTickerSport,
+  favorite: string,
+  driverStandings: SportsTickerStanding[] = [],
+  constructorStandings: SportsTickerStanding[] = [],
+): string | null {
+  if (sport !== 'f1' || !favorite.trim()) return null;
+  const direct = f1TeamLogoUrl(null, favorite);
+  if (direct) return direct;
+  const driver = driverStandings.find((row) => matchesFavorite(row.name, favorite));
+  if (driver?.iconUrl) return driver.iconUrl;
+  const constructor = constructorStandings.find((row) => matchesFavorite(row.name, favorite));
+  if (constructor?.iconUrl) return constructor.iconUrl;
+  // Driver surname → team name via standings detail (team string).
+  const byTeamDetail = driverStandings.find((row) => matchesFavorite(row.detail, favorite));
+  if (byTeamDetail?.iconUrl) return byTeamDetail.iconUrl;
+  return f1TeamLogoUrl(null, favorite);
 }
 
 const DEFAULT_SETTINGS: SportsTickerSettings = {
@@ -1121,6 +1143,12 @@ export async function getSportsTickerPayload(force = false): Promise<SportsTicke
         sport: settings.sport,
         sportLabel: sportLabel(settings.sport),
         brandLogoUrl: sportBrandLogoUrl(settings.sport),
+        favoriteLogoUrl: resolveFavoriteLogoUrl(
+          settings.sport,
+          settings.favorite,
+          built.driverStandings || [],
+          built.constructorStandings || [],
+        ),
         favorite: settings.favorite || null,
         upcoming,
         recent,
