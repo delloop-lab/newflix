@@ -31,10 +31,12 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 @UnstableApi
 class PlayerActivity : FragmentActivity() {
@@ -44,6 +46,13 @@ class PlayerActivity : FragmentActivity() {
     private var mediaId: Long = -1
     private var mediaKind: String = "movie"
 
+    private enum class LoadingMode { STARTUP, BUFFERING }
+
+    private var waitingForFirstFrame = true
+    private var loadingMode: LoadingMode? = null
+    private var loadingJob: Job? = null
+    private lateinit var loadingOverlay: View
+    private lateinit var loadingLabel: TextView
     private lateinit var playerView: PlayerView
     private lateinit var hud: View
     private lateinit var subtitlePanel: View
@@ -154,6 +163,11 @@ class PlayerActivity : FragmentActivity() {
 
         exo.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying && !exo.currentTracks.containsType(C.TRACK_TYPE_VIDEO)) {
+                    // Audio-only items won't send a first-video-frame callback.
+                    waitingForFirstFrame = false
+                    updatePlaybackLoading(exo)
+                }
                 updatePlayPauseIcon()
                 if (isPlaying && subtitlePanel.visibility != View.VISIBLE) {
                     scheduleHudHide()
@@ -169,7 +183,21 @@ class PlayerActivity : FragmentActivity() {
                 }
             }
 
+            override fun onRenderedFirstFrame() {
+                waitingForFirstFrame = false
+                updatePlaybackLoading(exo)
+            }
+
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) ||
+                    events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED)
+                ) {
+                    updatePlaybackLoading(player)
+                }
+            }
+
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                setPlaybackLoading(null)
                 Toast.makeText(
                     this@PlayerActivity,
                     getString(R.string.error_play) + "\n${error.message}",
@@ -185,26 +213,33 @@ class PlayerActivity : FragmentActivity() {
             }
         })
 
-        lifecycleScope.launch {
-            val (tracks, subtitleConfigs, nextEp) = withContext(Dispatchers.IO) {
-                val (subTracks, configs) = loadSubtitleConfigs(mediaKind, mediaId)
-                val next = if (mediaKind == "episode" && mediaId >= 0) {
+        // Show startup feedback even while the player is still looking up subtitles.
+        exo.playWhenReady = true
+        updatePlaybackLoading(exo)
+
+        if (mediaKind == "episode" && mediaId >= 0) {
+            lifecycleScope.launch {
+                val nextEp = withContext(Dispatchers.IO) {
                     try {
                         ApiClient(this@PlayerActivity).fetchNextEpisode(mediaId)
                     } catch (_: Exception) {
                         null
                     }
-                } else {
-                    null
                 }
-                Triple(subTracks, configs, next)
+                nextEpisode = nextEp
+                if (nextEp != null) {
+                    btnNextEpisode.visibility = View.VISIBLE
+                    txtNextEpisodeTitle.text = nextEp.title
+                }
             }
+        }
+
+        lifecycleScope.launch {
+            val subtitlesJob = async(Dispatchers.IO) { loadSubtitleConfigs(mediaKind, mediaId) }
+            // Sideloaded subtitles must be attached before prepare(); don't let a slow lookup hold playback.
+            val (tracks, subtitleConfigs) = withTimeoutOrNull(SUBTITLE_WAIT_MS) { subtitlesJob.await() }
+                ?: (emptyList<SubtitleTrack>() to emptyList())
             loadedSubtitleTracks = tracks
-            nextEpisode = nextEp
-            if (nextEp != null) {
-                btnNextEpisode.visibility = View.VISIBLE
-                txtNextEpisodeTitle.text = nextEp.title
-            }
             rebuildSubtitlePanel()
 
             val mediaItem = MediaItem.Builder()
@@ -213,7 +248,6 @@ class PlayerActivity : FragmentActivity() {
                 .build()
             exo.setMediaItem(mediaItem)
             exo.prepare()
-            exo.playWhenReady = true
 
             if (startAt > 15) {
                 exo.addListener(object : Player.Listener {
@@ -236,8 +270,53 @@ class PlayerActivity : FragmentActivity() {
         startProgressLoop()
     }
 
+    private fun updatePlaybackLoading(player: Player) {
+        val mode = when {
+            player.playerError != null || !player.playWhenReady || player.playbackState == Player.STATE_ENDED -> null
+            waitingForFirstFrame -> LoadingMode.STARTUP
+            player.playbackState == Player.STATE_BUFFERING -> LoadingMode.BUFFERING
+            else -> null
+        }
+        setPlaybackLoading(mode)
+    }
+
+    private fun setPlaybackLoading(mode: LoadingMode?) {
+        if (loadingMode == mode) return
+        loadingMode = mode
+        loadingJob?.cancel()
+        loadingJob = null
+        loadingOverlay.visibility = View.GONE
+
+        when (mode) {
+            LoadingMode.STARTUP -> {
+                val cues = resources.getStringArray(R.array.player_startup_cues)
+                loadingLabel.text = cues.first()
+                loadingOverlay.visibility = View.VISIBLE
+                loadingJob = lifecycleScope.launch {
+                    var index = 0
+                    while (isActive) {
+                        delay(2_000)
+                        index = (index + 1) % cues.size
+                        loadingLabel.text = cues[index]
+                    }
+                }
+            }
+            LoadingMode.BUFFERING -> {
+                // Brief buffer gaps while seeking don't need an overlay.
+                loadingJob = lifecycleScope.launch {
+                    delay(450)
+                    loadingLabel.setText(R.string.player_buffering)
+                    loadingOverlay.visibility = View.VISIBLE
+                }
+            }
+            null -> Unit
+        }
+    }
+
     private fun bindViews(title: String) {
         playerView = findViewById(R.id.player_view)
+        loadingOverlay = findViewById(R.id.player_loading)
+        loadingLabel = findViewById(R.id.txt_player_loading)
         hud = findViewById(R.id.player_hud)
         subtitlePanel = findViewById(R.id.subtitle_panel)
         seekBar = findViewById(R.id.seek_bar)
@@ -866,26 +945,28 @@ class PlayerActivity : FragmentActivity() {
     private fun applySubtitleTrackSelection() {
         val exo = player ?: return
         val enabled = Prefs.subtitleEnabled(this)
+        val selection = exo.trackSelectionParameters
+            .buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
         if (!enabled || selectedTrackIndex < 0) {
-            exo.trackSelectionParameters = exo.trackSelectionParameters
-                .buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                .build()
+            exo.trackSelectionParameters = selection.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
             return
         }
 
-        val textGroups = exo.currentTracks.groups.filter {
-            it.type == C.TRACK_TYPE_TEXT && it.length > 0
+        // A manual override can select tracks that Media3 would normally skip, such as VobSub.
+        val playableTextTracks = exo.currentTracks.groups
+            .filter { it.type == C.TRACK_TYPE_TEXT }
+            .flatMap { group ->
+                (0 until group.length).filter { group.isTrackSupported(it) }.map { index ->
+                    TrackSelectionOverride(group.mediaTrackGroup, index)
+                }
+            }
+        selection.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+        if (playableTextTracks.isNotEmpty()) {
+            val index = selectedTrackIndex.coerceIn(0, playableTextTracks.lastIndex)
+            selection.setOverrideForType(playableTextTracks[index])
         }
-        if (textGroups.isEmpty()) return
-
-        val group = textGroups[selectedTrackIndex.coerceIn(0, textGroups.lastIndex)]
-        val override = TrackSelectionOverride(group.mediaTrackGroup, 0)
-        exo.trackSelectionParameters = exo.trackSelectionParameters
-            .buildUpon()
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-            .setOverrideForType(override)
-            .build()
+        exo.trackSelectionParameters = selection.build()
     }
 
     private fun loadSubtitleConfigs(
@@ -1018,6 +1099,7 @@ class PlayerActivity : FragmentActivity() {
 
     companion object {
         private const val HUD_HIDE_MS = 4500L
+        private const val SUBTITLE_WAIT_MS = 1500L
         const val EXTRA_TITLE = "title"
         const val EXTRA_PLAY_URL = "play_url"
         const val EXTRA_KIND = "kind"

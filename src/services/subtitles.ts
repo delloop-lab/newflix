@@ -3,14 +3,14 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
-  readdirSync,
-  unlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { access, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import type { AppPaths } from '../config/loadPaths.js';
 import { getDb, logActivity } from '../db/database.js';
 import { extractEmbeddedSubtitleSrt } from './mediaCompat.js';
+import { safeUnlinkSync } from './deleteGuard.js';
 
 const SUB_EXTENSIONS = new Set(['.srt', '.vtt', '.ass', '.ssa']);
 const LANG_ALIASES: Record<string, string> = {
@@ -198,21 +198,22 @@ function languageLabel(language: string, sdh: boolean): string {
   return sdh ? `${base} (SDH)` : base;
 }
 
-function listSubtitleFilesNear(videoPath: string): string[] {
+/** Async on purpose: these folders live on the NAS, where a sync miss can stall the server for seconds. */
+async function listSubtitleFilesNear(videoPath: string): Promise<string[]> {
   const dir = path.dirname(videoPath);
   const found: string[] = [];
-  const visit = (folder: string, depth: number) => {
-    if (depth > 2 || !existsSync(folder)) return;
+  const visit = async (folder: string, depth: number): Promise<void> => {
+    if (depth > 2) return;
     let entries;
     try {
-      entries = readdirSync(folder, { withFileTypes: true });
+      entries = await readdir(folder, { withFileTypes: true });
     } catch {
       return;
     }
     for (const entry of entries) {
       const full = path.join(folder, entry.name);
       if (entry.isDirectory()) {
-        if (/^(subs|subtitles|subtitle)$/i.test(entry.name)) visit(full, depth + 1);
+        if (/^(subs|subtitles|subtitle)$/i.test(entry.name)) await visit(full, depth + 1);
         continue;
       }
       if (!entry.isFile()) continue;
@@ -221,12 +222,10 @@ function listSubtitleFilesNear(videoPath: string): string[] {
     }
   };
 
-  visit(dir, 0);
-  // Also check sibling Subs next to a release folder's parent (rare)
+  await visit(dir, 0);
+  // Also check sibling Subs next to a release folder's parent (rare). Windows paths are case-insensitive.
   const parent = path.dirname(dir);
-  for (const name of ['Subs', 'subs', 'Subtitles', 'subtitles']) {
-    visit(path.join(parent, name), 0);
-  }
+  await Promise.all(['Subs', 'Subtitles'].map((name) => visit(path.join(parent, name), 0)));
   return [...new Set(found)];
 }
 
@@ -512,7 +511,7 @@ async function downloadEnglishFromOpenSubtitles(options: {
     const vttPath = path.join(options.paths.subtitlesCache, `${stem}.vtt`);
     if (existsSync(vttPath)) {
       try {
-        unlinkSync(vttPath);
+        safeUnlinkSync(vttPath);
       } catch {
         /* keep existing */
       }
@@ -589,7 +588,7 @@ export async function syncSubtitlesForMedia(
   const discovered = new Set<string>();
   for (const root of scanRoots) {
     if (!root) continue;
-    for (const file of listSubtitleFilesNear(root)) discovered.add(file);
+    for (const file of await listSubtitleFilesNear(root)) discovered.add(file);
   }
 
   const registered: Array<{ id: number; language: string; source: string; labelHint: string }> = [];
@@ -627,7 +626,14 @@ export async function syncSubtitlesForMedia(
   let hasEnglish = registered.some((row) => row.language === 'en');
 
   // Pull English (or first) text track out of the video container when none are beside the file.
-  if (!options.localOnly && !hasEnglish && options.videoPath && existsSync(options.videoPath)) {
+  const videoReachable =
+    !options.localOnly && !hasEnglish && options.videoPath
+      ? await access(options.videoPath).then(
+          () => true,
+          () => false,
+        )
+      : false;
+  if (videoReachable) {
     const stem = `${options.mediaType}-${options.mediaId}-en-embedded`;
     const srtPath = path.join(paths.subtitlesCache, `${stem}.srt`);
     try {
@@ -871,4 +877,27 @@ export async function ensureSubtitlesOnPlay(
 
   onDemandSubInFlight.set(key, task);
   return task;
+}
+
+/**
+ * Same as ensureSubtitlesOnPlay, but answers within `maxWaitMs` with whatever is already stored.
+ * Embedded extraction / OpenSubtitles keep running in the background and are ready next time.
+ */
+export async function getSubtitlesForPlayback(
+  paths: AppPaths,
+  mediaType: 'movie' | 'episode',
+  mediaId: number,
+  maxWaitMs = 1200,
+): Promise<SubtitleTrack[]> {
+  const task = ensureSubtitlesOnPlay(paths, mediaType, mediaId);
+  let timer: NodeJS.Timeout | undefined;
+  const fallback = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), maxWaitMs);
+  });
+  try {
+    const tracks = await Promise.race([task, fallback]);
+    return tracks ?? listSubtitles(mediaType, mediaId);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }

@@ -1,9 +1,10 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, renameSync, statSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { AppPaths } from '../config/loadPaths.js';
 import { getDb } from '../db/database.js';
 import { getEpisodeFilePath, getMovieFilePath } from './tvCatalog.js';
+import { safeUnlinkSync } from './deleteGuard.js';
 
 export type HeroPreviewType = 'movie' | 'series';
 
@@ -133,7 +134,7 @@ function generateClipFile(srcFile: string, outFile: string, startOffsetSec: numb
     let finished = false;
     const cleanupTmp = () => {
       try {
-        if (existsSync(tmpFile)) unlinkSync(tmpFile);
+        if (existsSync(tmpFile)) safeUnlinkSync(tmpFile);
       } catch {
         /* ignore */
       }

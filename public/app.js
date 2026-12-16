@@ -29,7 +29,7 @@ const panelMeta = {
   },
   status: {
     title: 'System Status',
-    subtitle: 'Tools, folders, and database health',
+    subtitle: 'Lifecycle log, tools, folders, and database health',
   },
 };
 
@@ -175,6 +175,9 @@ function setActivePanel(name) {
   });
   el('panel-title').textContent = panelMeta[name].title;
   el('panel-subtitle').textContent = panelMeta[name].subtitle;
+  if (name === 'status') {
+    void loadLifecycleLog();
+  }
 }
 
 function renderOverview(data) {
@@ -1175,7 +1178,7 @@ function renderFireTv(firetv) {
       <div class="row">
         <div>
           <strong>Pre-built PicSee TV APK</strong>
-          <div class="meta">${escapeHtml(apk.available ? `${apk.path} (${formatBytes(apk.sizeBytes)})` : 'APK not built yet — run Gradle or copy dist/newflix-tv.apk')}</div>
+          <div class="meta">${escapeHtml(apk.available ? `${apk.path} (${formatBytes(apk.sizeBytes)})` : 'PicSee TV APK not built yet — run Gradle or configure a pre-built APK')}</div>
         </div>
         ${badge(apk.available ? 'Ready' : 'Missing', apk.available ? 'ok' : 'danger')}
       </div>
@@ -1281,7 +1284,97 @@ async function handleFireTvDeviceAction(action, id, button) {
   }
 }
 
+function lifecycleLevelKind(level) {
+  if (level === 'error') return 'danger';
+  if (level === 'warn') return 'warn';
+  return 'ok';
+}
+
+function formatLifecycleDetails(entry) {
+  const skip = new Set(['ts', 'level', 'event', 'pid', 'uptimeSec']);
+  const bits = [];
+  for (const [key, value] of Object.entries(entry || {})) {
+    if (skip.has(key) || value == null || value === '') continue;
+    if (typeof value === 'object') {
+      try {
+        bits.push(`${key}=${JSON.stringify(value)}`);
+      } catch {
+        bits.push(`${key}=[object]`);
+      }
+    } else {
+      bits.push(`${key}=${value}`);
+    }
+  }
+  return bits.join(' · ');
+}
+
+function renderLifecycleLog(data) {
+  const list = el('lifecycle-log-list');
+  const pathEl = el('lifecycle-log-path');
+  const status = el('lifecycle-log-status');
+  if (!list) return;
+
+  if (pathEl) {
+    pathEl.textContent = data?.path
+      ? `Log file: ${data.path}${data.exists ? ` · ${data.rawLineCount || 0} events` : ' · not created yet'}`
+      : '';
+  }
+
+  const entries = Array.isArray(data?.entries) ? data.entries : [];
+  if (!entries.length) {
+    list.innerHTML =
+      '<div class="empty">No lifecycle events yet. Restart PicSee once to begin logging starts/stops.</div>';
+    if (status) status.textContent = data?.exists === false ? 'Waiting for first boot entry' : 'Empty';
+    return;
+  }
+
+  list.innerHTML = entries
+    .map((entry) => {
+      const when = entry.ts ? new Date(entry.ts).toLocaleString() : 'Unknown time';
+      const details = formatLifecycleDetails(entry);
+      return `
+        <div class="row lifecycle-log-row">
+          <div>
+            <strong>${escapeHtml(entry.event || 'event')}</strong>
+            <div class="meta">${escapeHtml(when)}${entry.pid ? ` · pid ${escapeHtml(entry.pid)}` : ''}${
+              entry.uptimeSec != null ? ` · up ${escapeHtml(entry.uptimeSec)}s` : ''
+            }</div>
+            ${details ? `<div class="meta">${escapeHtml(details)}</div>` : ''}
+          </div>
+          ${badge(String(entry.level || 'info'), lifecycleLevelKind(entry.level))}
+        </div>`;
+    })
+    .join('');
+
+  if (status) status.textContent = `Showing ${entries.length} newest`;
+}
+
+async function loadLifecycleLog() {
+  const status = el('lifecycle-log-status');
+  if (status) status.textContent = 'Loading…';
+  try {
+    const response = await fetch('/api/system/lifecycle-log?limit=120');
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      if (response.status === 404) {
+        throw new Error('Lifecycle log API missing — restart PicSee to load the new server code.');
+      }
+      throw new Error(data.error || data.message || 'Failed to load lifecycle log');
+    }
+    renderLifecycleLog(data);
+  } catch (error) {
+    const list = el('lifecycle-log-list');
+    if (list) {
+      list.innerHTML = `<div class="empty">${escapeHtml(
+        error instanceof Error ? error.message : String(error),
+      )}</div>`;
+    }
+    if (status) status.textContent = 'Failed to load';
+  }
+}
+
 function renderStatus(data) {
+  void loadLifecycleLog();
   el('system-tools').innerHTML = `
     <div class="row">
       <div><strong>FFmpeg</strong><div class="meta">${escapeHtml(data.tools.ffmpeg.version || 'Not found')}</div></div>
@@ -2703,6 +2796,10 @@ document.querySelectorAll('.nav-item').forEach((button) => {
   button.addEventListener('click', () => setActivePanel(button.dataset.panel));
 });
 
+el('refresh-lifecycle-log-btn')?.addEventListener('click', () => {
+  void loadLifecycleLog();
+});
+
 el('refresh-btn').addEventListener('click', () => {
   void fetch('/api/downloads/refresh', { method: 'POST' }).catch(() => {});
   refresh({ full: true }).catch((error) => {
@@ -3139,8 +3236,11 @@ el('fill-from-root-btn')?.addEventListener('click', () => {
 
 el('fill-app-data-btn')?.addEventListener('click', () => {
   const status = el('save-paths-status');
-  const appRoot = detectedProjectRoot || 'C:\\Newflix';
-  const dataDir = joinWinPath(appRoot, 'data');
+  if (!detectedProjectRoot) {
+    if (status) status.textContent = 'Could not detect the PicSee app folder. Reload Admin or choose the folders manually.';
+    return;
+  }
+  const dataDir = joinWinPath(detectedProjectRoot, 'data');
   if (el('path-artwork')) el('path-artwork').value = joinWinPath(dataDir, 'library-artwork');
   if (el('path-subtitles')) el('path-subtitles').value = joinWinPath(dataDir, 'subtitles');
   if (el('path-temp')) el('path-temp').value = joinWinPath(dataDir, 'temp');

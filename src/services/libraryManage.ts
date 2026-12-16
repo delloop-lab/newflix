@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, rmSync, rmdirSync, unlinkSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { getAllMovieFolders, type AppPaths } from '../config/loadPaths.js';
 import { getDb, logActivity } from '../db/database.js';
@@ -18,6 +18,7 @@ import {
 } from './tmdbTv.js';
 import { isUnderDirectory } from './fileOrganize.js';
 import { excludeMovieDeletion, excludeSeriesDeletion } from './libraryExclusions.js';
+import { safeRmdirSync, safeRmSync, safeUnlinkSync } from './deleteGuard.js';
 
 function removeSubtitleRows(mediaType: 'movie' | 'episode', mediaId: number): void {
   const db = getDb();
@@ -28,7 +29,7 @@ function removeSubtitleRows(mediaType: 'movie' | 'episode', mediaId: number): vo
   for (const sub of subs) {
     if (sub.file_path && existsSync(sub.file_path)) {
       try {
-        unlinkSync(sub.file_path);
+        safeUnlinkSync(sub.file_path);
       } catch {
         /* ignore locked subtitle */
       }
@@ -45,7 +46,7 @@ function cleanupEmptyDirTree(dir: string, stopAt: string): void {
     if (!existsSync(current)) return;
     try {
       if (readdirSync(current).length > 0) return;
-      rmdirSync(current);
+      safeRmdirSync(current);
       current = path.dirname(current);
     } catch {
       return;
@@ -86,7 +87,7 @@ export function deleteMovie(
     isSafeLibraryDeletePath(movie.file_path, allowedRoots)
   ) {
     const dir = path.dirname(movie.file_path);
-    unlinkSync(movie.file_path);
+    safeUnlinkSync(movie.file_path);
     deletedFiles = true;
     const remux = movie.file_path.replace(/\.[^.]+$/, '.newflix.mp4');
     if (
@@ -95,7 +96,7 @@ export function deleteMovie(
       isSafeLibraryDeletePath(remux, allowedRoots)
     ) {
       try {
-        unlinkSync(remux);
+        safeUnlinkSync(remux);
       } catch {
         /* ignore */
       }
@@ -177,7 +178,7 @@ export function deleteSeries(
       if (!ep.file_path || !existsSync(ep.file_path)) continue;
       if (!isSafeLibraryDeletePath(ep.file_path, allowedRoots)) continue;
       try {
-        unlinkSync(ep.file_path);
+        safeUnlinkSync(ep.file_path);
         deletedFiles = true;
       } catch {
         /* ignore */
@@ -185,7 +186,7 @@ export function deleteSeries(
       const remux = ep.file_path.replace(/\.[^.]+$/, '.newflix.mp4');
       if (remux !== ep.file_path && existsSync(remux) && isSafeLibraryDeletePath(remux, allowedRoots)) {
         try {
-          unlinkSync(remux);
+          safeUnlinkSync(remux);
         } catch {
           /* ignore */
         }
@@ -204,7 +205,7 @@ export function deleteSeries(
       path.resolve(series.folder_path).toLowerCase() !== path.resolve(paths.tv).toLowerCase()
     ) {
       try {
-        rmSync(series.folder_path, { recursive: true, force: true });
+        safeRmSync(series.folder_path, { recursive: true, force: true });
         deletedFiles = true;
       } catch {
         /* ignore */
@@ -269,7 +270,7 @@ export function deleteEpisode(
     isSafeLibraryDeletePath(episode.file_path, allowedRoots)
   ) {
     const dir = path.dirname(episode.file_path);
-    unlinkSync(episode.file_path);
+    safeUnlinkSync(episode.file_path);
     deletedFiles = true;
     const remux = episode.file_path.replace(/\.[^.]+$/, '.newflix.mp4');
     if (
@@ -278,7 +279,7 @@ export function deleteEpisode(
       isSafeLibraryDeletePath(remux, allowedRoots)
     ) {
       try {
-        unlinkSync(remux);
+        safeUnlinkSync(remux);
       } catch {
         /* ignore */
       }

@@ -144,8 +144,9 @@ function startSplashAnimation(durationSec) {
  * playback immediately if browser autoplay policy blocks sound so the splash
  * never freezes or stalls.
  */
-async function playOpenerVideo({ fromGesture = false } = {}) {
+async function playOpenerVideo({ fromGesture = false, boundStartupWait = false } = {}) {
   if (!openerVideoEl) {
+    if (boundStartupWait) return;
     startSplashAnimation(getOpenerDurationSeconds());
     await wait(Math.round(getOpenerDurationSeconds() * 1000));
     return;
@@ -163,6 +164,7 @@ async function playOpenerVideo({ fromGesture = false } = {}) {
   }
 
   if (reduced) {
+    if (boundStartupWait) return;
     openerVideoEl.muted = true;
     startSplashAnimation(OPENER_REDUCED_DURATION_SEC);
     await wait(Math.round(OPENER_REDUCED_DURATION_SEC * 1000));
@@ -171,6 +173,7 @@ async function playOpenerVideo({ fromGesture = false } = {}) {
 
   const wantSound = isIntroSoundEnabled();
   let fellBackToMuted = false;
+  let startupAbandoned = false;
 
   const tryStart = async () => {
     if (wantSound) {
@@ -183,6 +186,7 @@ async function playOpenerVideo({ fromGesture = false } = {}) {
         fellBackToMuted = true;
       }
     }
+    if (startupAbandoned) return false;
     openerVideoEl.muted = true;
     try {
       await openerVideoEl.play();
@@ -192,12 +196,27 @@ async function playOpenerVideo({ fromGesture = false } = {}) {
     }
   };
 
-  startSplashAnimation(OPENER_VIDEO_FALLBACK_SEC);
-  const started = await tryStart();
+  if (!boundStartupWait) startSplashAnimation(OPENER_VIDEO_FALLBACK_SEC);
+  let startupTimer;
+  const started = boundStartupWait
+    ? await Promise.race([
+        tryStart(),
+        new Promise((resolve) => {
+          startupTimer = window.setTimeout(() => resolve(false), 2500);
+        }),
+      ])
+    : await tryStart();
+  window.clearTimeout(startupTimer);
   if (!started) {
-    await wait(1200);
+    if (boundStartupWait) {
+      startupAbandoned = true;
+      openerVideoEl.pause();
+    } else {
+      await wait(1200);
+    }
     return;
   }
+  if (boundStartupWait) startSplashAnimation(OPENER_VIDEO_FALLBACK_SEC);
 
   // If desktop autoplay policy forced muted playback, unmute seamlessly on any user gesture.
   let removeUnmuteListeners = null;
@@ -281,19 +300,37 @@ function finishSplash() {
   }
 }
 
+function isFireTvClient() {
+  return Boolean(window.NewflixNative) || new URLSearchParams(window.location.search).get('client') === 'firetv';
+}
+
 async function runSplashSequence() {
   if (!splash) return;
 
+  const fireTv = isFireTvClient();
   // Only once per application load — never again while navigating screens.
   if (introStartedThisLoad) {
-    finishSplash();
+    if (!fireTv) finishSplash();
     return;
   }
   introStartedThisLoad = true;
 
-  // PicSee native 16:9 video + audio opener (/picsee_new.mp4).
-  await playOpenerVideo({ fromGesture: false });
-  finishSplash();
+  // The installed app requests the animated opener only for a fresh launch.
+  if (fireTv && new URLSearchParams(window.location.search).get('opener') !== '1') {
+    splash.classList.add('is-warm-start');
+    return;
+  }
+
+  try {
+    await playOpenerVideo({ boundStartupWait: fireTv });
+  } finally {
+    if (fireTv) {
+      // Keep the last frame in place until the library or profile picker is ready.
+      openerVideoEl?.pause();
+    } else {
+      finishSplash();
+    }
+  }
 }
 
 let introReplayBusy = false;
@@ -301,6 +338,7 @@ let introReplayBusy = false;
 async function replayPicSeeIntro() {
   if (!splash || introReplayBusy) return;
   introReplayBusy = true;
+  splash.classList.remove('is-warm-start');
   const previousFocus = document.activeElement;
   try {
     await playOpenerVideo({ fromGesture: true });
@@ -323,7 +361,7 @@ async function runSplashIntro() {
     await runSplashSequence();
   } catch (error) {
     console.error('Splash failed', error);
-    finishSplash();
+    if (!isFireTvClient()) finishSplash();
   }
 }
 
@@ -3503,9 +3541,12 @@ function formatReleaseDate(iso) {
 async function showMovie(id) {
   teardownHeroPreview();
   stopDownloadRefresh();
+  const subsPromise = fetchJson(`/api/tv/movies/${id}/subtitles`).catch(() => ({ items: [] }));
   const movie = await fetchJson(`/api/tv/movies/${id}`);
-  const subs = await fetchJson(`/api/tv/movies/${id}/subtitles`).catch(() => ({ items: [] }));
-  const preferredSub = (subs.items || []).find((item) => item.preferred) || (subs.items || [])[0];
+  // Subtitle lookup can hit the NAS / OpenSubtitles — never hold the detail screen for it.
+  const subs = await Promise.race([subsPromise, wait(400).then(() => null)]);
+  const pickPreferredSub = (list) => (list?.items || []).find((item) => item.preferred) || (list?.items || [])[0];
+  const preferredSub = subs ? pickPreferredSub(subs) : null;
   const resume = resumeLabel(movie);
   const playText = resume || 'Play';
   const extra = movie.extra || {};
@@ -3600,7 +3641,8 @@ async function showMovie(id) {
   }
   specs.push({
     label: 'Subtitles',
-    value: preferredSub ? preferredSub.label : 'On first play',
+    value: preferredSub ? preferredSub.label : subs ? 'On first play' : 'Checking…',
+    key: 'subtitles',
   });
 
   screen.innerHTML = `
@@ -3693,7 +3735,7 @@ async function showMovie(id) {
                 .map(
                   (s) => `<div class="detail-spec-row">
                     <dt>${escapeHtml(s.label)}</dt>
-                    <dd>${escapeHtml(s.value)}</dd>
+                    <dd${s.key ? ` data-spec="${escapeHtml(s.key)}"` : ''}>${escapeHtml(s.value)}</dd>
                   </div>`,
                 )
                 .join('')}
@@ -3724,6 +3766,15 @@ async function showMovie(id) {
            </section>`
         : ''
     }`;
+
+  if (!subs) {
+    const subsCell = screen.querySelector('[data-spec="subtitles"]');
+    void subsPromise.then((late) => {
+      if (!subsCell?.isConnected) return;
+      const sub = pickPreferredSub(late);
+      subsCell.textContent = sub ? sub.label : 'On first play';
+    });
+  }
 
   bindRatingContainer(screen.querySelector('.detail-rating-bar'), {
     onSaved: (val) => {
@@ -5443,9 +5494,12 @@ function initScreensaver() {
 }
 
 async function boot() {
-  if (window.NewflixNative) {
+  const fireTv = isFireTvClient();
+  if (fireTv) {
     document.documentElement.classList.add('firetv');
     document.body?.classList.add('firetv');
+  }
+  if (window.NewflixNative) {
     // Clock doubles as Settings / App Menu on Fire TV only.
     if (navMenuBtn) {
       navMenuBtn.setAttribute('aria-label', 'App Menu');
@@ -5457,36 +5511,38 @@ async function boot() {
   window.setInterval(updateNavClock, 30_000);
   initScreensaver();
 
-  // Warm-load profiles in parallel during silent PicSee splash
+  // Fire TV can mount Home behind the opener, so its request needn't wait for the clip.
   const profilesPromise = loadProfiles().catch(() => []);
-
-  try {
-    await runSplashIntro();
-  } catch (error) {
+  const introPromise = runSplashIntro().catch((error) => {
     console.error('Boot splash error', error);
-  }
-
+  });
+  if (!fireTv) await introPromise;
   await profilesPromise;
 
   try {
     if (profilesList.length > 1) {
       // Mount "Who's watching?" BEFORE hiding splash so Hero never flashes beforehand.
       await openProfileGate({ allowCancel: false, skipReload: true });
-      finishSplash();
+      if (!fireTv) finishSplash();
     } else if (profilesList.length === 1) {
-      finishSplash();
+      if (!fireTv) finishSplash();
       await selectProfile(profilesList[0], { loadHome: true });
     } else {
       profileSelectionPending = false;
-      finishSplash();
+      if (!fireTv) finishSplash();
       appRoot?.classList.add('is-ready');
       await showHome();
     }
   } catch (error) {
     profileSelectionPending = false;
-    finishSplash();
+    if (!fireTv) finishSplash();
     appRoot?.classList.add('is-ready');
     screen.innerHTML = `<div class="empty">Could not load TV preview: ${escapeHtml(error.message)}</div>`;
+  } finally {
+    if (fireTv) {
+      await introPromise;
+      finishSplash();
+    }
   }
 }
 

@@ -8,8 +8,24 @@
     <string name="play">Play</string>
     <string name="episodes">Episodes</string>
     <string name="loading">Loading…</string>
+    <string name="player_buffering">Buffering… Splicing the stream</string>
+    <string-array name="player_startup_cues">
+        <item>Grabbing the popcorn…</item>
+        <item>Threading the reel…</item>
+        <item>Cueing the projector…</item>
+        <item>Dimming the house lights…</item>
+        <item>Quiet on the set…</item>
+        <item>Setting the scene…</item>
+        <item>Rolling the film…</item>
+        <item>Cueing the opening credits…</item>
+    </string-array>
     <string name="error_load">Could not load library</string>
-    <string name="error_load_hint">Press Menu on the remote for Server settings. Newflix must be running on your PC.</string>
+    <string name="error_load_hint">Press Menu on the remote for Server settings. PicSee must be running on your PC.</string>
+    <string name="restart_app_summary">Start PicSee again from the beginning</string>
+    <string name="stop_app_summary">Close and completely stop PicSee</string>
+    <string name="refreshing_app">Refreshing PicSee…</string>
+    <string name="restarting_app">Restarting PicSee…</string>
+    <string name="stopping_app">Stopping PicSee…</string>
     <string name="error_play">Could not play this title.</string>
     <string name="empty_library">Library is empty</string>
     <string name="retry">Retry</string>

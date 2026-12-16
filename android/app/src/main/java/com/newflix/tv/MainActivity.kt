@@ -17,7 +17,6 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -33,10 +32,12 @@ class MainActivity : FragmentActivity() {
     companion object {
         @Volatile
         var pendingRefresh: Boolean = false
+        private var startupOpenerRequested = false
     }
 
     private lateinit var web: WebView
-    private lateinit var loading: ProgressBar
+    private lateinit var loading: View
+    private lateinit var loadingLogo: View
     private lateinit var errorView: TextView
     private var pageLoadedOnce = false
     private var exitDialog: AlertDialog? = null
@@ -73,6 +74,7 @@ class MainActivity : FragmentActivity() {
 
         web = findViewById(R.id.web)
         loading = findViewById(R.id.loading)
+        loadingLogo = findViewById(R.id.loading_logo)
         errorView = findViewById(R.id.error)
 
         web.setBackgroundColor(Color.parseColor("#07090D"))
@@ -87,8 +89,8 @@ class MainActivity : FragmentActivity() {
             loadWithOverviewMode = true
             builtInZoomControls = false
             displayZoomControls = false
-            // Avoid stale /tv JS while iterating on Fire Stick rendering.
-            cacheMode = WebSettings.LOAD_NO_CACHE
+            // Server sends ETags and /tv assets carry ?v= cache-busters, so revalidate instead of re-downloading.
+            cacheMode = WebSettings.LOAD_DEFAULT
             userAgentString = "$userAgentString NewflixFireTV/0.1"
         }
         web.addJavascriptInterface(NewflixBridge(), "NewflixNative")
@@ -173,9 +175,13 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun loadTvUi() {
+        val coldStart = !startupOpenerRequested
+        startupOpenerRequested = true
+        loadingLogo.visibility = if (coldStart) View.GONE else View.VISIBLE
         loading.visibility = View.VISIBLE
         errorView.visibility = View.GONE
-        val url = Prefs.baseUrl(this).trimEnd('/') + "/tv/?client=firetv"
+        val opener = if (coldStart) "&opener=1" else ""
+        val url = Prefs.baseUrl(this).trimEnd('/') + "/tv/?client=firetv$opener"
         web.loadUrl(url)
     }
 
@@ -282,6 +288,7 @@ class MainActivity : FragmentActivity() {
                 .setTitle(R.string.exit_title)
                 .setMessage(R.string.exit_message)
                 .setPositiveButton(R.string.exit_confirm) { _, _ ->
+                    startupOpenerRequested = false
                     finish()
                 }
                 .setNegativeButton(R.string.exit_cancel, null)

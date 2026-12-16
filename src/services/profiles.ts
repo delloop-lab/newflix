@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { AppPaths } from '../config/loadPaths.js';
 import { getDb, logActivity } from '../db/database.js';
+import { safeUnlinkSync } from './deleteGuard.js';
 
 export type PresetAvatar = {
   id: string;
@@ -84,7 +85,7 @@ function removeUploadedAvatarFile(paths: AppPaths | undefined, avatar: string | 
   const fullPath = path.join(paths.artworkCache, filename);
   if (existsSync(fullPath)) {
     try {
-      unlinkSync(fullPath);
+      safeUnlinkSync(fullPath);
     } catch {
       /* ignore file lock */
     }

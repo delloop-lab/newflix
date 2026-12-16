@@ -11,12 +11,12 @@
         <Preference
             android:key="action_restart"
             android:title="Restart App"
-            android:summary="Cold-restart Newflix from the start" />
+            android:summary="@string/restart_app_summary" />
 
         <Preference
             android:key="action_stop"
             android:title="Stop App"
-            android:summary="Close and completely stop Newflix" />
+            android:summary="@string/stop_app_summary" />
     </PreferenceCategory>
 
     <PreferenceCategory android:title="Connection">

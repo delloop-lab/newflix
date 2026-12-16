@@ -3,10 +3,9 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
-  unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { access, readdir, rm, stat } from 'node:fs/promises';
+import { access, readdir, stat } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -20,6 +19,7 @@ import { deleteEpisode, deleteMovie } from './libraryManage.js';
 import { verifyMediaFile } from './mediaHealth.js';
 import { clearImportFailure, recordImportFailure } from './queueActions.js';
 import { parseEpisodeFilename } from './tvFilenameParse.js';
+import { safeRm, safeUnlinkSync } from './deleteGuard.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -225,7 +225,7 @@ function writeRecordedPid(paths: AppPaths, pid: number | null): void {
   try {
     const file = resolvePidFile(paths);
     if (pid == null) {
-      if (existsSync(file)) unlinkSync(file);
+      if (existsSync(file)) safeUnlinkSync(file);
       return;
     }
     writeFileSync(file, `${pid}\n`, 'utf8');
@@ -848,7 +848,7 @@ async function importStagedEntry(srcPath: string): Promise<{ ok: boolean; messag
   }
 
   if (failures.length) return { ok: false, message: failures.join('; ') };
-  await rm(srcPath, { recursive: true, force: true }).catch(() => {});
+  await safeRm(srcPath, { recursive: true, force: true }).catch(() => {});
   return { ok: true, message: imported.join('; ') };
 }
 
@@ -1681,7 +1681,7 @@ async function wipeRemovedDownloadBits(
       continue;
     }
     try {
-      await rm(candidate, { recursive: true, force: true });
+      await safeRm(candidate, { recursive: true, force: true });
       removed.push(candidate);
     } catch (error) {
       logActivity('warn', 'torlnk', `Could not delete leftover download bits: ${candidate}`, {

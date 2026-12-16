@@ -341,7 +341,7 @@ export async function installToFireTvDevice(
 ): Promise<{ ok: boolean; message: string; serverUrl: string }> {
   const apkPath = resolveApkPath();
   if (!apkPath) {
-    throw new Error('Newflix TV APK not found (expected dist/newflix-tv.apk or android/app/build/outputs/apk/debug/app-debug.apk)');
+    throw new Error('PicSee TV APK not found. Build it with Gradle or configure the server to use a pre-built APK.');
   }
 
   const probe = await probeFireTvDevice(device);
@@ -357,7 +357,7 @@ export async function installToFireTvDevice(
     throw new Error(`APK install failed: ${installOut}`);
   }
 
-  // Launch Newflix and pass the server URL so the Stick immediately connects to this PC (zero remote typing!).
+  // Launch PicSee and pass the server URL so the Stick can connect without typing it in.
   await runAdb(
     [
       '-s',

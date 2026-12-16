@@ -1,4 +1,4 @@
-import { copyFile, mkdir, stat, unlink } from 'node:fs/promises';
+import { mkdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { AppPaths } from '../config/loadPaths.js';
 import { getDb, logActivity } from '../db/database.js';
@@ -11,6 +11,7 @@ import {
   downloadBackdrop,
 } from './tmdb.js';
 import {
+  copyMediaIntoLibrary,
   relocateMediaFile,
   replaceMediaFileWithLarger,
   safeFileName,
@@ -21,6 +22,7 @@ import { syncSubtitlesForMedia } from './subtitles.js';
 import { verifyMediaFile } from './mediaHealth.js';
 import { toSqliteUtc } from './freshness.js';
 import { shouldUpgradeLibraryCopy } from './downloadImportGuards.js';
+import { safeUnlink } from './deleteGuard.js';
 
 export type ImportResult = {
   ok: boolean;
@@ -162,7 +164,7 @@ export async function importMovieFromFile(
           moveSource &&
           path.normalize(filePath).toLowerCase() !== path.normalize(targetPath).toLowerCase()
         ) {
-          await unlink(filePath).catch(() => {
+          await safeUnlink(filePath).catch(() => {
             /* leave download copy if locked */
           });
         }
@@ -171,8 +173,7 @@ export async function importMovieFromFile(
       finalPath = await relocateMediaFile(filePath, targetPath);
     } else {
       // External/qBit downloads: copy into library, never steal the client's file.
-      await copyFile(filePath, targetPath);
-      finalPath = targetPath;
+      finalPath = await copyMediaIntoLibrary(filePath, targetPath);
     }
     organisedPath = finalPath;
   }
@@ -253,7 +254,7 @@ export async function importMovieFromFile(
           path.normalize(finalPath).toLowerCase() &&
         prevExists
       ) {
-        await unlink(existingByTmdb.file_path).catch(() => {
+        await safeUnlink(existingByTmdb.file_path).catch(() => {
           /* old path may be locked — DB will point at the new file anyway */
         });
       }

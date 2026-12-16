@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>PicSee Admin</title>
     <link rel="icon" type="image/png" href="/picsee_p.png?v=20261213i" />
-    <link rel="stylesheet" href="/styles.css?v=20261215b" />
+    <link rel="stylesheet" href="/styles.css?v=20261216a" />
     <link rel="stylesheet" href="/glass-buttons.css?v=20261215a" />
   </head>
   <body>
@@ -31,7 +31,7 @@
         <a class="tv-preview-link" href="/tv/" target="_blank" rel="noreferrer">Open TV preview</a>
         <button id="sidebar-update-pill" class="sidebar-update-pill" type="button" hidden>Update available</button>
         <div class="sidebar-foot">
-          <div id="app-version" class="sidebar-version">v1.04.1</div>
+          <div id="app-version" class="sidebar-version">v1.14.0</div>
           <div id="env-label">Loading…</div>
         </div>
       </aside>
@@ -396,28 +396,28 @@
               <div class="form-row">
                 <label for="path-artwork">Artwork cache folder <span class="muted">(posters, backdrops, profile photos)</span></label>
                 <div class="input-action-row">
-                  <input id="path-artwork" type="text" placeholder="C:\Newflix\data\library-artwork" required />
+                  <input id="path-artwork" type="text" placeholder="C:\PicSee\data\library-artwork" required />
                   <button type="button" class="btn-secondary browse-folder-btn" data-target="path-artwork">Browse…</button>
                 </div>
               </div>
               <div class="form-row">
                 <label for="path-subtitles">Subtitles cache folder</label>
                 <div class="input-action-row">
-                  <input id="path-subtitles" type="text" placeholder="C:\Newflix\data\subtitles" required />
+                  <input id="path-subtitles" type="text" placeholder="C:\PicSee\data\subtitles" required />
                   <button type="button" class="btn-secondary browse-folder-btn" data-target="path-subtitles">Browse…</button>
                 </div>
               </div>
               <div class="form-row">
                 <label for="path-temp">Temp working folder</label>
                 <div class="input-action-row">
-                  <input id="path-temp" type="text" placeholder="C:\Newflix\data\temp" required />
+                  <input id="path-temp" type="text" placeholder="C:\PicSee\data\temp" required />
                   <button type="button" class="btn-secondary browse-folder-btn" data-target="path-temp">Browse…</button>
                 </div>
               </div>
               <div class="form-row">
                 <label for="path-database">Database file path <span class="muted">(keep on a local drive, not a NAS — pick a folder to use <code>library.sqlite</code> inside it)</span></label>
                 <div class="input-action-row">
-                  <input id="path-database" type="text" placeholder="C:\Newflix\data\library.sqlite" required />
+                  <input id="path-database" type="text" placeholder="C:\PicSee\data\library.sqlite" required />
                   <button type="button" class="btn-secondary browse-folder-btn" data-target="path-database" data-file-mode="sqlite">Browse folder…</button>
                 </div>
               </div>
@@ -510,6 +510,19 @@
 
         <section id="panel-status" class="panel">
           <div class="card">
+            <h2>Server lifecycle log</h2>
+            <p class="muted">
+              Records when PicSee starts, stops, restarts, stalls, or crashes. Use this to see
+              <strong>when</strong> and <strong>why</strong> the server went down.
+            </p>
+            <div class="queue-toolbar">
+              <button id="refresh-lifecycle-log-btn" type="button" class="btn-secondary">Refresh Log</button>
+              <span id="lifecycle-log-status" class="muted"></span>
+            </div>
+            <div id="lifecycle-log-path" class="meta" style="margin-bottom: 10px;"></div>
+            <div id="lifecycle-log-list" class="lifecycle-log-list"></div>
+          </div>
+          <div class="card">
             <h2>Media health check</h2>
             <p class="muted">
               Verifies movies and TV episodes in small background batches (20 files at a time) so the UI and TV streaming never stall. Already-verified healthy files are skipped automatically on future runs.
@@ -569,6 +582,6 @@
         <div id="modal-body"></div>
       </div>
     </div>
-    <script src="/app.js?v=20261215h"></script>
+    <script src="/app.js?v=20261216c"></script>
   </body>
 </html>

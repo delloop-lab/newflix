@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <color name="picsee_opener_bg">#040410</color>
     <color name="newflix_bg">#07090D</color>
     <color name="newflix_bg_elevated">#10151C</color>
     <color name="newflix_accent">#2EC4A2</color>

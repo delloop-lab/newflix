@@ -1,5 +1,4 @@
-import { existsSync } from 'node:fs';
-import { mkdir, stat } from 'node:fs/promises';
+import { access, mkdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -282,11 +281,33 @@ export function browserSidecarPath(filePath: string): string {
   return path.join(dir, `${base}.browser.mp4`);
 }
 
-/** Prefer an existing browser-friendly remux when present. */
+const PLAYABLE_PATH_TTL_MS = 5 * 60_000;
+const playablePathCache = new Map<string, { path: string; at: number }>();
+const playablePathChecks = new Set<string>();
+
+/**
+ * Prefer an existing browser-friendly remux when present.
+ * Never blocks: a missing-file lookup on the NAS can take seconds, so the sidecar check runs in the
+ * background and the original file is used until it reports back.
+ */
 export function resolvePlayablePath(filePath: string): string {
-  const sidecar = browserSidecarPath(filePath);
-  if (existsSync(sidecar)) return sidecar;
-  return filePath;
+  const cached = playablePathCache.get(filePath);
+  if (cached && Date.now() - cached.at < PLAYABLE_PATH_TTL_MS) return cached.path;
+  if (!playablePathChecks.has(filePath)) {
+    playablePathChecks.add(filePath);
+    const sidecar = browserSidecarPath(filePath);
+    void access(sidecar)
+      .then(
+        () => sidecar,
+        () => filePath,
+      )
+      .then((resolved) => {
+        if (playablePathCache.size > 2000) playablePathCache.clear();
+        playablePathCache.set(filePath, { path: resolved, at: Date.now() });
+      })
+      .finally(() => playablePathChecks.delete(filePath));
+  }
+  return cached?.path ?? filePath;
 }
 
 /** Extract the first English (or first) text subtitle stream to an SRT file. */

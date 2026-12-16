@@ -9,12 +9,13 @@ PicSee shows its version at the bottom of the Admin left sidebar (`#app-version`
 
 Whenever you commit and push to GitHub (or the user asks to push):
 
-1. Bump `package.json` `"version"` using semver **before** committing:
-   - Patch `x.y.Z` for fixes / small tweaks
-   - Minor `x.Y.0` for features / UX changes
-   - Major `X.0.0` only for breaking changes
-2. Keep the static fallback in `public/index.html` (`#app-version`) in sync (e.g. `v0.2.0`).
+1. Bump `package.json` `"version"` by **+0.10** on the middle segment **before** committing.
+   - Format is `MAJOR.MINOR.PATCH` with a zero-padded two-digit middle (e.g. `1.04.1`).
+   - Each release: add **10** to `MINOR` (that is +`00.10`), then reset `PATCH` to `0`.
+   - Examples: `1.04.1` → `1.14.0`, `1.14.0` → `1.24.0`, `1.94.0` → `2.04.0`.
+   - Do **not** use classic semver patch/minor/major for routine pushes unless the user explicitly asks for a different bump.
+2. Keep the static fallback in `public/index.html` (`#app-version`) in sync (e.g. `v1.14.0`).
 3. Include the version bump in the same commit you push.
-4. Mention the new version in the commit message when practical (e.g. `Release v0.2.1 — …`).
+4. Mention the new version in the commit message when practical (e.g. `Release v1.14.0 — …`).
 
 Do not push without bumping the version if there are real product changes in that push.

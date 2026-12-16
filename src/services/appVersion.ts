@@ -3,7 +3,8 @@ import path from 'node:path';
 import { getProjectRoot } from '../config/loadPaths.js';
 
 const START_VERSION = '1.03.00';
-const BUMP_PATCH = 50;
+/** Each release bumps the middle segment by +0.10 (e.g. 1.04.1 → 1.14.0). */
+const BUMP_MINOR = 10;
 
 type AppVersionFile = {
   version: string;
@@ -94,20 +95,16 @@ export function ensureAppVersionFile(): string {
   return current;
 }
 
-/** Bump by +0.00.50 (1.03.00 → 1.03.50 → 1.04.00 …). */
+/** Bump by +0.10 on the middle segment (1.04.1 → 1.14.0 → 1.24.0 …). */
 export function bumpAppVersion(): string {
   const parsed = parseAppVersion(readAppVersion()) || parseAppVersion(START_VERSION)!;
-  let { major, minor, patch } = parsed;
-  patch += BUMP_PATCH;
-  if (patch >= 100) {
-    patch -= 100;
-    minor += 1;
-  }
+  let { major, minor } = parsed;
+  minor += BUMP_MINOR;
   if (minor >= 100) {
     minor -= 100;
     major += 1;
   }
-  const next = formatAppVersion(major, minor, patch);
+  const next = formatAppVersion(major, minor, 0);
   writeVersionFile({ version: next, updatedAt: new Date().toISOString() });
   return next;
 }

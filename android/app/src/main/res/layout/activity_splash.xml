@@ -13,7 +13,7 @@
         android:layout_gravity="center"
         android:adjustViewBounds="true"
         android:contentDescription="@string/app_name"
-        android:src="@drawable/newflix_logo"
+        android:src="@drawable/picsee_wordmark"
         android:alpha="0.92" />
 
 </FrameLayout>

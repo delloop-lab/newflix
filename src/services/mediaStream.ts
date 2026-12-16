@@ -1,4 +1,5 @@
-import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import path from 'node:path';
 
@@ -11,18 +12,36 @@ const CONTENT_TYPES: Record<string, string> = {
   '.mov': 'video/quicktime',
 };
 
+// Players issue many range requests per title; avoid a NAS round-trip (and event-loop stall) for each one.
+const SIZE_TTL_MS = 60_000;
+const sizeCache = new Map<string, { size: number; at: number }>();
+
+async function mediaFileSize(filePath: string): Promise<number | null> {
+  const cached = sizeCache.get(filePath);
+  if (cached && Date.now() - cached.at < SIZE_TTL_MS) return cached.size;
+  try {
+    const stats = await stat(filePath);
+    if (!stats.isFile()) return null;
+    if (sizeCache.size > 500) sizeCache.clear();
+    sizeCache.set(filePath, { size: stats.size, at: Date.now() });
+    return stats.size;
+  } catch {
+    sizeCache.delete(filePath);
+    return null;
+  }
+}
+
 export async function streamMediaFile(
   request: FastifyRequest,
   reply: FastifyReply,
   filePath: string,
 ): Promise<void> {
-  if (!existsSync(filePath)) {
+  const total = await mediaFileSize(filePath);
+  if (total == null) {
     reply.code(404).send({ error: 'Media file not found' });
     return;
   }
 
-  const stats = statSync(filePath);
-  const total = stats.size;
   const extension = path.extname(filePath).toLowerCase();
   const contentType = CONTENT_TYPES[extension] ?? 'application/octet-stream';
   const range = request.headers.range;

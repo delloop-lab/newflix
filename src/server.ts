@@ -20,6 +20,14 @@ import {
 } from './services/profiles.js';
 import { applyGitHubUpdate, checkForGitHubUpdate } from './services/selfUpdate.js';
 import { ensureAppVersionFile } from './services/appVersion.js';
+import {
+  getServerLifecycleLogPath,
+  installServerLifecycleHandlers,
+  logServerLifecycle,
+  markServerBoot,
+  markServerExit,
+  readServerLifecycleLog,
+} from './services/serverLifecycleLog.js';
 import { getLatestTrailers, getTrailersForMedia } from './services/trailers.js';
 import { getRichMovieInfo } from './services/tmdb.js';
 import { probeDetailedMediaInfo, probeMediaFile } from './services/mediaCompat.js';
@@ -120,6 +128,7 @@ import {
   type UserRatingValue,
 } from './services/tvCatalog.js';
 import { streamMediaFile } from './services/mediaStream.js';
+import { initDeleteGuard } from './services/deleteGuard.js';
 import {
   getCachedHeroPreviewPath,
   prewarmHeroPreview,
@@ -127,7 +136,7 @@ import {
 } from './services/heroPreview.js';
 import {
   getSubtitleFilePath,
-  ensureSubtitlesOnPlay,
+  getSubtitlesForPlayback,
   backfillLibrarySubtitles,
   getOpenSubtitlesStatus,
 } from './services/subtitles.js';
@@ -147,6 +156,7 @@ import {
 import { createReadStream, existsSync, statSync } from 'node:fs';
 
 loadEnv();
+installServerLifecycleHandlers();
 
 const PORT = Number(process.env.NEWFLIX_PORT ?? 8787);
 const HOST = process.env.NEWFLIX_HOST ?? '0.0.0.0';
@@ -168,10 +178,12 @@ async function main(): Promise<void> {
   // Exit 0 so START-NEWFLIX.bat stops instead of relaunching every few seconds.
   if (await isPortInUse(PORT, HOST)) {
     console.log(`PicSee is already running on port ${PORT} — open http://localhost:${PORT}`);
+    markServerExit('port-already-in-use', { exitCode: 0, port: PORT, host: HOST });
     process.exit(0);
   }
 
   const paths = loadPaths();
+  initDeleteGuard(paths);
   initDatabase(paths);
   // Only ensure local SSD folders at boot. Probing Z:\ / W:\ with existsSync can
   // freeze the whole process when the Synology share is slow or offline.
@@ -708,6 +720,7 @@ async function main(): Promise<void> {
   });
 
   // Fire TV / Fire Stick management & prod installer endpoints
+  const fireTvApkDownloadPath = '/downloads/picsee-tv.apk';
   app.get('/api/firetv', async () => {
     const lan = getLanServerUrls(PORT);
     const serverUrl = getConfiguredServerUrl(PORT);
@@ -715,7 +728,7 @@ async function main(): Promise<void> {
     return {
       serverUrl,
       lan,
-      downloadUrl: `${serverUrl}/downloads/newflix-tv.apk`,
+      downloadUrl: `${serverUrl}${fireTvApkDownloadPath}`,
       adb,
       apk,
       devices: listFireTvDevices(),
@@ -725,7 +738,7 @@ async function main(): Promise<void> {
   app.put<{ Body: { serverUrl?: string } }>('/api/firetv/server-url', async (request, reply) => {
     try {
       const serverUrl = saveConfiguredServerUrl(String(request.body?.serverUrl ?? ''));
-      return { ok: true, serverUrl, downloadUrl: `${serverUrl}/downloads/newflix-tv.apk` };
+      return { ok: true, serverUrl, downloadUrl: `${serverUrl}${fireTvApkDownloadPath}` };
     } catch (error) {
       return reply.code(400).send({
         error: error instanceof Error ? error.message : String(error),
@@ -806,18 +819,20 @@ async function main(): Promise<void> {
     },
   );
 
-  // Direct APK download endpoint (works with Fire TV "Downloader" app with zero ADB!)
-  app.get('/downloads/newflix-tv.apk', async (_request, reply) => {
-    const apkPath = resolveApkPath();
-    if (!apkPath || !existsSync(apkPath)) {
-      return reply.code(404).send({ error: 'Newflix TV APK not found on server' });
-    }
-    const stats = statSync(apkPath);
-    reply.header('Content-Type', 'application/vnd.android.package-archive');
-    reply.header('Content-Disposition', 'attachment; filename="newflix-tv.apk"');
-    reply.header('Content-Length', stats.size);
-    return reply.send(createReadStream(apkPath));
-  });
+  // Keep the old URL working for Fire TV Downloader bookmarks.
+  for (const apkDownloadPath of [fireTvApkDownloadPath, '/downloads/newflix-tv.apk']) {
+    app.get(apkDownloadPath, async (_request, reply) => {
+      const apkPath = resolveApkPath();
+      if (!apkPath || !existsSync(apkPath)) {
+        return reply.code(404).send({ error: 'PicSee TV APK not found on server' });
+      }
+      const stats = statSync(apkPath);
+      reply.header('Content-Type', 'application/vnd.android.package-archive');
+      reply.header('Content-Disposition', 'attachment; filename="picsee-tv.apk"');
+      reply.header('Content-Length', stats.size);
+      return reply.send(createReadStream(apkPath));
+    });
+  }
 
   const reqProfileId = (request: FastifyRequest): number => {
     const headerVal = request.headers['x-profile-id'];
@@ -896,6 +911,11 @@ async function main(): Promise<void> {
     }
   });
 
+  app.get<{ Querystring: { limit?: string } }>('/api/system/lifecycle-log', async (request) => {
+    const limit = Number(request.query.limit);
+    return readServerLifecycleLog(Number.isFinite(limit) ? limit : 120);
+  });
+
   // One-click GitHub Update (works via git pull on DEV or GitHub ZIP on offline-installed PROD PCs)
   app.get('/api/system/update/check', async () => checkForGitHubUpdate());
 
@@ -911,6 +931,7 @@ async function main(): Promise<void> {
             /* ignore close errors */
           }
           if (process.env.NEWFLIX_SUPERVISED === '1') {
+            markServerExit('github-update-supervised-restart', { exitCode: 42 });
             process.exit(42);
           } else {
             const child = spawn(process.execPath, process.argv.slice(1), {
@@ -920,6 +941,7 @@ async function main(): Promise<void> {
               windowsHide: true,
             });
             child.unref();
+            markServerExit('github-update-spawn-restart', { exitCode: 0, childPid: child.pid ?? null });
             process.exit(0);
           }
         })();
@@ -951,8 +973,10 @@ async function main(): Promise<void> {
 
   app.get('/api/tv/home', async (request) => {
     const data = await getTvHome(paths, reqProfileId(request));
-    if (data.hero && (data.hero.type === 'movie' || data.hero.type === 'series')) {
-      prewarmHeroPreview(paths, data.hero.type, data.hero.id);
+    const hero = data.hero;
+    if (hero && (hero.type === 'movie' || hero.type === 'series')) {
+      // Source lookup touches the NAS; send Home first.
+      setImmediate(() => prewarmHeroPreview(paths, hero.type as HeroPreviewType, hero.id));
     }
     return data;
   });
@@ -1034,14 +1058,21 @@ async function main(): Promise<void> {
     const movie = getTvMovie(movieId, reqProfileId(request));
     if (!movie) return reply.code(404).send({ error: 'Movie not found' });
     const filePath = getMovieFilePath(movieId);
-    const mediaInfo = filePath ? await probeDetailedMediaInfo(filePath) : null;
-    let extra = null;
-    if (movie.tmdbId) {
-      extra = await Promise.race([
-        getRichMovieInfo(movie.tmdbId),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 2600)),
-      ]);
-    }
+    const [mediaInfo, extra] = await Promise.all([
+      // ffprobe's own timeout can't interrupt a read stuck on the NAS; cap the wait here instead.
+      filePath
+        ? Promise.race([
+            probeDetailedMediaInfo(filePath),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+          ])
+        : null,
+      movie.tmdbId
+        ? Promise.race([
+            getRichMovieInfo(movie.tmdbId),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 2600)),
+          ])
+        : null,
+    ]);
     return { ...movie, mediaInfo, extra };
   });
   app.post<{ Params: { id: string }; Body: { positionSeconds?: number; durationSeconds?: number } }>(
@@ -1191,13 +1222,13 @@ async function main(): Promise<void> {
   app.get<{ Params: { id: string } }>('/api/tv/movies/:id/subtitles', async (request, reply) => {
     const id = Number(request.params.id);
     if (!getTvMovie(id)) return reply.code(404).send({ error: 'Movie not found' });
-    return { items: await ensureSubtitlesOnPlay(paths, 'movie', id) };
+    return { items: await getSubtitlesForPlayback(paths, 'movie', id) };
   });
 
   app.get<{ Params: { id: string } }>('/api/tv/episodes/:id/subtitles', async (request, reply) => {
     const id = Number(request.params.id);
     if (!getEpisode(id)) return reply.code(404).send({ error: 'Episode not found' });
-    return { items: await ensureSubtitlesOnPlay(paths, 'episode', id) };
+    return { items: await getSubtitlesForPlayback(paths, 'episode', id) };
   });
 
   // Free TMDB Trailers (per movie, per series, and Latest 15 Trailers from TMDB)
@@ -1252,26 +1283,44 @@ async function main(): Promise<void> {
     return { durationSeconds: probe.durationSeconds ?? null };
   });
 
-  const shutdown = async () => {
+  const shutdown = async (signal: string) => {
+    markServerExit(`signal-${signal}`, { exitCode: 0, signal });
     stopActiveDownloadsCache();
     stopNightlyLibraryScan();
     stopEpisodeAdvisorScheduler();
     stopManagedTorlnkServe();
-    await app.close();
+    try {
+      await app.close();
+    } catch (error) {
+      logServerLifecycle('warn', 'app-close-error', {
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
     process.exit(0);
   };
 
   process.on('SIGINT', () => {
-    void shutdown();
+    void shutdown('SIGINT');
   });
   process.on('SIGTERM', () => {
-    void shutdown();
+    void shutdown('SIGTERM');
   });
 
   ensureAppVersionFile();
 
   // Listen first so health/admin/TV never wait on NAS download scans at boot.
   await app.listen({ port: PORT, host: HOST });
+  markServerBoot({
+    port: PORT,
+    host: HOST,
+    environment: paths.environment,
+    lifecycleLog: getServerLifecycleLogPath(),
+  });
+  try {
+    logActivity('info', 'system', `Lifecycle log: ${getServerLifecycleLogPath()}`);
+  } catch {
+    /* ignore */
+  }
   startEventLoopStallMonitor();
 
   // Torlnk stages on local SSD — safe to start without touching Z:\.
@@ -1315,6 +1364,7 @@ function startEventLoopStallMonitor(): void {
     if (lagMs < stallThresholdMs) return;
     const seconds = (lagMs / 1000).toFixed(1);
     console.warn(`[stall] Event loop was blocked for ${seconds}s`);
+    logServerLifecycle('warn', 'event-loop-stall', { lagMs, seconds: Number(seconds) });
     try {
       logActivity('warn', 'system', `Server was unresponsive for ${seconds}s (blocking work on main thread)`, {
         lagMs,
@@ -1326,12 +1376,13 @@ function startEventLoopStallMonitor(): void {
   timer.unref();
 }
 
-process.on('unhandledRejection', (reason) => {
-  console.error('[unhandledRejection]', reason);
-});
-
 main().catch((error: unknown) => {
   console.error('Failed to start PicSee Media Manager');
   console.error(error);
+  markServerExit('startup-failed', {
+    exitCode: 1,
+    message: error instanceof Error ? error.message : String(error),
+    stack: error instanceof Error ? error.stack : null,
+  });
   process.exit(1);
 });

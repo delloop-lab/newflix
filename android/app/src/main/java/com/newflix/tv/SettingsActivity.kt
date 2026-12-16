@@ -31,14 +31,14 @@ class SettingsPrefsFragment : PreferenceFragmentCompat() {
 
         findPreference<Preference>("action_refresh")?.setOnPreferenceClickListener {
             MainActivity.pendingRefresh = true
-            Toast.makeText(requireContext(), "Refreshing Newflix…", Toast.LENGTH_SHORT).show()
+            Toast.makeText(requireContext(), R.string.refreshing_app, Toast.LENGTH_SHORT).show()
             requireActivity().finish()
             true
         }
 
         findPreference<Preference>("action_restart")?.setOnPreferenceClickListener {
             val ctx = requireContext().applicationContext
-            Toast.makeText(ctx, "Restarting Newflix…", Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, R.string.restarting_app, Toast.LENGTH_SHORT).show()
             val restartIntent = Intent.makeRestartActivityTask(
                 ComponentName(ctx, MainActivity::class.java),
             )
@@ -51,7 +51,7 @@ class SettingsPrefsFragment : PreferenceFragmentCompat() {
         }
 
         findPreference<Preference>("action_stop")?.setOnPreferenceClickListener {
-            Toast.makeText(requireContext(), "Stopping Newflix…", Toast.LENGTH_SHORT).show()
+            Toast.makeText(requireContext(), R.string.stopping_app, Toast.LENGTH_SHORT).show()
             requireActivity().finishAffinity()
             Handler(Looper.getMainLooper()).postDelayed({
                 Process.killProcess(Process.myPid())

@@ -128,6 +128,10 @@ button {
   background: #040410;
 }
 
+.splash.is-warm-start .opener-stage-frame {
+  background: #040410 url('/picsee_logo_wordmark.png') center / 44% auto no-repeat;
+}
+
 .opener-video-wrap {
   position: relative;
   width: 100%;

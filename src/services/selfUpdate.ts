@@ -5,7 +5,6 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
@@ -14,6 +13,7 @@ import { promisify } from 'node:util';
 import { getProjectRoot } from '../config/loadPaths.js';
 import { logActivity } from '../db/database.js';
 import { bumpAppVersion, ensureAppVersionFile, readAppVersion } from './appVersion.js';
+import { registerOwnFolder, safeRmSync } from './deleteGuard.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -325,6 +325,7 @@ export async function applyGitHubUpdate(): Promise<ApplyUpdateResult> {
       }
 
       const workDir = path.join(os.tmpdir(), `newflix-update-${Date.now()}`);
+      registerOwnFolder(workDir);
       const zipPath = path.join(workDir, 'update.zip');
       const extractDir = path.join(workDir, 'extracted');
       mkdirSync(extractDir, { recursive: true });
@@ -367,7 +368,7 @@ export async function applyGitHubUpdate(): Promise<ApplyUpdateResult> {
         }
       } finally {
         try {
-          rmSync(workDir, { recursive: true, force: true });
+          safeRmSync(workDir, { recursive: true, force: true });
         } catch {
           /* ignore temp cleanup error */
         }

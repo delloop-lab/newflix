@@ -96,8 +96,9 @@ cropped = keyed.crop(bbox) if bbox else keyed
 banner_1280 = fit_16_9(src, (1280, 720))
 banner_1280.save(public_dir / "newflix_logo_16_9.png", optimize=True)
 banner_1280.save(out_dir / "newflix_logo.png", optimize=True)
-# Also keep a transparent wordmark copy for web/splash reuse.
+# Keep Android and web startup wordmarks identical, with alpha intact.
 cropped.save(public_dir / "picsee_logo_wordmark.png", optimize=True)
+cropped.save(out_dir / "picsee_wordmark.png", optimize=True)
 
 # 1. 16:9 Android TV / Leanback banners + transparent square app_icon
 for folder, banner_size, icon_size in [

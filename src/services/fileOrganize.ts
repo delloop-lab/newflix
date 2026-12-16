@@ -1,7 +1,47 @@
-import { existsSync, rmSync, readdirSync } from 'node:fs';
-import { access, constants, copyFile, mkdir, readdir, rename, rmdir, stat, unlink } from 'node:fs/promises';
+import { existsSync, readdirSync } from 'node:fs';
+import { access, constants, copyFile, mkdir, readdir, rename, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { isVideoFile } from './filenameParse.js';
+import { safeRmdir, safeRmSync, safeUnlink } from './deleteGuard.js';
+import { isLikelyRemotePath, probePathReachable } from './nasGuard.js';
+
+let copyChain: Promise<unknown> = Promise.resolve();
+
+/**
+ * One large copy at a time: parallel multi-GB copies over SMB stall the NAS for playback and
+ * every other request. Remote destinations are probed first so a hung share fails fast.
+ */
+export function copyLargeFile(sourcePath: string, destinationPath: string, mode?: number): Promise<void> {
+  const run = async () => {
+    const destinationDir = path.dirname(destinationPath);
+    if (isLikelyRemotePath(destinationPath) && !(await probePathReachable(destinationDir, 5000))) {
+      throw new Error(`NAS not responding — copy not started: ${destinationDir}`);
+    }
+    await copyFile(sourcePath, destinationPath, mode);
+  };
+  const next = copyChain.then(run, run);
+  copyChain = next.catch(() => {});
+  return next;
+}
+
+/** Copy into the library under a temp name, verify size, then rename. Never overwrites. */
+export async function copyMediaIntoLibrary(sourcePath: string, destinationPath: string): Promise<string> {
+  const sourceSize = (await stat(sourcePath)).size;
+  const partPath = `${destinationPath}.picsee-part`;
+  await safeUnlink(partPath).catch(() => {});
+  try {
+    await copyLargeFile(sourcePath, partPath, constants.COPYFILE_EXCL);
+    const copiedSize = (await stat(partPath)).size;
+    if (copiedSize !== sourceSize) {
+      throw new Error('Copy verification failed — sizes do not match');
+    }
+    await rename(partPath, destinationPath);
+  } catch (error) {
+    await safeUnlink(partPath).catch(() => {});
+    throw error;
+  }
+  return destinationPath;
+}
 
 export function safeFileName(value: string): string {
   return value.replace(/[<>:"/\\|?*]/g, '').replace(/\s+/g, ' ').trim();
@@ -37,19 +77,19 @@ export async function relocateMediaFile(sourcePath: string, destinationPath: str
     // Windows pre-sizes the destination, so an interrupted copy looks full size.
     // Copy under a temp name and only rename once the whole copy has finished.
     const partPath = `${destinationPath}.picsee-part`;
-    await unlink(partPath).catch(() => {});
+    await safeUnlink(partPath).catch(() => {});
     try {
-      await copyFile(sourcePath, partPath, constants.COPYFILE_EXCL);
+      await copyLargeFile(sourcePath, partPath, constants.COPYFILE_EXCL);
       const copiedSize = (await stat(partPath)).size;
       if (copiedSize !== sourceSize) {
         throw new Error('Copy verification failed — sizes do not match');
       }
       await rename(partPath, destinationPath);
     } catch (error) {
-      await unlink(partPath).catch(() => {});
+      await safeUnlink(partPath).catch(() => {});
       throw error;
     }
-    await unlink(sourcePath);
+    await safeUnlink(sourcePath);
   }
 
   await removeFolderIfEmpty(path.dirname(sourcePath));
@@ -93,11 +133,11 @@ export async function replaceMediaFileWithLarger(
   } else if (keepSource) {
     await mkdir(path.dirname(destinationPath), { recursive: true });
     const partPath = `${destinationPath}.picsee-part`;
-    await unlink(partPath).catch(() => {});
-    await copyFile(sourcePath, partPath, constants.COPYFILE_EXCL);
+    await safeUnlink(partPath).catch(() => {});
+    await copyLargeFile(sourcePath, partPath, constants.COPYFILE_EXCL);
     const copied = (await stat(partPath)).size;
     if (copied !== sourceSize) {
-      await unlink(partPath).catch(() => {});
+      await safeUnlink(partPath).catch(() => {});
       throw new Error('Upgrade copy verification failed — sizes do not match');
     }
     await rename(partPath, destinationPath);
@@ -109,36 +149,36 @@ export async function replaceMediaFileWithLarger(
   await mkdir(path.dirname(destinationPath), { recursive: true });
   const tempPath = `${destinationPath}.picsee-upgrade`;
   try {
-    await unlink(tempPath);
+    await safeUnlink(tempPath);
   } catch {
     /* no temp leftover */
   }
 
   if (keepSource) {
     // Never rename/move out from under a torrent client.
-    await copyFile(sourcePath, tempPath);
+    await copyLargeFile(sourcePath, tempPath);
     const copied = (await stat(tempPath)).size;
     if (copied !== sourceSize) {
-      await unlink(tempPath).catch(() => {});
+      await safeUnlink(tempPath).catch(() => {});
       throw new Error('Upgrade copy verification failed — sizes do not match');
     }
   } else {
     try {
       await rename(sourcePath, tempPath);
     } catch {
-      await copyFile(sourcePath, tempPath);
+      await copyLargeFile(sourcePath, tempPath);
       const copied = (await stat(tempPath)).size;
       if (copied !== sourceSize) {
-        await unlink(tempPath).catch(() => {});
+        await safeUnlink(tempPath).catch(() => {});
         throw new Error('Upgrade copy verification failed — sizes do not match');
       }
-      await unlink(sourcePath);
+      await safeUnlink(sourcePath);
     }
   }
 
   const backupPath = `${destinationPath}.picsee-prev`;
   try {
-    await unlink(backupPath);
+    await safeUnlink(backupPath);
   } catch {
     /* ignore */
   }
@@ -155,7 +195,7 @@ export async function replaceMediaFileWithLarger(
     throw error;
   }
   try {
-    await unlink(backupPath);
+    await safeUnlink(backupPath);
   } catch {
     /* leave backup if locked */
   }
@@ -168,7 +208,7 @@ export async function replaceMediaFileWithLarger(
 /** Removes the moved file's own folder if it is now empty — never anything above it (e.g. the download root). */
 async function removeFolderIfEmpty(folder: string): Promise<void> {
   try {
-    if ((await readdir(folder)).length === 0) await rmdir(folder);
+    if ((await readdir(folder)).length === 0) await safeRmdir(folder);
   } catch {
     /* already gone or in use */
   }
@@ -224,7 +264,7 @@ export function cleanupDownloadReleaseFolder(sourceFilePath: string, watchFolder
   if (containsAnyVideo(releaseFolder)) return false;
 
   try {
-    rmSync(releaseFolder, { recursive: true, force: true });
+    safeRmSync(releaseFolder, { recursive: true, force: true });
     return true;
   } catch {
     return false;

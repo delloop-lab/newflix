@@ -11,13 +11,22 @@
         android:focusable="true"
         android:focusableInTouchMode="true" />
 
-    <ProgressBar
+    <FrameLayout
         android:id="@+id/loading"
-        style="?android:attr/progressBarStyleLarge"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="center"
-        android:indeterminate="true" />
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/picsee_opener_bg">
+
+        <ImageView
+            android:id="@+id/loading_logo"
+            android:layout_width="370dp"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:adjustViewBounds="true"
+            android:contentDescription="@string/app_name"
+            android:src="@drawable/picsee_wordmark"
+            android:visibility="gone" />
+    </FrameLayout>
 
     <TextView
         android:id="@+id/error"
