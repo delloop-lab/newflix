@@ -15,6 +15,7 @@
   const PRELOAD_LEAD_MS = 4_000;
   const CROSSFADE_MS = 2_000;
   const HUD_REFRESH_MS = 3 * 60 * 1000;
+  const LOBBY_CARD_MS = 15_000;
   const CLOCK_TICK_MS = 15_000;
   const WEATHER_TTL_MS = 15 * 60 * 1000;
   const MODE_POLL_MS = 60_000;
@@ -857,11 +858,32 @@
       lcMeta().textContent = lobbyMetaLine(nowShowing);
     }
 
-    // recentlyAdded → postage-stamp portrait posters
+    // postage-stamp portraits — reshuffle each lobby-card cycle
     const strip = lcStrip();
     if (strip) {
-      const recent = recentlyAdded(4);
-      strip.innerHTML = recent
+      const featureKey = itemKey(nowShowing);
+      const stampPool = catalog.filter((item) => itemKey(item) !== featureKey);
+      const source = stampPool.length ? stampPool : catalog;
+      const stamps = [];
+      const used = new Set();
+      const shuffled = [...source].sort(() => Math.random() - 0.5);
+      for (const item of shuffled) {
+        const key = itemKey(item);
+        if (used.has(key)) continue;
+        used.add(key);
+        stamps.push(item);
+        if (stamps.length >= 4) break;
+      }
+      if (stamps.length < 4) {
+        for (const item of recentlyAdded(4)) {
+          const key = itemKey(item);
+          if (used.has(key)) continue;
+          used.add(key);
+          stamps.push(item);
+          if (stamps.length >= 4) break;
+        }
+      }
+      strip.innerHTML = stamps
         .map((item) => {
           const poster = item.posterUrl || item.backdropUrl || '';
           return `<div class="ss-lc-stamp" title="${escapeHtml(item.title)}">
@@ -1072,7 +1094,7 @@
       await renderLobbyCard();
       hudTimer = window.setInterval(() => {
         void renderLobbyCard();
-      }, HUD_REFRESH_MS);
+      }, LOBBY_CARD_MS);
     })();
   }
 

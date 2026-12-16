@@ -45,6 +45,16 @@ adb install -r app\build\outputs\apk\debug\app-debug.apk
 - Resume progress posted back to the server
 - Server URL setting
 
+## Signing
+
+Debug builds use the standard Android debug keystore. A local copy lives at
+`android/keystore/debug.keystore` (gitignored) with alias `androiddebugkey`
+and passwords `android` / `android`.
+
+There is **no release / Play Store certificate** in this project yet. If the
+Fire Stick was installed from this PC’s debug APK, that debug keystore is what
+you need to resign or `adb install -r` over the existing app.
+
 ## Not yet
 
 - Subtitle track picker UI (ExoPlayer can still use sidecar VTT later)

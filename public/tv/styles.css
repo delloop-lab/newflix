@@ -1,4 +1,4 @@
-ï»¿:root {
+:root {
   --bg: #07090d;
   --panel: #10151c;
   --text: #f3f6fa;
@@ -8,6 +8,10 @@
   --danger: #ff6b6b;
   --font-ui: "Trebuchet MS", "Segoe UI", sans-serif;
   --font-display: Georgia, "Times New Roman", serif;
+  /* Synced from .topnav offsetHeight in app.js — keeps Weather title aligned. */
+  --topnav-height: 68px;
+  --hero-title-pad: 18px;
+  --hero-title-top: calc(var(--topnav-height) + var(--hero-title-pad));
 }
 
 * {
@@ -187,6 +191,12 @@ body.weather-open .topnav {
   right: 0;
   z-index: 140;
   pointer-events: auto;
+  /* Same fade as every other page — don’t let the map turn it into a solid slab. */
+  background: linear-gradient(180deg, rgba(7, 9, 13, 0.92), rgba(7, 9, 13, 0.55) 70%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-bottom: 0;
+  box-shadow: none;
 }
 
 .brand {
@@ -392,8 +402,8 @@ body.firetv .topnav-right [data-tooltip]::after {
 }
 
 .genre-select.is-filtered {
-  border-color: rgba(248, 138, 104, 0.72);
-  background-color: rgba(253, 85, 118, 0.18);
+  border-color: rgba(255, 255, 255, 0.65);
+  background-color: rgba(255, 255, 255, 0.16);
 }
 
 .genre-menu-backdrop {
@@ -469,7 +479,7 @@ body.firetv .topnav-right [data-tooltip]::after {
 
 .hero {
   position: relative;
-  /* Fallback first â€” some TV WebViews drop the whole rule if min() is unknown */
+  /* Fallback first — some TV WebViews drop the whole rule if min() is unknown */
   min-height: 62vh;
   min-height: min(62vh, 640px);
   border-radius: 18px;
@@ -479,6 +489,136 @@ body.firetv .topnav-right [data-tooltip]::after {
   display: grid;
   align-items: end;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+}
+
+/* Home main hero carousel — slide across ~10 featured titles */
+.home-hero-carousel {
+  position: relative;
+  margin-bottom: 28px;
+}
+
+.home-hero-carousel .hero {
+  margin-bottom: 0;
+}
+
+.home-hero-slide-host {
+  transition: opacity 140ms ease, transform 140ms ease;
+}
+
+.home-hero-slide-host.is-out {
+  opacity: 0;
+  transform: translateX(-12px);
+}
+
+.home-hero-slide-host.is-in {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+/* Plain mid-height chevrons — hidden until hover / d-pad focus */
+.home-hero-nav {
+  position: absolute;
+  top: 50%;
+  z-index: 12;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-top: -14px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: rgba(255, 255, 255, 0.88);
+  opacity: 0;
+  cursor: pointer;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.75);
+  transition: opacity 140ms ease, color 140ms ease, transform 140ms ease;
+}
+
+.home-hero-nav svg {
+  width: 22px;
+  height: 22px;
+  filter: drop-shadow(0 1px 6px rgba(0, 0, 0, 0.65));
+}
+
+.home-hero-prev {
+  left: 10px;
+}
+
+.home-hero-next {
+  right: 10px;
+}
+
+.home-hero-carousel.is-multi:hover .home-hero-nav {
+  opacity: 0.55;
+}
+
+.home-hero-nav:hover,
+.home-hero-nav:focus,
+.home-hero-nav:focus-visible {
+  opacity: 1;
+  color: #ffffff;
+  outline: none;
+  transform: scale(1.08);
+}
+
+.home-hero-dots {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  z-index: 12;
+  display: flex;
+  gap: 5px;
+  transform: translateX(-50%);
+  pointer-events: auto;
+}
+
+.home-hero-dot {
+  width: 5px;
+  height: 5px;
+  padding: 0;
+  border-radius: 999px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.35);
+  cursor: pointer;
+  transition: background-color 140ms ease, transform 140ms ease;
+}
+
+.home-hero-dot.is-active {
+  width: 5px;
+  background: #ffffff;
+  transform: scale(1.15);
+}
+
+.home-hero-dot:focus,
+.home-hero-dot:focus-visible {
+  outline: 1px solid rgba(255, 255, 255, 0.9);
+  outline-offset: 2px;
+}
+
+html.firetv .home-hero-nav,
+body.firetv .home-hero-nav {
+  width: 26px;
+  height: 26px;
+  margin-top: -13px;
+}
+
+html.firetv .home-hero-prev,
+body.firetv .home-hero-prev {
+  left: 6px;
+}
+
+html.firetv .home-hero-next,
+body.firetv .home-hero-next {
+  right: 6px;
+}
+
+html.firetv .home-hero-dot,
+body.firetv .home-hero-dot {
+  width: 4px;
+  height: 4px;
 }
 
 /* Fire Stick (960x540 CSS px at 2x DPI): crisp, proportional Netflix sizing */
@@ -655,6 +795,41 @@ body.firetv .genre-option {
 
 .hero-preview-video.is-visible {
   opacity: 1;
+}
+
+/* Latest Trailers hero — deferred YouTube billboard over the backdrop */
+.hero-trailer-billboard {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 700ms ease;
+  background: transparent;
+}
+
+.hero-trailer-billboard.is-visible {
+  opacity: 1;
+}
+
+.hero-trailer-billboard iframe {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 177.78vh; /* 16:9 cover */
+  height: 100vh;
+  min-width: 100%;
+  min-height: 56.25vw;
+  border: 0;
+  transform: translate(-50%, -50%) scale(1.12);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-trailer-billboard {
+    display: none;
+  }
 }
 
 .hero-art-fallback {
@@ -839,49 +1014,70 @@ body.firetv .hero-library-count {
   align-items: center;
 }
 
+.hero-actions [data-watchlist-type] {
+  white-space: nowrap;
+}
+
 .hero-actions .btn-primary,
 .hero-actions .btn-secondary {
   padding: 8px 14px;
   font-size: 0.78rem;
   font-weight: 700;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  box-shadow: none;
 }
 
 .hero-actions .btn-primary {
-  color: #0a0b0d;
-  background: #ffffff;
-  border: 1px solid #ffffff;
+  color: #0b0c0e;
+  background: #f4f4f5;
+  border: 1px solid #f4f4f5;
 }
 
 .hero-actions .btn-primary:hover:not(:disabled),
 .hero-actions .btn-primary:focus,
 .hero-actions .btn-primary:focus-visible {
-  color: #0a0b0d;
+  color: #0b0c0e;
   background: #ffffff;
   border-color: #ffffff;
-  filter: brightness(0.96);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
+  filter: none;
+  box-shadow: none;
+}
+
+.hero-actions .btn-primary:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
 }
 
 .hero-actions .btn-primary svg {
   width: 12px;
   height: 12px;
-  color: #0a0b0d;
+  color: #0b0c0e;
 }
 
 .hero-actions .btn-secondary {
-  background-color: #0e1014;
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  color: #ffffff;
+  background-color: rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f4f4f5;
 }
 
 .hero-actions .btn-secondary:hover:not(:disabled),
 .hero-actions .btn-secondary:focus,
 .hero-actions .btn-secondary:focus-visible {
-  background-color: #151821;
-  border-color: rgba(255, 255, 255, 0.42);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
+  background-color: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.28);
+  box-shadow: none;
   color: #ffffff;
+}
+
+.hero-actions .btn-secondary:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.hero-actions .btn-secondary[aria-pressed='true'] {
+  background-color: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.65);
 }
 
 .hero-actions .btn-secondary svg {
@@ -896,8 +1092,9 @@ body.firetv .hero-library-count {
   align-items: center;
   padding: 3px 8px;
   border-radius: 4px;
-  background: #e05a47;
-  color: #ffffff;
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  color: #f4f4f5;
   font-size: 0.68rem;
   font-weight: 800;
   letter-spacing: 0.06em;
@@ -906,15 +1103,18 @@ body.firetv .hero-library-count {
 }
 
 .hero-meta-badge--new {
-  background: #e05a47;
+  background: #f4f4f5;
+  border-color: #f4f4f5;
+  color: #0b0c0e;
 }
 
 .hero-meta-badge--continue {
-  background: #d97706;
+  background: rgba(255, 255, 255, 0.22);
+  border-color: rgba(255, 255, 255, 0.5);
 }
 
 .hero-meta-badge--recommended {
-  background: #e05a47;
+  background: rgba(255, 255, 255, 0.16);
 }
 
 .hero-meta-sep {
@@ -968,8 +1168,8 @@ body.firetv .hero-library-count {
   width: 3px;
   height: 1.05em;
   border-radius: 2px;
-  background: #e05a47;
-  box-shadow: 0 0 0 1px rgba(244, 140, 127, 0.25);
+  background: #f4f4f5;
+  box-shadow: none;
   flex: 0 0 auto;
 }
 
@@ -1005,8 +1205,16 @@ body.firetv .hero-library-count {
   grid-auto-columns: 160px;
   gap: 14px;
   overflow-x: auto;
-  padding: 8px 4px 18px;
+  padding: 8px 4px 10px;
   scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.rail::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 .rail-emphasis {
@@ -1118,12 +1326,12 @@ body.firetv .hero-library-count {
   bottom: 0;
   z-index: 3;
   height: 3px;
-  background: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.2);
 }
 
 .billboard-progress-fill {
   height: 100%;
-  background: var(--accent, #2ec4a2);
+  background: #f4f4f5;
 }
 
 .billboard-copy {
@@ -1180,7 +1388,7 @@ body.firetv .hero-library-count {
 
 .billboard:hover .billboard-badge,
 .billboard:focus .billboard-badge {
-  border-color: rgba(248, 138, 104, 0.65);
+  border-color: rgba(255,255,255,0.65);
   color: #ffffff;
 }
 
@@ -1210,8 +1418,8 @@ body.firetv .hero-library-count {
 .billboard-resume {
   position: absolute;
   z-index: 2;
-  padding: 4px 8px;
-  border-radius: 3px;
+  padding: 4px 9px;
+  border-radius: 999px;
   font-size: 0.62rem;
   font-weight: 800;
   letter-spacing: 0.04em;
@@ -1219,21 +1427,16 @@ body.firetv .hero-library-count {
   white-space: nowrap;
   top: 10px;
   right: 10px;
-  background: rgba(46, 196, 162, 0.92);
-  color: #10151c;
+  background: rgba(15, 19, 28, 0.75);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #f4f4f5;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
 }
 
 .billboard-title.has-badge {
   bottom: 36px;
-}
-
-.rail::-webkit-scrollbar {
-  height: 8px;
-}
-
-.rail::-webkit-scrollbar-thumb {
-  background: #2a3542;
-  border-radius: 999px;
 }
 
 .poster {
@@ -1277,7 +1480,7 @@ body.firetv .hero-library-count {
 
 .poster:hover .poster-new-badge,
 .poster:focus .poster-new-badge {
-  border-color: rgba(248, 138, 104, 0.65);
+  border-color: rgba(255,255,255,0.65);
   color: #ffffff;
 }
 
@@ -1324,11 +1527,11 @@ body.firetv .hero-library-count {
 }
 
 .poster.is-downloading .poster-frame {
-  border-color: rgba(46, 196, 162, 0.35);
+  border-color: rgba(255, 255, 255, 0.28);
 }
 
 .poster.is-downloading.is-stopped .poster-frame {
-  border-color: rgba(239, 68, 68, 0.65);
+  border-color: rgba(255, 255, 255, 0.4);
 }
 
 .poster-download-badge {
@@ -1336,27 +1539,29 @@ body.firetv .hero-library-count {
   left: 8px;
   top: 8px;
   z-index: 3;
-  padding: 2px 7px;
-  border-radius: 5px;
-  background: rgba(12, 16, 22, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  color: rgba(255, 255, 255, 0.92);
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(15, 19, 28, 0.75);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #f4f4f5;
   font-size: 0.56rem;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  backdrop-filter: blur(6px);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
 }
 
 .poster-download-badge.is-stopped {
-  background: rgba(220, 38, 38, 0.92);
-  border-color: rgba(255, 180, 180, 0.55);
-  color: #fff;
+  background: rgba(15, 19, 28, 0.82);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: rgba(248, 250, 252, 0.88);
 }
 
 .poster.is-downloading.is-stopped .poster-download-bar-fill {
-  background: linear-gradient(90deg, #b91c1c, #ef4444);
-  box-shadow: 0 0 10px rgba(239, 68, 68, 0.45);
+  background: rgba(244, 244, 245, 0.45);
+  box-shadow: none;
 }
 
 .poster-download-bar {
@@ -1379,8 +1584,8 @@ body.firetv .hero-library-count {
 .poster-download-bar-fill {
   height: 100%;
   border-radius: 999px;
-  background: linear-gradient(90deg, var(--accent), #7dffd4);
-  box-shadow: 0 0 12px rgba(46, 196, 162, 0.45);
+  background: #f4f4f5;
+  box-shadow: none;
   transition: width 0.6s ease;
 }
 
@@ -1503,7 +1708,7 @@ body.firetv .hero-library-count {
 .detail-poster-progress-fill {
   height: 100%;
   border-radius: 999px;
-  background: var(--brand-gradient, linear-gradient(90deg, #fd5576, #f2a35e));
+  background: #f4f4f5;
 }
 
 .detail-main {
@@ -1986,16 +2191,21 @@ html.firetv .detail-badge {
 
 .category-pill:hover,
 .category-pill:focus {
-  background: rgba(253, 85, 118, 0.14);
-  border-color: rgba(248, 138, 104, 0.62);
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.28);
   color: #ffffff;
-  transform: scale(1.06);
+  transform: none;
+}
+
+.category-pill:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
 }
 
 .category-pill.is-active {
-  background: var(--brand-gradient, linear-gradient(135deg, #fd5576 0%, #f87b68 52%, #f2a35e 100%));
-  border-color: rgba(255, 214, 188, 0.65);
-  color: #120b0e;
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.65);
+  color: #ffffff;
   font-weight: 700;
 }
 
@@ -2006,10 +2216,13 @@ html.firetv .detail-badge {
   font-weight: 600;
 }
 
-/* Full-bleed Movies / Shows hero with floating overlay controls */
+/*
+ * Movies / Shows / Latest Trailers — bleed hero art under the topnav
+ * (same as Live Weather). Home main hero is NOT a category-hero-stage.
+ */
 .category-hero-stage {
   position: relative;
-  margin: -8px -48px 28px;
+  margin: calc(-1 * (var(--topnav-height) + 8px)) -48px 28px;
   min-height: min(72vh, 720px);
   overflow: hidden;
   background: #0a0b0d;
@@ -2032,7 +2245,7 @@ html.firetv .detail-badge {
 }
 
 .category-hero-stage .hero-mute {
-  top: 22px;
+  top: calc(var(--topnav-height) + 8px);
   right: 48px;
   z-index: 24;
   background: #0e1014;
@@ -2057,7 +2270,8 @@ html.firetv .detail-badge {
   align-items: center;
   justify-content: space-between;
   gap: 18px;
-  padding: 18px 48px 56px;
+  /* Clear measured topnav so title Y matches Weather */
+  padding: var(--hero-title-top) 48px 56px;
   pointer-events: none;
   background: linear-gradient(to bottom, rgba(0, 0, 0, 0.82) 0%, rgba(0, 0, 0, 0.4) 55%, transparent 100%);
 }
@@ -2097,7 +2311,6 @@ html.firetv .detail-badge {
   gap: 6px;
   padding: 6px 4px;
   border: 0;
-  border-bottom: 2px solid transparent;
   border-radius: 0;
   background: transparent;
   color: rgba(255, 255, 255, 0.88);
@@ -2106,21 +2319,24 @@ html.firetv .detail-badge {
   font-weight: 650;
   cursor: pointer;
   outline: none;
-  transition: color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+  transition: color 0.15s ease, opacity 0.15s ease;
 }
 
 .category-overlay-control:hover,
 .category-overlay-control:focus,
 .category-overlay-control:focus-visible {
   color: #ffffff;
-  border-bottom-color: rgba(224, 90, 71, 0.55);
+}
+
+.category-overlay-control:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
 }
 
 .category-overlay-control.is-filtered,
 .category-overlay-control.is-active,
 .category-overlay-control[aria-expanded='true'] {
   color: #ffffff;
-  border-bottom-color: #e05a47;
 }
 
 .category-overlay-control .genre-caret {
@@ -2138,9 +2354,9 @@ html.firetv .detail-badge {
 }
 
 .category-overlay-toggle.is-active .category-overlay-dot {
-  background: #e05a47;
-  border-color: #e05a47;
-  box-shadow: 0 0 0 3px rgba(224, 90, 71, 0.22);
+  background: #ffffff;
+  border-color: #ffffff;
+  box-shadow: none;
 }
 
 .category-shuffle-btn.category-overlay-control {
@@ -2153,14 +2369,16 @@ html.firetv .detail-badge {
 }
 
 .category-shuffle-btn.category-overlay-control.is-active {
-  background: rgba(224, 90, 71, 0.18);
+  background: rgba(255, 255, 255, 0.16);
   color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.65);
 }
 
 html.firetv .category-hero-stage,
 body.firetv .category-hero-stage {
   margin-left: -36px;
   margin-right: -36px;
+  margin-top: calc(-1 * (var(--topnav-height) + 4px)); /* firetv .screen pad-top is 4px */
 }
 
 html.firetv .category-overlay-bar,
@@ -2353,14 +2571,20 @@ body.firetv .hero-actions .btn-secondary {
 .nf-chip:hover,
 .nf-chip:focus {
   background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.28);
   color: #ffffff;
-  transform: scale(1.06);
+  transform: none;
+}
+
+.nf-chip:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
 }
 
 .nf-chip.is-active {
-  background: rgba(255, 255, 255, 0.92);
-  border-color: #ffffff;
-  color: #0b0f17;
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.65);
+  color: #ffffff;
 }
 
 .nf-recent-wrap {
@@ -2468,16 +2692,21 @@ body.firetv .hero-actions .btn-secondary {
 
 .nf-facet-pill:hover,
 .nf-facet-pill:focus {
-  background: rgba(253, 85, 118, 0.14);
-  border-color: rgba(248, 138, 104, 0.62);
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.28);
   color: #ffffff;
-  transform: scale(1.06);
+  transform: none;
+}
+
+.nf-facet-pill:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
 }
 
 .nf-facet-pill.is-active {
-  background: rgba(253, 85, 118, 0.22);
-  border-color: rgba(248, 152, 112, 0.78);
-  color: #fff4ef;
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.65);
+  color: #ffffff;
 }
 
 .nf-facet-pill.is-active .nf-facet-count {
@@ -2763,8 +2992,9 @@ html.firetv .player-see-more {
 }
 
 .player-cc.is-on {
-  border-color: rgba(46, 196, 162, 0.7);
-  color: var(--accent);
+  background-color: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.65);
+  color: #ffffff;
 }
 
 .player-cc.is-off {
@@ -2972,9 +3202,8 @@ body.firetv .profile-nav-btn.is-avatar-only {
   box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.22), 0 16px 32px rgba(0, 0, 0, 0.6);
 }
 
-.profile-tile.is-current .profile-tile-label::after {
-  content: ' â€¢';
-  color: var(--accent);
+.profile-tile.is-current .profile-tile-label {
+  color: #ffffff;
 }
 
 .profile-gate-add-form[hidden],
@@ -3067,7 +3296,9 @@ html.firetv .profile-nav-chip {
   backdrop-filter: blur(10px);
   display: grid;
   place-items: center;
-  padding: 28px;
+  padding: 18px;
+  box-sizing: border-box;
+  overflow: auto;
 }
 
 .trailer-shell.hidden {
@@ -3075,22 +3306,80 @@ html.firetv .profile-nav-chip {
 }
 
 .trailer-modal-card {
-  width: min(1060px, 95vw);
-  max-height: 90vh;
+  position: relative;
+  width: min(1060px, calc(100vw - 36px));
+  max-width: 100%;
+  max-height: calc(100vh - 36px);
   display: grid;
-  grid-template-columns: minmax(320px, 500px) minmax(360px, 1fr);
-  gap: 22px;
-  padding: 20px 22px;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 18px;
+  padding: 18px 20px 22px;
   border-radius: 18px;
   background: linear-gradient(155deg, #141a24 0%, #0b0f16 100%);
   border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow: 0 28px 70px rgba(0, 0, 0, 0.72);
-  overflow: visible;
+  overflow-x: hidden;
+  overflow-y: auto;
   align-items: start;
+  box-sizing: border-box;
+}
+
+.trailer-modal-close {
+  position: absolute;
+  grid-column: 1 / -1;
+  grid-row: 1 / -1;
+  top: 12px;
+  right: 12px;
+  z-index: 6;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(10, 14, 22, 0.78);
+  color: #f4f7fb;
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-sizing: border-box;
+  transform: none !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+  filter: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background-image: none !important;
+  /* Keep absolute close out of auto-placement so video/info stay 2-col */
+  justify-self: end;
+  align-self: start;
+}
+
+.trailer-modal-close:hover {
+  outline: none;
+  border-color: rgba(255, 255, 255, 0.45);
+  box-shadow: none !important;
+  background: rgba(20, 26, 36, 0.95);
+  transform: none !important;
+}
+
+.trailer-modal-close:focus,
+.trailer-modal-close:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+  border-color: rgba(255, 255, 255, 0.65);
+  box-shadow: none !important;
+  background: rgba(255, 255, 255, 0.16);
+  transform: scale(1.03);
 }
 
 .trailer-modal-video {
   position: relative;
+  grid-column: 1;
+  grid-row: 1;
   width: 100%;
   aspect-ratio: 16 / 9;
   border-radius: 12px;
@@ -3098,6 +3387,7 @@ html.firetv .profile-nav-chip {
   background: #000000;
   border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+  align-self: start;
 }
 
 .trailer-modal-video iframe {
@@ -3112,20 +3402,27 @@ html.firetv .profile-nav-chip {
 .trailer-modal-info {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
+  grid-column: 2;
+  grid-row: 1;
   min-width: 0;
+  max-width: 100%;
   overflow: visible;
-  padding: 2px 6px 2px 2px;
+  padding: 2px 48px 4px 0;
+  min-height: 0;
+  height: auto;
+  align-self: start;
 }
 
 .trailer-modal-head {
   display: flex;
-  gap: 14px;
+  gap: 12px;
   align-items: flex-start;
+  flex-shrink: 0;
 }
 
 .trailer-modal-poster {
-  width: 68px;
+  width: 64px;
   aspect-ratio: 2 / 3;
   object-fit: cover;
   border-radius: 8px;
@@ -3143,80 +3440,175 @@ html.firetv .profile-nav-chip {
   display: inline-block;
   padding: 3px 8px;
   border-radius: 4px;
-  background: rgba(253, 85, 118, 0.18);
-  border: 1px solid rgba(248, 138, 104, 0.5);
-  color: #ffd8c4;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  color: #f4f4f5;
   font-size: 0.66rem;
   font-weight: 800;
   letter-spacing: 0.05em;
   text-transform: uppercase;
-  margin-bottom: 6px;
+  margin-bottom: 5px;
 }
 
 .trailer-title {
   margin: 0;
-  font-size: 1.45rem;
+  font-size: 1.35rem;
   line-height: 1.2;
   font-weight: 800;
   color: #f4f7fb;
 }
 
 .trailer-modal-meta {
-  margin-top: 6px;
+  margin-top: 5px;
   color: var(--muted);
-  font-size: 0.86rem;
-  line-height: 1.4;
+  font-size: 0.82rem;
+  line-height: 1.35;
 }
 
 .trailer-modal-overview {
   margin: 0;
   color: #d6dfea;
-  font-size: 0.92rem;
-  line-height: 1.5;
+  font-size: 0.88rem;
+  line-height: 1.45;
   display: -webkit-box;
-  -webkit-line-clamp: 6;
+  -webkit-line-clamp: 4;
   -webkit-box-orient: vertical;
   overflow: hidden;
   overflow-wrap: break-word;
+  flex: 0 1 auto;
+  min-height: 0;
 }
 
 .trailer-modal-clip {
   color: #93a4b8;
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   font-weight: 600;
+  flex-shrink: 0;
 }
 
 .trailer-modal-actions {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 6px;
-  margin-top: 2px;
-  padding: 4px 2px 6px;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 6px 4px 8px;
+  max-width: 100%;
+  flex-shrink: 0;
+  overflow: visible;
+  box-sizing: border-box;
 }
 
-.trailer-modal-actions .btn {
-  padding: 4px 8px;
-  font-size: 0.65rem;
-  gap: 4px;
+.trailer-modal-actions .btn,
+.trailer-modal-actions .btn-primary,
+.trailer-modal-actions .btn-secondary,
+.trailer-modal-actions .glass-btn,
+.trailer-modal-actions .glass-btn--sm,
+.trailer-modal-actions .glass-btn--primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
   white-space: nowrap;
+  transform: none !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+  filter: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background-image: none !important;
 }
 
-.trailer-modal-actions .btn svg {
-  width: 11px;
-  height: 11px;
+.trailer-modal-action--primary {
+  min-height: 40px;
+  height: 40px;
+  padding: 0 16px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  line-height: 1;
+  gap: 8px;
+  border-radius: 999px;
+  flex: 0 0 auto;
+  background-color: #f4f4f5 !important;
+  background-image: none !important;
+  border-color: #f4f4f5 !important;
+  color: #0b0c0e !important;
+}
+
+.trailer-modal-action--primary svg {
+  width: 16px;
+  height: 16px;
+}
+
+.trailer-modal-action--icon {
+  width: 40px;
+  min-width: 40px;
+  max-width: 40px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0;
+  border-radius: 999px;
+  flex: 0 0 40px;
+  gap: 0;
+  background-color: rgba(255, 255, 255, 0.08) !important;
+  background-image: none !important;
+  border-color: rgba(255, 255, 255, 0.16) !important;
+  color: #f4f4f5 !important;
+}
+
+.trailer-modal-action--icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.trailer-modal-actions .btn:hover:not(:disabled),
+.trailer-modal-actions .btn:focus,
+.trailer-modal-actions .btn:focus-visible,
+.trailer-modal-actions .btn:active:not(:disabled),
+.trailer-modal-actions .glass-btn:hover:not(:disabled),
+.trailer-modal-actions .glass-btn:focus,
+.trailer-modal-actions .glass-btn:focus-visible,
+.trailer-modal-actions .glass-btn:active:not(:disabled) {
+  transform: none !important;
+}
+
+.trailer-modal-actions .btn:focus,
+.trailer-modal-actions .btn:focus-visible,
+.trailer-modal-actions .glass-btn:focus,
+.trailer-modal-actions .glass-btn:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+  box-shadow: none !important;
 }
 
 @media (max-width: 820px) {
   .trailer-modal-card {
     grid-template-columns: 1fr;
-    gap: 16px;
+    gap: 14px;
     padding: 16px;
     overflow-y: auto;
   }
 
+  .trailer-modal-video,
+  .trailer-modal-info {
+    grid-column: 1;
+  }
+
+  .trailer-modal-video {
+    grid-row: 1;
+  }
+
+  .trailer-modal-info {
+    grid-row: 2;
+    padding-right: 0;
+  }
+
+  .trailer-modal-close {
+    grid-row: 1 / -1;
+  }
+
   .trailer-modal-actions {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
   }
 }
 
@@ -3225,50 +3617,73 @@ html.firetv .trailer-shell {
 }
 
 html.firetv .trailer-modal-card {
-  width: min(900px, 96vw);
-  grid-template-columns: 400px 1fr;
-  gap: 16px;
+  width: min(900px, calc(100vw - 28px));
+  max-width: 100%;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 14px;
   padding: 14px 16px;
   border-radius: 14px;
 }
 
+html.firetv .trailer-modal-close {
+  top: 10px;
+  right: 10px;
+  width: 36px;
+  height: 36px;
+  font-size: 0.95rem;
+}
+
 html.firetv .trailer-modal-poster {
-  width: 50px;
+  width: 48px;
 }
 
 html.firetv .trailer-title {
-  font-size: 1.08rem;
+  font-size: 1.05rem;
 }
 
 html.firetv .trailer-modal-meta {
-  font-size: 0.72rem;
+  font-size: 0.7rem;
 }
 
 html.firetv .trailer-modal-overview {
-  font-size: 0.76rem;
+  font-size: 0.74rem;
   line-height: 1.4;
-  -webkit-line-clamp: 5;
+  -webkit-line-clamp: 4;
 }
 
 html.firetv .trailer-modal-clip {
-  font-size: 0.68rem;
+  font-size: 0.66rem;
 }
 
 html.firetv .trailer-modal-actions {
   flex-wrap: nowrap;
-  gap: 5px;
-  padding: 3px 2px 4px;
+  gap: 7px;
 }
 
-html.firetv .trailer-modal-actions .btn {
-  padding: 3px 7px;
-  font-size: 0.58rem;
-  gap: 3px;
+html.firetv .trailer-modal-action--primary {
+  min-height: 36px;
+  height: 36px;
+  padding: 0 14px;
+  font-size: 0.74rem;
 }
 
-html.firetv .trailer-modal-actions .btn svg {
-  width: 9px;
-  height: 9px;
+html.firetv .trailer-modal-action--primary svg {
+  width: 14px;
+  height: 14px;
+}
+
+html.firetv .trailer-modal-action--icon {
+  width: 36px;
+  min-width: 36px;
+  max-width: 36px;
+  height: 36px;
+  min-height: 36px;
+  flex-basis: 36px;
+}
+
+html.firetv .trailer-modal-action--icon svg {
+  width: 16px;
+  height: 16px;
 }
 
 /* Full Screen trailer mode (works cleanly inside Fire TV WebView & PC browser) */
@@ -3290,6 +3705,13 @@ html.firetv .trailer-modal-actions .btn svg {
   box-shadow: none;
   display: block;
   position: relative;
+}
+
+.trailer-shell.is-fullscreen .trailer-modal-close {
+  top: 18px;
+  right: 18px;
+  z-index: 8;
+  background: rgba(0, 0, 0, 0.55);
 }
 
 .trailer-shell.is-fullscreen .trailer-modal-video {
@@ -3315,7 +3737,8 @@ html.firetv .trailer-modal-actions .btn svg {
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  min-height: 0;
 }
 
 .trailer-shell.is-fullscreen .trailer-modal-poster,
@@ -3327,6 +3750,8 @@ html.firetv .trailer-modal-actions .btn svg {
 
 .trailer-shell.is-fullscreen .trailer-modal-head {
   gap: 0;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .trailer-shell.is-fullscreen .trailer-title {
@@ -3339,11 +3764,17 @@ html.firetv .trailer-modal-actions .btn svg {
 
 .trailer-shell.is-fullscreen .trailer-modal-actions {
   margin-top: 0;
-  padding: 4px;
+  padding: 0;
+  flex: 0 0 auto;
 }
 
 html.firetv .trailer-shell.is-fullscreen .trailer-modal-info {
   padding: 10px 18px 12px;
+}
+
+html.firetv .trailer-shell.is-fullscreen .trailer-modal-close {
+  top: 14px;
+  right: 14px;
 }
 
 .trailer-grid {
@@ -3405,19 +3836,24 @@ html.firetv .trailer-shell.is-fullscreen .trailer-modal-info {
   position: absolute;
   left: 50%;
   top: 46%;
+  z-index: 2;
   transform: translate(-50%, -50%);
   width: 48px;
   height: 48px;
   border-radius: 999px;
-  background: rgba(12, 16, 24, 0.68);
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  color: rgba(248, 250, 252, 0.92);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  /* 50% transparent circle — no peach / brand fill, ever */
+  background: rgba(0, 0, 0, 0.5) !important;
+  background-image: none !important;
+  border: 1px solid rgba(255, 255, 255, 0.55) !important;
+  color: #ffffff !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
   display: grid;
   place-items: center;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
-  transition: transform 0.16s ease, background 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+  box-shadow: none !important;
+  filter: none !important;
+  text-shadow: none !important;
+  transition: transform 0.16s ease;
 }
 
 .trailer-card-play svg {
@@ -3468,18 +3904,26 @@ html.firetv .trailer-shell.is-fullscreen .trailer-modal-info {
 
 .trailer-card:hover .trailer-card-frame,
 .trailer-card:focus .trailer-card-frame {
-  transform: scale(1.04);
-  border-color: rgba(248, 138, 104, 0.72);
-  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.55), 0 0 18px rgba(248, 123, 104, 0.2);
+  transform: scale(1.03);
+  border-color: rgba(255, 255, 255, 0.65);
+  box-shadow: none;
+}
+
+.trailer-card:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
 }
 
 .trailer-card:hover .trailer-card-play,
-.trailer-card:focus .trailer-card-play {
-  transform: translate(-50%, -50%) scale(1.1);
-  background: var(--brand-gradient, linear-gradient(135deg, #fd5576 0%, #f87b68 52%, #f2a35e 100%));
-  border-color: rgba(255, 224, 204, 0.8);
-  color: #120b0e;
-  box-shadow: 0 8px 22px rgba(248, 123, 104, 0.42);
+.trailer-card:focus .trailer-card-play,
+.trailer-card:focus-visible .trailer-card-play {
+  transform: translate(-50%, -50%) scale(1.08);
+  background: rgba(0, 0, 0, 0.5) !important;
+  background-image: none !important;
+  border-color: rgba(255, 255, 255, 0.7) !important;
+  color: #ffffff !important;
+  box-shadow: none !important;
+  filter: none !important;
 }
 
 html.firetv .rail.rail-trailers {
@@ -3501,7 +3945,7 @@ html.firetv .trailer-card-play {
   height: 38px;
 }
 
-/* Top-menu active downloads alert pill â€” count + down arrow */
+/* Top-menu active downloads alert pill — count + down arrow */
 .nav-download-alert {
   display: inline-flex;
   align-items: center;
@@ -3510,14 +3954,16 @@ html.firetv .trailer-card-play {
   justify-content: center;
   padding: 5px 10px;
   border-radius: 999px;
-  border: 1px solid rgba(46, 196, 162, 0.55);
-  background: rgba(46, 196, 162, 0.16);
-  color: #a6ffe8;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(15, 19, 28, 0.75);
+  color: #f4f4f5;
   font-size: 0.82rem;
   font-weight: 800;
   letter-spacing: 0.02em;
   white-space: nowrap;
   cursor: pointer;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
 }
 
@@ -3528,7 +3974,8 @@ html.firetv .trailer-card-play {
 .nav-download-alert:hover,
 .nav-download-alert:focus {
   outline: none;
-  background: rgba(46, 196, 162, 0.34);
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.32);
   transform: scale(1.1);
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
 }
@@ -3541,9 +3988,9 @@ html.firetv .trailer-card-play {
 }
 
 .nav-download-alert.is-stopped {
-  border-color: rgba(239, 68, 68, 0.6);
-  background: rgba(239, 68, 68, 0.18);
-  color: #fecaca;
+  border-color: rgba(255, 255, 255, 0.28);
+  background: rgba(15, 19, 28, 0.82);
+  color: rgba(248, 250, 252, 0.88);
 }
 
 html.firetv .nav-download-alert {
@@ -3558,8 +4005,15 @@ html.firetv .nav-download-arrow {
   height: 11px;
 }
 
-/* Nav clock replaces hamburger â€” still opens App Menu on activate */
+/* Nav clock — opens upcoming holidays; Fire TV long-press still opens App Menu */
+.nav-clock-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
 .nav-clock-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3573,12 +4027,62 @@ html.firetv .nav-download-arrow {
   transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease;
 }
 
+.nav-clock-holiday-dot {
+  position: absolute;
+  top: 3px;
+  right: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+.nav-clock-holiday-dot[hidden] {
+  display: none !important;
+}
+
+.holiday-toast {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 85;
+  box-sizing: border-box;
+  max-width: min(320px, calc(100vw - 24px));
+  padding: 8px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(15, 19, 28, 0.78);
+  backdrop-filter: blur(16px) saturate(120%);
+  -webkit-backdrop-filter: blur(16px) saturate(120%);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
+  color: rgba(248, 250, 252, 0.95);
+  font-size: 0.78rem;
+  font-weight: 650;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.holiday-toast.hidden,
+.holiday-toast[hidden] {
+  display: none !important;
+}
+
 .nav-clock-btn:hover,
 .nav-clock-btn:focus {
   outline: none;
   background: rgba(255, 255, 255, 0.14);
   border-color: rgba(255, 255, 255, 0.28);
   transform: scale(1.06);
+}
+
+.nav-clock-btn:focus-visible,
+html.firetv .nav-clock-btn:focus {
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.55);
 }
 
 .nav-clock {
@@ -3591,6 +4095,157 @@ html.firetv .nav-download-arrow {
   font-variant-numeric: tabular-nums;
 }
 
+.holidays-popover {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 80;
+  box-sizing: border-box;
+  width: 360px;
+  min-width: 340px;
+  max-width: min(380px, calc(100vw - 24px));
+  padding: 12px 14px 10px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(15, 19, 28, 0.78);
+  backdrop-filter: blur(16px) saturate(120%);
+  -webkit-backdrop-filter: blur(16px) saturate(120%);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  color: rgba(248, 250, 252, 0.95);
+}
+
+.holidays-popover.hidden,
+.holidays-popover[hidden] {
+  display: none !important;
+}
+
+.holidays-popover-head {
+  margin: 0 0 8px;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(186, 198, 214, 0.78);
+}
+
+.holidays-popover-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 340px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.28) transparent;
+}
+
+.holidays-popover-body::-webkit-scrollbar {
+  width: 6px;
+}
+
+.holidays-popover-body::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.28);
+  border-radius: 999px;
+}
+
+.holidays-popover-empty,
+.holidays-popover-error {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: rgba(186, 198, 214, 0.85);
+  line-height: 1.35;
+}
+
+.holidays-popover-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 8px 10px;
+  padding: 7px 10px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid transparent;
+  color: inherit;
+  text-align: left;
+  width: 100%;
+  cursor: pointer;
+  transition: border-radius 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.holidays-popover-item:focus,
+.holidays-popover-item:focus-visible {
+  outline: none;
+  border-color: rgba(255, 255, 255, 0.7);
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85);
+}
+
+.holidays-popover-item.is-expanded {
+  align-items: start;
+  border-radius: 16px;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.holidays-popover-date {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: rgba(248, 250, 252, 0.95);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  padding-top: 1px;
+}
+
+.holidays-popover-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.holidays-popover-name {
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: rgba(236, 242, 250, 0.95);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.holidays-popover-item.is-expanded .holidays-popover-name {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+.holidays-popover-english,
+.holidays-popover-scope {
+  display: none;
+  font-size: 0.66rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: rgba(186, 198, 214, 0.88);
+}
+
+.holidays-popover-item.is-expanded .holidays-popover-english,
+.holidays-popover-item.is-expanded .holidays-popover-scope {
+  display: block;
+}
+
+.holidays-popover-away {
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: rgba(186, 198, 214, 0.82);
+  white-space: nowrap;
+  padding-top: 1px;
+}
+
 html.firetv .nav-clock-btn {
   min-height: 28px;
   padding: 3px 8px;
@@ -3598,6 +4253,12 @@ html.firetv .nav-clock-btn {
 
 html.firetv .nav-clock {
   font-size: 0.68rem;
+}
+
+html.firetv .holidays-popover {
+  width: 360px;
+  min-width: 340px;
+  padding: 14px 16px 12px;
 }
 
 .poster-download-bar.is-indeterminate .poster-download-bar-fill {
@@ -3763,7 +4424,7 @@ html.firetv .nav-clock {
 .pick-card-art-fallback {
   width: 100%;
   height: 100%;
-  background: radial-gradient(circle at 30% 30%, rgba(248, 123, 104, 0.22), rgba(16, 21, 31, 0.95));
+  background: radial-gradient(circle at 30% 30%, rgba(255,255,255,0.12), rgba(16, 21, 31, 0.95));
 }
 
 .pick-card-shade {
@@ -3863,9 +4524,9 @@ html.firetv .nav-clock {
   gap: 8px;
   padding: 6px 13px;
   border-radius: 999px;
-  background: rgba(253, 85, 118, 0.14);
-  border: 1px solid rgba(248, 138, 104, 0.44);
-  color: #f8fafc;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f4f4f5;
   font-size: 0.76rem;
   font-weight: 600;
 }
@@ -3873,7 +4534,7 @@ html.firetv .nav-clock {
 .nf-collection-chip svg {
   width: 14px;
   height: 14px;
-  color: #f89870;
+  color: #f4f4f5;
 }
 
 .detail-collection-row {
@@ -3881,8 +4542,10 @@ html.firetv .nav-clock {
 }
 
 .poster.is-current-collection .poster-frame {
-  border-color: rgba(248, 138, 104, 0.85);
-  box-shadow: 0 0 0 2px rgba(248, 123, 104, 0.32);
+  border-color: rgba(255, 255, 255, 0.65);
+  box-shadow: none;
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
 }
 
 .poster-viewing-badge {
@@ -3892,8 +4555,8 @@ html.firetv .nav-clock {
   z-index: 3;
   padding: 2px 7px;
   border-radius: 5px;
-  background: var(--brand-gradient, linear-gradient(135deg, #fd5576 0%, #f2a35e 100%));
-  color: #120b0e;
+  background: #f4f4f5;
+  color: #0b0c0e;
   font-size: 0.56rem;
   font-weight: 800;
   letter-spacing: 0.06em;
@@ -3960,13 +4623,13 @@ html.firetv .nav-clock {
 }
 
 .rating-pill.is-active {
-  background: rgba(251, 191, 36, 0.18);
-  border-color: rgba(251, 191, 36, 0.72);
-  color: #fff8e8;
-  box-shadow: 0 6px 18px rgba(251, 191, 36, 0.2);
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.65);
+  color: #ffffff;
+  box-shadow: none;
 }
 
-/* End-of-Video Overlay â€” compact bottom-right card over playing video */
+/* End-of-Video Overlay — compact bottom-right card over playing video */
 .player-end-overlay {
   position: absolute;
   inset: auto 20px 120px auto;
@@ -4077,10 +4740,10 @@ html.firetv .nav-clock {
 }
 
 .end-rate-pill.is-active {
-  background: rgba(251, 191, 36, 0.2);
-  border-color: rgba(251, 191, 36, 0.78);
-  color: #fff8e8;
-  box-shadow: 0 8px 20px rgba(251, 191, 36, 0.22);
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.65);
+  color: #ffffff;
+  box-shadow: none;
 }
 
 .end-rate-pill--okay.is-active {
@@ -4210,7 +4873,7 @@ html.firetv .nav-clock {
   }
 }
 
-/* â€”â€”â€” PicSee Weather broadcast map â€”â€”â€” */
+/* ——— PicSee Weather broadcast map ——— */
 
 .weather-shell {
   position: fixed;
@@ -4259,9 +4922,14 @@ html.firetv .nav-clock {
   inset: 0;
   z-index: 3;
   pointer-events: none;
-  background:
-    linear-gradient(90deg, rgba(7, 9, 13, 0.92) 0%, rgba(7, 9, 13, 0.55) 34%, rgba(7, 9, 13, 0.12) 58%, transparent 78%),
-    linear-gradient(to bottom, rgba(0, 0, 0, 0.45) 0%, transparent 28%);
+  /* Side fade only — top darkening made the fixed topnav look like a different solid color. */
+  background: linear-gradient(
+    90deg,
+    rgba(7, 9, 13, 0.92) 0%,
+    rgba(7, 9, 13, 0.55) 34%,
+    rgba(7, 9, 13, 0.12) 58%,
+    transparent 78%
+  );
 }
 
 #weather-map {
@@ -4318,9 +4986,13 @@ html.firetv .nav-clock {
   overflow: visible !important;
 }
 
-/* Reuse Movies/Shows category-overlay-* control styles; only clear the fixed topnav. */
+/*
+ * Full-bleed under fixed topnav. Title Y = measured topnav height + same
+ * 18px pad used by Movies / Shows / Latest Trailers overlays.
+ */
 .weather-overlay-bar.category-overlay-bar {
-  padding-top: 78px;
+  top: 0;
+  padding-top: var(--hero-title-top);
 }
 
 .weather-region-picker {
@@ -4370,7 +5042,8 @@ html.firetv .nav-clock {
 }
 
 .weather-region-option.is-active {
-  background: rgba(224, 90, 71, 0.18);
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.65);
   color: #ffffff;
 }
 
@@ -4381,10 +5054,10 @@ html.firetv .nav-clock {
   bottom: 0;
   z-index: 6;
   box-sizing: border-box;
-  width: min(760px, 100%);
-  max-width: 100%;
-  /* Keep copy inside the map safe area â€” above the bottom fade. */
-  padding: 48px 48px 120px;
+  width: auto;
+  max-width: min(310px, calc(100% - 48px));
+  /* Keep panel inside the map safe area — above the bottom fade. */
+  padding: 28px 28px 100px 40px;
   pointer-events: none;
 }
 
@@ -4393,50 +5066,126 @@ html.firetv .nav-clock {
   max-width: 100%;
 }
 
-.weather-hero-title {
+.weather-panel {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 310px;
+  padding: 14px 16px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(15, 19, 28, 0.42);
+  backdrop-filter: blur(14px) saturate(120%);
+  -webkit-backdrop-filter: blur(14px) saturate(120%);
+  box-shadow: none;
+}
+
+.weather-panel-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   margin: 0 0 12px;
+  min-width: 0;
+  max-width: min(420px, 100%);
+}
+
+.weather-hero-title {
+  margin: 0;
+  display: block;
   font-family: var(--font-ui);
   font-weight: 800;
-  font-size: clamp(2.1rem, 4.6vw, 3.8rem);
+  font-size: clamp(2.2rem, 4.2vw, 3.4rem);
   line-height: 0.98;
   letter-spacing: -0.02em;
   color: #ffffff;
-  text-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
-  overflow-wrap: anywhere;
+  text-shadow: 0 6px 22px rgba(0, 0, 0, 0.7), 0 1px 3px rgba(0, 0, 0, 0.85);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.weather-hero-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 14px;
-  max-width: 100%;
-  color: rgba(255, 255, 255, 0.88);
-  font-size: 0.95rem;
+.weather-hero-city,
+.weather-hero-temp {
+  display: inline;
+  font: inherit;
+  font-weight: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  white-space: nowrap;
 }
 
-.weather-hero-meta .hero-meta-text {
-  flex: 1 1 12rem;
-  min-width: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
+.weather-hero-temp::before {
+  content: ' ';
 }
 
 .weather-hero-overview {
-  margin: 0 0 18px;
-  max-width: min(52ch, 100%);
-  color: rgba(226, 232, 240, 0.9);
-  font-size: 1.02rem;
-  line-height: 1.45;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  margin: 0;
+  max-width: 100%;
+  color: rgba(236, 242, 250, 0.92);
+  font-size: 0.95rem;
+  line-height: 1.35;
+  font-weight: 500;
+  white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 3px 14px rgba(0, 0, 0, 0.75), 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+
+.wx-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 14px;
+  row-gap: 8px;
+  margin: 0 0 12px;
+  padding: 0;
+  border: 0;
+}
+
+.wx-fact {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+
+.wx-fact-label {
+  display: block;
+  font-size: 0.54rem;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: rgba(186, 198, 214, 0.7);
+  line-height: 1.15;
+}
+
+.wx-fact-value {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #f4f4f5;
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
 }
 
 .weather-hero-actions {
-  margin-top: 4px;
+  margin-top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.weather-panel .weather-hero-actions .btn,
+.weather-panel .weather-hero-actions .glass-btn {
+  min-height: 32px;
+  padding: 0 12px;
+  font-size: 0.72rem;
+  width: 100%;
+  justify-content: center;
 }
 
 .weather-status {
@@ -4489,10 +5238,15 @@ html.firetv .nav-clock {
 .wx-badge:focus,
 .wx-badge:hover,
 .wx-badge.is-spotlight {
-  border-color: #e05a47;
-  transform: scale(1.04);
+  border-color: rgba(255, 255, 255, 0.65);
+  transform: scale(1.03);
   z-index: 5;
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(244, 140, 127, 0.35);
+  box-shadow: none;
+}
+
+.wx-badge:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
 }
 
 .wx-badge .wx-ani {
@@ -4538,7 +5292,7 @@ html.firetv .nav-clock {
 
 .weather-forecast-card,
 .weather-search-card {
-  width: min(560px, 100%);
+  width: min(980px, 100%);
   max-height: min(78vh, 720px);
   overflow: auto;
   padding: 16px 18px 18px;
@@ -4563,29 +5317,109 @@ html.firetv .nav-clock {
 }
 
 .weather-forecast-body {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.wx-forecast-now {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px 18px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.wx-forecast-now-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.wx-forecast-now-temp {
+  font-size: 2rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1;
+  color: #ffffff;
+}
+
+.wx-forecast-now-label {
+  font-size: 0.82rem;
+  color: rgba(186, 198, 214, 0.9);
+  font-weight: 600;
+}
+
+.wx-forecast-now-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 0;
+}
+
+.wx-forecast-now-facts .wx-fact {
+  padding: 0 12px;
+}
+
+.wx-forecast-now-facts .wx-fact:first-child {
+  padding-left: 0;
+}
+
+.wx-forecast-section {
+  display: flex;
+  flex-direction: column;
   gap: 8px;
+}
+
+.wx-forecast-section-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(186, 198, 214, 0.72);
+}
+
+.wx-forecast-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.wx-forecast-grid--hourly {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+@media (min-width: 900px) {
+  .wx-forecast-grid {
+    grid-template-columns: repeat(10, minmax(0, 1fr));
+  }
+
+  .wx-forecast-grid--hourly {
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+  }
 }
 
 .wx-forecast-day {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
+  gap: 3px;
   padding: 8px 4px 6px;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.04);
   border-top: 2px solid transparent;
+  min-width: 0;
 }
 
 .wx-forecast-day.is-today {
-  background: rgba(224, 90, 71, 0.1);
-  border-top-color: #e05a47;
+  background: rgba(255, 255, 255, 0.08);
+  border-top-color: rgba(255, 255, 255, 0.85);
 }
 
 .wx-forecast-day.is-today .wx-forecast-name {
-  color: #f48c7f;
+  color: #ffffff;
 }
 
 .wx-forecast-name {
@@ -4613,6 +5447,26 @@ html.firetv .nav-clock {
   font-weight: 600;
 }
 
+.wx-forecast-rain {
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: rgba(186, 210, 230, 0.9);
+  min-height: 0.9em;
+}
+
+.wx-forecast-rain.is-empty {
+  visibility: hidden;
+}
+
+.wx-forecast-uv {
+  font-size: 0.52rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgba(220, 220, 220, 0.72);
+}
+
 .weather-search-input {
   width: 100%;
   box-sizing: border-box;
@@ -4628,7 +5482,7 @@ html.firetv .nav-clock {
 }
 
 .weather-search-input:focus {
-  border-color: #e05a47;
+  border-color: rgba(255,255,255,0.85);
 }
 
 .weather-search-results {
@@ -4656,8 +5510,8 @@ html.firetv .nav-clock {
 
 .weather-search-result:hover,
 .weather-search-result:focus {
-  border-color: #e05a47;
-  background: rgba(224, 90, 71, 0.1);
+  border-color: rgba(255,255,255,0.85);
+  background: rgba(255,255,255,0.08);
 }
 
 .weather-search-result strong {
@@ -4829,7 +5683,8 @@ body.firetv .weather-overlay-bar {
 
 html.firetv .weather-hero-copy,
 body.firetv .weather-hero-copy {
-  padding: 40px 36px 110px;
+  padding: 28px 28px 96px 36px;
+  max-width: min(300px, calc(100% - 40px));
 }
 
 html.firetv .wx-badge .wx-ani *,

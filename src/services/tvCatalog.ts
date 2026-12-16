@@ -676,7 +676,32 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
   const thisYearDownloads = moviesByDownload.filter((movie) => Number(movie.year) === currentYear);
   const pickHeroMovie = (pool: typeof moviesByDownload) =>
     pool.find((movie) => movie.backdropUrl) ?? pool[0] ?? null;
+
+  /** Up to 10 Home hero titles — prefer this-year downloads with backdrops, then fill. */
+  const buildHeroCarousel = (limit = 10): typeof moviesByDownload => {
+    const seen = new Set<number>();
+    const out: typeof moviesByDownload = [];
+    const pushPool = (pool: typeof moviesByDownload) => {
+      const ranked = [
+        ...pool.filter((m) => m.backdropUrl),
+        ...pool.filter((m) => !m.backdropUrl),
+      ];
+      for (const movie of ranked) {
+        if (out.length >= limit) break;
+        if (seen.has(movie.id)) continue;
+        seen.add(movie.id);
+        out.push(movie);
+      }
+    };
+    pushPool(thisYearDownloads);
+    pushPool(moviesByDownload);
+    if (out.length < limit) pushPool(movies);
+    return out;
+  };
+
+  const heroes = buildHeroCarousel(10);
   const hero =
+    heroes[0] ??
     pickHeroMovie(thisYearDownloads) ??
     pickHeroMovie(moviesByDownload) ??
     newReleases.find((item) => item.type === 'movie' && item.backdropUrl) ??
@@ -686,10 +711,21 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
 
   // Cache-only: never walk download NAS folders on the Fire TV home request path.
   const downloading = paths ? getCachedActiveDownloads() : [];
+  const watchlist = getWatchlistItems(pid, paths);
+
+  // Mark hero carousel membership for My List toggles on Home.
+  const watchlistKeys = new Set(watchlist.map((item) => `${item.type}:${item.id}`));
+  for (const item of heroes) {
+    (item as { inWatchlist?: boolean }).inWatchlist = watchlistKeys.has(`${item.type}:${item.id}`);
+  }
+  if (hero) {
+    (hero as { inWatchlist?: boolean }).inWatchlist = watchlistKeys.has(`${hero.type}:${hero.id}`);
+  }
 
   return {
     profileId: pid,
     hero,
+    heroes,
     downloading,
     rows: [
       {
@@ -709,6 +745,11 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
         title: 'New TV Releases',
         items: newTvReleases,
         emphasis: true,
+      },
+      {
+        id: 'watchlist',
+        title: 'My List',
+        items: watchlist,
       },
       { id: 'vault', title: 'From the Vault', items: fromTheVault },
       { id: 'under-100', title: 'Under 100 Minutes', items: under100Minutes },
@@ -825,6 +866,7 @@ export function getTvMovie(id: number, profileId?: number) {
     container: resolvedContainer || movie.container || null,
     browserPlayable: browserPlayableFor(movie.file_path, movie.container),
     userRating: getUserRating(pid, 'movie', movie.id),
+    inWatchlist: isOnWatchlist(pid, 'movie', movie.id),
     collection,
     nextInCollection,
   };
@@ -875,6 +917,7 @@ export function getTvSeries(id: number, profileId?: number) {
   return {
     ...mapSeries(series),
     userRating: getUserRating(pid, 'series', series.id),
+    inWatchlist: isOnWatchlist(pid, 'series', series.id),
     episodes: episodes.map((episode) => {
       const filePath = String(episode.file_path || '');
       const container = fastContainer(filePath);
@@ -1204,6 +1247,109 @@ export function setMovieWatched(id: number, watched: boolean, profileId?: number
 
 export function setEpisodeWatched(id: number, watched: boolean, profileId?: number) {
   upsertWatchedFlag(effectiveProfileId(profileId), 'episode', id, watched);
+}
+
+export type WatchlistMediaType = 'movie' | 'series';
+
+export function isOnWatchlist(
+  profileId: number | undefined,
+  mediaType: WatchlistMediaType,
+  mediaId: number,
+): boolean {
+  const pid = effectiveProfileId(profileId);
+  const row = getDb()
+    .prepare(
+      `SELECT 1 AS ok FROM profile_watchlist
+       WHERE profile_id = ? AND media_type = ? AND media_id = ?`,
+    )
+    .get(pid, mediaType, mediaId) as { ok?: number } | undefined;
+  return Boolean(row?.ok);
+}
+
+export function setWatchlist(
+  mediaType: WatchlistMediaType,
+  mediaId: number,
+  onList: boolean,
+  profileId?: number,
+): { ok: true; inWatchlist: boolean } {
+  const pid = effectiveProfileId(profileId);
+  const id = Number(mediaId);
+  if (!Number.isFinite(id) || id <= 0) {
+    throw new Error('Invalid media id');
+  }
+  if (mediaType !== 'movie' && mediaType !== 'series') {
+    throw new Error('Invalid media type');
+  }
+  const db = getDb();
+  if (onList) {
+    const exists =
+      mediaType === 'movie'
+        ? db.prepare(`SELECT 1 AS ok FROM movies WHERE id = ?`).get(id)
+        : db.prepare(`SELECT 1 AS ok FROM series WHERE id = ?`).get(id);
+    if (!exists) throw new Error('Title not found');
+    db.prepare(
+      `INSERT INTO profile_watchlist (profile_id, media_type, media_id, created_at)
+       VALUES (?, ?, ?, datetime('now'))
+       ON CONFLICT(profile_id, media_type, media_id) DO NOTHING`,
+    ).run(pid, mediaType, id);
+  } else {
+    db.prepare(
+      `DELETE FROM profile_watchlist
+       WHERE profile_id = ? AND media_type = ? AND media_id = ?`,
+    ).run(pid, mediaType, id);
+  }
+  return { ok: true, inWatchlist: onList };
+}
+
+/** Newest-added My List titles for the Home rail (movies + series). */
+export function getWatchlistItems(profileId?: number, paths?: AppPaths) {
+  const pid = effectiveProfileId(profileId);
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT media_type, media_id, created_at
+       FROM profile_watchlist
+       WHERE profile_id = ?
+       ORDER BY datetime(created_at) DESC
+       LIMIT 40`,
+    )
+    .all(pid) as Array<{ media_type: string; media_id: number; created_at: string }>;
+
+  const items: Array<ReturnType<typeof mapMovie> | ReturnType<typeof mapSeries>> = [];
+  for (const row of rows) {
+    if (row.media_type === 'movie') {
+      const movie = db
+        .prepare(
+          `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
+                  m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds, m.import_source,
+                  COALESCE(w.watched, 0) AS watched,
+                  COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds
+           FROM movies m
+           LEFT JOIN profile_watch_state w
+             ON w.profile_id = ? AND w.media_type = 'movie' AND w.media_id = m.id
+           WHERE m.id = ?`,
+        )
+        .get(pid, row.media_id) as MovieRow | undefined;
+      if (movie) {
+        const mapped = mapMovie(movie, paths) as ReturnType<typeof mapMovie> & { inWatchlist?: boolean };
+        mapped.inWatchlist = true;
+        items.push(mapped);
+      }
+    } else if (row.media_type === 'series') {
+      const series = db
+        .prepare(
+          `SELECT id, title, year, overview, genres, poster_path, backdrop_path, date_added, watched
+           FROM series WHERE id = ?`,
+        )
+        .get(row.media_id) as SeriesRow | undefined;
+      if (series) {
+        const mapped = mapSeries(series) as ReturnType<typeof mapSeries> & { inWatchlist?: boolean };
+        mapped.inWatchlist = true;
+        items.push(mapped);
+      }
+    }
+  }
+  return items;
 }
 
 export function getEpisode(id: number, profileId?: number) {

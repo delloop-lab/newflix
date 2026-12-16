@@ -94,22 +94,35 @@ nav {
 }
 
 .nav-item.active {
-  box-shadow: inset 3px 0 0 var(--accent);
+  box-shadow: inset 3px 0 0 #f4f4f5;
+}
+
+.nav-item:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
 }
 
 .tv-preview-link {
   display: inline-block;
   text-decoration: none;
-  color: var(--bg);
-  background: var(--accent);
+  color: #0b0c0e;
+  background: #f4f4f5;
   border-radius: 999px;
   padding: 12px 14px;
   text-align: center;
   font-weight: 700;
+  border: 1px solid #f4f4f5;
 }
 
 .tv-preview-link:hover {
-  filter: brightness(1.05);
+  background: #ffffff;
+  border-color: #ffffff;
+  filter: none;
+}
+
+.tv-preview-link:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
 }
 
 .sidebar-foot {
@@ -933,7 +946,14 @@ main {
 
 .color-swatch.is-selected {
   border-color: #ffffff;
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.25);
+  box-shadow: none;
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.color-swatch:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
 }
 
 .download-progress-label {
@@ -1278,77 +1298,44 @@ select:focus {
   max-width: 520px;
 }
 
-#weather-regions-list.weather-regions-grid {
+/* Plain one-line wrapping toggles (Weather regions + Screensaver) */
+#weather-regions-list.weather-regions-grid,
+.screensaver-mode-list {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 10px;
+  gap: 10px 16px;
   margin: 0 0 14px;
 }
 
-#weather-regions-list.weather-regions-grid .checkbox-row {
+#weather-regions-list.weather-regions-grid .checkbox-row,
+.screensaver-mode-option {
   display: inline-flex;
   align-items: center;
   gap: 7px;
   margin: 0;
-  padding: 6px 12px;
-  border-radius: 999px;
-  background: rgba(15, 19, 28, 0.56);
-  border: 1px solid rgba(255, 255, 255, 0.13);
-  color: rgba(241, 245, 249, 0.88);
-  font-size: 0.84rem;
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  color: rgba(241, 245, 249, 0.92);
+  font-size: 0.88rem;
   line-height: 1.25;
   white-space: nowrap;
   user-select: none;
-  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+  cursor: pointer;
 }
 
-#weather-regions-list.weather-regions-grid .checkbox-row:hover {
-  border-color: rgba(248, 138, 104, 0.58);
-  background: rgba(253, 85, 118, 0.12);
+#weather-regions-list.weather-regions-grid .checkbox-row:hover,
+.screensaver-mode-option:hover {
   color: #ffffff;
 }
 
-#weather-regions-list.weather-regions-grid .checkbox-row:has(input:checked) {
-  border-color: rgba(248, 138, 104, 0.68);
-  background: rgba(253, 85, 118, 0.16);
-  color: #ffffff;
-}
-
-#weather-regions-list.weather-regions-grid .checkbox-row input {
+#weather-regions-list.weather-regions-grid .checkbox-row input,
+.screensaver-mode-option input {
   width: 15px;
   height: 15px;
-  margin: 0;
-  accent-color: #f87b68;
-  cursor: pointer;
-}
-
-/* Plain screensaver radios — no shaded pills */
-.screensaver-mode-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 0 0 14px;
-}
-
-.screensaver-mode-option {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 0;
-  padding: 0;
-  color: rgba(241, 245, 249, 0.92);
-  font-size: 0.92rem;
-  line-height: 1.3;
-  cursor: pointer;
-  user-select: none;
-  background: none;
-  border: none;
-}
-
-.screensaver-mode-option input {
-  width: 16px;
-  height: 16px;
   margin: 0;
   accent-color: #cbd5e1;
   cursor: pointer;
@@ -1406,8 +1393,8 @@ select:focus {
 }
 
 .torlnk-chart-btn.is-active {
-  border-color: rgba(229, 9, 20, 0.7);
-  background: rgba(229, 9, 20, 0.16);
+  border-color: rgba(255, 255, 255, 0.65);
+  background: rgba(255, 255, 255, 0.16);
   color: #fff;
 }
 
@@ -1807,7 +1794,7 @@ select:focus {
   inset: 0;
   width: 38%;
   border-radius: 999px;
-  background: linear-gradient(90deg, rgba(253, 85, 118, 0.3), #fb7463, rgba(249, 157, 70, 0.3));
+  background: rgba(255, 255, 255, 0.45);
   animation: torlnk-indeterminate 1.4s ease-in-out infinite;
 }
 

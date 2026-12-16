@@ -82,6 +82,7 @@ import {
   setWeatherHomeCity,
   type WeatherHomeCity,
 } from './services/weatherRegions.js';
+import { getUpcomingHolidays } from './services/holidays.js';
 import {
   getScreensaverMode,
   listScreensaverModeOptions,
@@ -124,8 +125,10 @@ import {
   updateEpisodeProgress,
   setMovieWatched,
   setEpisodeWatched,
+  setWatchlist,
   setMediaRating,
   type UserRatingValue,
+  type WatchlistMediaType,
 } from './services/tvCatalog.js';
 import { streamMediaFile } from './services/mediaStream.js';
 import { initDeleteGuard } from './services/deleteGuard.js';
@@ -545,6 +548,19 @@ async function main(): Promise<void> {
       regions: getEnabledWeatherRegions(),
       homeCity: getWeatherHomeCity(),
     };
+  });
+
+  app.get('/api/holidays', async (_request, reply) => {
+    try {
+      const data = await getUpcomingHolidays();
+      // Browser was caching the old 4-item payload for up to an hour.
+      reply.header('Cache-Control', 'no-store');
+      return data;
+    } catch (error) {
+      return reply.code(502).send({
+        error: error instanceof Error ? error.message : 'Holiday lookup unavailable',
+      });
+    }
   });
 
   app.get('/api/settings/screensaver', async (_request, reply) => {
@@ -973,10 +989,16 @@ async function main(): Promise<void> {
 
   app.get('/api/tv/home', async (request) => {
     const data = await getTvHome(paths, reqProfileId(request));
-    const hero = data.hero;
-    if (hero && (hero.type === 'movie' || hero.type === 'series')) {
-      // Source lookup touches the NAS; send Home first.
-      setImmediate(() => prewarmHeroPreview(paths, hero.type as HeroPreviewType, hero.id));
+    const heroes = Array.isArray((data as { heroes?: unknown }).heroes)
+      ? ((data as { heroes: Array<{ type?: string; id?: number }> }).heroes || [])
+      : data.hero
+        ? [data.hero]
+        : [];
+    // Prewarm the first couple of carousel clips; NAS lookup stays off the request path.
+    for (const item of heroes.slice(0, 3)) {
+      if (item && (item.type === 'movie' || item.type === 'series') && Number(item.id) > 0) {
+        setImmediate(() => prewarmHeroPreview(paths, item.type as HeroPreviewType, Number(item.id)));
+      }
     }
     return data;
   });
@@ -1096,6 +1118,27 @@ async function main(): Promise<void> {
       return { ok: true, watched: Boolean(request.body?.watched) };
     },
   );
+
+  app.post<{
+    Body: { mediaType?: string; mediaId?: number; onList?: boolean };
+  }>('/api/tv/watchlist', async (request, reply) => {
+    const pid = reqProfileId(request);
+    const mediaType = String(request.body?.mediaType || '');
+    const mediaId = Number(request.body?.mediaId);
+    const onList = Boolean(request.body?.onList);
+    if (mediaType !== 'movie' && mediaType !== 'series') {
+      return reply.code(400).send({ error: 'mediaType must be movie or series' });
+    }
+    if (!Number.isFinite(mediaId) || mediaId <= 0) {
+      return reply.code(400).send({ error: 'Invalid mediaId' });
+    }
+    try {
+      return setWatchlist(mediaType as WatchlistMediaType, mediaId, onList, pid);
+    } catch (error) {
+      return reply.code(404).send({ error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+
   app.post<{ Params: { id: string }; Body: { rating?: string | null } }>(
     '/api/tv/movies/:id/rating',
     async (request, reply) => {

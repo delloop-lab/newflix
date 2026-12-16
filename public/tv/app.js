@@ -74,9 +74,37 @@ function isIntroSoundEnabled() {
   return saved === 'true';
 }
 
+function sendTrailerHeroCommand(func, args = []) {
+  const frame = document.getElementById('hero-trailer-frame');
+  if (!frame?.contentWindow) return;
+  try {
+    frame.contentWindow.postMessage(
+      JSON.stringify({ event: 'command', func, args }),
+      '*',
+    );
+  } catch {
+    /* ignore */
+  }
+}
+
+function applyHeroPreviewSoundPref() {
+  const wantSound = isIntroSoundEnabled();
+  document.querySelectorAll('.hero-preview-video').forEach((el) => {
+    if (!(el instanceof HTMLVideoElement)) return;
+    el.muted = !wantSound;
+    el.defaultMuted = !wantSound;
+    if (wantSound) el.removeAttribute('muted');
+    else el.setAttribute('muted', '');
+  });
+  // Latest Trailers YouTube billboard follows the same speaker preference.
+  sendTrailerHeroCommand(wantSound ? 'unMute' : 'mute');
+  sendTrailerHeroCommand('setVolume', [wantSound ? 100 : 0]);
+}
+
 function setIntroSoundEnabled(enabled) {
   localStorage.setItem(SOUND_PREF_KEY, enabled ? 'true' : 'false');
   syncSoundToggle();
+  applyHeroPreviewSoundPref();
   if (!enabled) stopIntroSound();
 }
 
@@ -103,6 +131,9 @@ function stopIntroSound() {
       /* ignore */
     }
   }
+  document.querySelectorAll('.hero-preview-video').forEach((el) => {
+    if (el instanceof HTMLVideoElement) el.muted = true;
+  });
 }
 
 function setSplashWaiting(waiting) {
@@ -547,6 +578,11 @@ function renderHero(item, { showOverview = true, showPickForMe = false, libraryC
             <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
             More Info
           </button>
+          ${
+            item.type === 'movie' || item.type === 'series'
+              ? `<button class="btn btn-secondary" type="button" data-watchlist-type="${escapeHtml(item.type)}" data-watchlist-id="${item.id}" data-watchlist-on="${item.inWatchlist ? '1' : '0'}" tabindex="0" aria-pressed="${item.inWatchlist ? 'true' : 'false'}" aria-label="${item.inWatchlist ? 'Remove from My List' : 'Add to My List'}"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="${item.inWatchlist ? 'M19 13H5v-2h14v2z' : 'M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z'}"/></svg><span>My List</span></button>`
+              : ''
+          }
           ${
             showPickForMe
               ? `<button class="btn btn-secondary btn-pick-for-me" type="button" data-pick-for-me="1" tabindex="0">
@@ -1192,8 +1228,8 @@ function tvHeaders(extra = {}) {
   return headers;
 }
 
-async function fetchJson(url) {
-  const response = await fetch(url, { headers: tvHeaders() });
+async function fetchJson(url, { cache = 'default' } = {}) {
+  const response = await fetch(url, { headers: tvHeaders(), cache });
   if (!response.ok) throw new Error(`Request failed (${response.status})`);
   return response.json();
 }
@@ -1373,6 +1409,15 @@ window.__picseeSeeMore = (type, id) => {
  * Returns true when handled in-app (app must NOT quit).
  */
 window.__picseeHandleBack = () => {
+  const toast = holidayToastEl();
+  if (toast && !toast.classList.contains('hidden') && !toast.hidden) {
+    dismissHolidayToast();
+    return true;
+  }
+  if (isHolidaysPopoverOpen()) {
+    closeHolidaysPopover({ restoreFocus: true });
+    return true;
+  }
   if (typeof window.isPicSeeWeatherOpen === 'function' && window.isPicSeeWeatherOpen()) {
     window.closePicSeeWeather?.();
     return true;
@@ -1492,11 +1537,13 @@ function teardownHeroPreview() {
     /* ignore */
   }
   activeHeroPreviewCleanup = null;
+  teardownTrailerHeroBillboard();
 }
 
 /**
- * Play the 5-second silent hero preview clip first (once ready), then crossfade
+ * Play the 5-second hero preview clip first (once ready), then crossfade
  * smoothly back to the gently panning backdrop photo underneath.
+ * Audio follows the remembered speaker preference (hero mute button).
  */
 function initHeroPreview(root) {
   teardownHeroPreview();
@@ -1562,12 +1609,21 @@ function initHeroPreview(root) {
     }
   };
 
+  const applyMuteFromPref = () => {
+    const wantSound = isIntroSoundEnabled();
+    video.muted = !wantSound;
+    video.defaultMuted = !wantSound;
+    if (wantSound) video.removeAttribute('muted');
+    else video.setAttribute('muted', '');
+  };
+
   const markPlaying = () => {
     if (disposed || finished || !video.isConnected) {
       releaseVideo();
       return;
     }
     video.classList.add('is-visible');
+    applyMuteFromPref();
     if (!stopTimer) {
       stopTimer = window.setTimeout(() => fadeBackToBackdrop(), 5000);
     }
@@ -1578,6 +1634,7 @@ function initHeroPreview(root) {
     if (video.readyState < 2) return;
 
     started = true;
+    // Start muted so autoplay policies allow playback, then unmute if preferred.
     video.muted = true;
     video.defaultMuted = true;
     video.playsInline = true;
@@ -1590,17 +1647,32 @@ function initHeroPreview(root) {
 
     const playPromise = video.play();
     if (playPromise && typeof playPromise.then === 'function') {
-      playPromise.then(markPlaying).catch(() => {
-        started = false;
-        playAttempts += 1;
-        if (disposed || finished) return;
-        if (playAttempts >= MAX_PLAY_ATTEMPTS) {
-          fadeBackToBackdrop({ immediate: true });
-          return;
-        }
-        // Autoplay can be blocked until a later remote/keyboard gesture on TV WebViews.
-        playRetryTimer = window.setTimeout(() => tryPlay(), 700 * playAttempts);
-      });
+      playPromise
+        .then(() => {
+          markPlaying();
+          if (isIntroSoundEnabled()) {
+            video.muted = false;
+            video.removeAttribute('muted');
+            const unmutePlay = video.play();
+            if (unmutePlay && typeof unmutePlay.catch === 'function') {
+              unmutePlay.catch(() => {
+                // Stay muted until the next user gesture if the browser blocks audio.
+                video.muted = true;
+              });
+            }
+          }
+        })
+        .catch(() => {
+          started = false;
+          playAttempts += 1;
+          if (disposed || finished) return;
+          if (playAttempts >= MAX_PLAY_ATTEMPTS) {
+            fadeBackToBackdrop({ immediate: true });
+            return;
+          }
+          // Autoplay can be blocked until a later remote/keyboard gesture on TV WebViews.
+          playRetryTimer = window.setTimeout(() => tryPlay(), 700 * playAttempts);
+        });
     } else {
       markPlaying();
     }
@@ -1610,7 +1682,16 @@ function initHeroPreview(root) {
   const onEnded = () => fadeBackToBackdrop();
   const onError = () => fadeBackToBackdrop({ immediate: true });
   const onUserGesture = () => {
-    if (!started && !finished && !disposed) tryPlay();
+    if (disposed || finished) return;
+    if (!started) {
+      tryPlay();
+      return;
+    }
+    // Unmute a playing clip after the first gesture when sound is enabled.
+    if (isIntroSoundEnabled() && video.muted && !video.paused) {
+      video.muted = false;
+      video.removeAttribute('muted');
+    }
   };
 
   const cleanup = () => {
@@ -1650,6 +1731,7 @@ function initHeroPreview(root) {
       const info = await res.json();
       if (disposed || finished || document.hidden || !video.isConnected) return;
       if (info.ready) {
+        // Begin muted for autoplay; applyMuteFromPref / tryPlay will unmute when allowed.
         video.muted = true;
         video.defaultMuted = true;
         video.playsInline = true;
@@ -1678,6 +1760,7 @@ function initHeroPreview(root) {
 
 function bindHeroActions(root) {
   initHeroPreview(root);
+  bindWatchlistButtons(root);
 
   root.querySelectorAll('.hero-mute').forEach((button) => {
     button.addEventListener('click', () => {
@@ -2186,13 +2269,11 @@ function renderRows(rows) {
       const isLandscape = row.layout === 'landscape' || row.id === 'continue' || row.id === 'next';
       const title = row.title;
       const newPill =
-        row.id === 'new-movies'
-          ? 'Movies'
-          : row.id === 'new-tv'
-            ? 'TV'
-            : isNewRow
-              ? 'Just added'
-              : '';
+        row.id === 'new-movies' || row.id === 'new-tv'
+          ? ''
+          : isNewRow
+            ? 'Just added'
+            : '';
       return `
       <section class="row ${isNewRow ? 'row-new-releases' : ''} ${isDownloadingRow ? 'row-downloading' : ''} ${isLandscape ? 'row-next-watch' : ''}">
         <div class="row-heading">
@@ -2262,6 +2343,275 @@ function formatNavClock(date = new Date()) {
 function updateNavClock() {
   const el = document.getElementById('nav-clock');
   if (el) el.textContent = formatNavClock();
+}
+
+function holidaysPopoverEl() {
+  return document.getElementById('holidays-popover');
+}
+
+function holidaysPopoverBody() {
+  return document.getElementById('holidays-popover-body');
+}
+
+function isHolidaysPopoverOpen() {
+  const pop = holidaysPopoverEl();
+  return Boolean(pop && !pop.classList.contains('hidden') && !pop.hidden);
+}
+
+function formatHolidayDate(isoDate) {
+  const parts = String(isoDate || '').split('-').map(Number);
+  if (parts.length < 3 || parts.some((n) => !Number.isFinite(n))) return isoDate || '—';
+  const [y, m, d] = parts;
+  const date = new Date(y, m - 1, d);
+  return date.toLocaleDateString(undefined, {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  });
+}
+
+function formatDaysAway(daysAway) {
+  const n = Number(daysAway);
+  if (!Number.isFinite(n)) return '';
+  if (n <= 0) return 'today';
+  if (n === 1) return 'in 1 day';
+  return `in ${n} days`;
+}
+
+function formatHolidayScope(row) {
+  const scope = String(row?.scope || 'National');
+  if (scope === 'Local' && row?.municipality) {
+    return `Local · ${row.municipality}`;
+  }
+  if (scope === 'Observance') return 'Optional · Regional';
+  if (scope === 'Regional') {
+    const label = row?.regionLabel ? String(row.regionLabel) : '';
+    if (!label) return 'Regional';
+    // AU / US style short codes read better as State · WA
+    if (/^[A-Z]{2,3}$/.test(label)) return `State · ${label}`;
+    return `Regional · ${label}`;
+  }
+  return scope;
+}
+
+const HOLIDAY_TOAST_KEY = 'picsee.holidayToastDay';
+let holidayToastTimer = 0;
+let holidayReminderCache = null;
+let holidayReminderFetchedAt = 0;
+
+function holidayToastEl() {
+  return document.getElementById('holiday-toast');
+}
+
+function holidayDotEl() {
+  return document.getElementById('nav-clock-holiday-dot');
+}
+
+function isVideoPlaybackActive() {
+  if (playerShell && !playerShell.classList.contains('hidden')) return true;
+  if (typeof isTrailerOpen === 'function' && isTrailerOpen()) return true;
+  return false;
+}
+
+function localDayKey(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function dismissHolidayToast() {
+  window.clearTimeout(holidayToastTimer);
+  holidayToastTimer = 0;
+  const toast = holidayToastEl();
+  if (!toast) return;
+  toast.classList.add('hidden');
+  toast.hidden = true;
+  toast.setAttribute('aria-hidden', 'true');
+  toast.textContent = '';
+}
+
+function showHolidayToast(holidayName) {
+  const toast = holidayToastEl();
+  if (!toast) return;
+  const label = String(holidayName || 'Holiday').trim() || 'Holiday';
+  toast.textContent = `Today · ${label}`;
+  toast.classList.remove('hidden');
+  toast.hidden = false;
+  toast.setAttribute('aria-hidden', 'false');
+  window.clearTimeout(holidayToastTimer);
+  holidayToastTimer = window.setTimeout(() => dismissHolidayToast(), 8000);
+}
+
+function setHolidayClockDot(on) {
+  const dot = holidayDotEl();
+  if (!dot) return;
+  if (on) {
+    dot.hidden = false;
+    dot.removeAttribute('hidden');
+  } else {
+    dot.hidden = true;
+    dot.setAttribute('hidden', '');
+  }
+}
+
+async function syncTodayHolidayReminder({ force = false } = {}) {
+  const now = Date.now();
+  if (!force && holidayReminderCache && now - holidayReminderFetchedAt < 15 * 60 * 1000) {
+    applyTodayHolidayReminder(holidayReminderCache);
+    return;
+  }
+  try {
+    const data = await fetchJson('/api/holidays?v=3', { cache: 'no-store' });
+    holidayReminderCache = data;
+    holidayReminderFetchedAt = now;
+    applyTodayHolidayReminder(data);
+  } catch {
+    setHolidayClockDot(false);
+  }
+}
+
+function applyTodayHolidayReminder(data) {
+  const holidays = Array.isArray(data?.holidays) ? data.holidays : [];
+  const today = holidays.find((row) => Number(row?.daysAway) === 0) || null;
+  setHolidayClockDot(Boolean(today));
+  if (!today) return;
+
+  const day = localDayKey();
+  let seen = '';
+  try {
+    seen = localStorage.getItem(HOLIDAY_TOAST_KEY) || '';
+  } catch {
+    seen = '';
+  }
+  if (seen === day) return;
+  if (isVideoPlaybackActive()) return;
+  if (document.hidden) return;
+
+  try {
+    localStorage.setItem(HOLIDAY_TOAST_KEY, day);
+  } catch {
+    /* private mode */
+  }
+  const name = today.localName || today.name || 'Holiday';
+  showHolidayToast(name);
+}
+
+function namesDiffer(localName, englishName) {
+  const local = String(localName || '').trim().toLowerCase();
+  const english = String(englishName || '').trim().toLowerCase();
+  if (!english || !local) return false;
+  return local !== english;
+}
+
+function closeHolidaysPopover({ restoreFocus = false } = {}) {
+  const pop = holidaysPopoverEl();
+  if (!pop) return;
+  pop.classList.add('hidden');
+  pop.hidden = true;
+  pop.setAttribute('aria-hidden', 'true');
+  navMenuBtn?.setAttribute('aria-expanded', 'false');
+  if (restoreFocus) navMenuBtn?.focus({ preventScroll: true });
+}
+
+function toggleHolidayRowExpanded(item) {
+  if (!item) return;
+  const body = holidaysPopoverBody();
+  const wasExpanded = item.classList.contains('is-expanded');
+  body?.querySelectorAll('.holidays-popover-item.is-expanded').forEach((el) => {
+    el.classList.remove('is-expanded');
+    el.setAttribute('aria-expanded', 'false');
+  });
+  if (!wasExpanded) {
+    item.classList.add('is-expanded');
+    item.setAttribute('aria-expanded', 'true');
+  }
+}
+
+function bindHolidayRowExpand(body) {
+  if (!body || body.dataset.expandBound === '1') return;
+  body.dataset.expandBound = '1';
+  body.addEventListener('click', (event) => {
+    const item = event.target?.closest?.('.holidays-popover-item');
+    if (!item || !body.contains(item)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    toggleHolidayRowExpanded(item);
+  });
+  body.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    const item = event.target?.closest?.('.holidays-popover-item');
+    if (!item || !body.contains(item)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    toggleHolidayRowExpanded(item);
+  });
+}
+
+async function renderHolidaysPopover() {
+  const body = holidaysPopoverBody();
+  if (!body) return;
+  bindHolidayRowExpand(body);
+  body.innerHTML = `<p class="holidays-popover-empty">Loading…</p>`;
+  try {
+    const data = await fetchJson('/api/holidays?v=3', { cache: 'no-store' });
+    holidayReminderCache = data;
+    holidayReminderFetchedAt = Date.now();
+    applyTodayHolidayReminder(data);
+    const holidays = Array.isArray(data?.holidays) ? data.holidays : [];
+    if (!holidays.length) {
+      const where = data?.countryName || data?.countryCode || 'this area';
+      body.innerHTML = `<p class="holidays-popover-empty">No upcoming public holidays for ${escapeHtml(String(where))}.</p>`;
+      return;
+    }
+    body.innerHTML = holidays
+      .slice(0, 12)
+      .map((row, idx) => {
+        const localName = row.localName || row.name || 'Holiday';
+        const englishName = row.name || '';
+        const showEnglish = namesDiffer(localName, englishName);
+        const scopeLabel = formatHolidayScope(row);
+        return `<button class="holidays-popover-item" type="button" tabindex="0" data-holiday-idx="${idx}" aria-expanded="false">
+          <span class="holidays-popover-date">${escapeHtml(formatHolidayDate(row.date))}</span>
+          <span class="holidays-popover-main">
+            <span class="holidays-popover-name">${escapeHtml(String(localName))}</span>
+            ${
+              showEnglish
+                ? `<span class="holidays-popover-english">${escapeHtml(String(englishName))}</span>`
+                : ''
+            }
+            <span class="holidays-popover-scope">${escapeHtml(scopeLabel)}</span>
+          </span>
+          <span class="holidays-popover-away">${escapeHtml(formatDaysAway(row.daysAway))}</span>
+        </button>`;
+      })
+      .join('');
+  } catch {
+    body.innerHTML = `<p class="holidays-popover-error">Holidays unavailable right now.</p>`;
+  }
+}
+
+async function openHolidaysPopover() {
+  const pop = holidaysPopoverEl();
+  if (!pop) return;
+  pop.classList.remove('hidden');
+  pop.hidden = false;
+  pop.setAttribute('aria-hidden', 'false');
+  navMenuBtn?.setAttribute('aria-expanded', 'true');
+  await renderHolidaysPopover();
+  window.setTimeout(() => {
+    if (!isHolidaysPopoverOpen()) return;
+    const first = pop.querySelector('.holidays-popover-item');
+    (first || navMenuBtn)?.focus?.({ preventScroll: true });
+  }, 40);
+}
+
+function toggleHolidaysPopover() {
+  if (isHolidaysPopoverOpen()) {
+    closeHolidaysPopover({ restoreFocus: true });
+    return;
+  }
+  void openHolidaysPopover();
 }
 
 function jumpToDownloadingRow() {
@@ -2410,18 +2760,167 @@ function scheduleHomeHeroRefresh() {
   }, msUntilNextClockHour());
 }
 
+/** Home main-hero carousel (up to 10 titles from /api/tv/home heroes). */
+let homeHeroItems = [];
+let homeHeroIndex = 0;
+
+function renderHomeHeroCarousel(items) {
+  if (!items.length) {
+    return `<div class="empty">Your TV library is empty. Import a movie or episode to see the poster home screen.</div>`;
+  }
+  const multi = items.length > 1;
+  const dots = multi
+    ? `<div class="home-hero-dots" role="tablist" aria-label="Featured titles">
+        ${items
+          .map(
+            (_, i) =>
+              `<button type="button" class="home-hero-dot${i === 0 ? ' is-active' : ''}" data-home-hero-index="${i}" role="tab" aria-selected="${i === 0 ? 'true' : 'false'}" tabindex="${i === 0 ? '0' : '-1'}" aria-label="Featured title ${i + 1} of ${items.length}"></button>`,
+          )
+          .join('')}
+      </div>`
+    : '';
+  const nav = multi
+    ? `<button type="button" class="home-hero-nav home-hero-prev" data-home-hero-dir="-1" tabindex="0" aria-label="Previous featured title">
+         <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>
+       </button>
+       <button type="button" class="home-hero-nav home-hero-next" data-home-hero-dir="1" tabindex="0" aria-label="Next featured title">
+         <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
+       </button>`
+    : '';
+  return `
+    <div class="home-hero-carousel${multi ? ' is-multi' : ''}" data-home-hero-count="${items.length}">
+      <div class="home-hero-slide-host">
+        ${renderHero(items[0], { showPickForMe: true })}
+      </div>
+      ${nav}
+      ${dots}
+    </div>`;
+}
+
+function syncHomeHeroChrome() {
+  const carousel = screen?.querySelector('.home-hero-carousel');
+  if (!carousel || !homeHeroItems.length) return;
+  carousel.querySelectorAll('.home-hero-dot').forEach((dot, i) => {
+    const active = i === homeHeroIndex;
+    dot.classList.toggle('is-active', active);
+    dot.setAttribute('aria-selected', active ? 'true' : 'false');
+    dot.tabIndex = active ? 0 : -1;
+  });
+  const prev = carousel.querySelector('.home-hero-prev');
+  const next = carousel.querySelector('.home-hero-next');
+  if (prev) prev.disabled = homeHeroItems.length < 2;
+  if (next) next.disabled = homeHeroItems.length < 2;
+}
+
+function setHomeHeroIndex(nextIndex, { focusPlay = false } = {}) {
+  if (!homeHeroItems.length) return;
+  const count = homeHeroItems.length;
+  const index = ((Number(nextIndex) % count) + count) % count;
+  if (index === homeHeroIndex && screen?.querySelector('.home-hero-slide-host .hero')) {
+    syncHomeHeroChrome();
+    return;
+  }
+  homeHeroIndex = index;
+  const host = screen?.querySelector('.home-hero-slide-host');
+  const carousel = screen?.querySelector('.home-hero-carousel');
+  if (!host || !carousel) return;
+
+  const item = homeHeroItems[homeHeroIndex];
+  host.classList.remove('is-in');
+  host.classList.add('is-out');
+  window.setTimeout(() => {
+    host.innerHTML = renderHero(item, { showPickForMe: true });
+    bindHeroActions(host);
+    syncHomeHeroChrome();
+    host.classList.remove('is-out');
+    host.classList.add('is-in');
+    if (focusPlay) {
+      host.querySelector('.hero .btn-primary')?.focus({ preventScroll: true });
+    }
+    // Prewarm the neighboring clips quietly.
+    const neighbor = homeHeroItems[(homeHeroIndex + 1) % count];
+    if (neighbor?.type && neighbor?.id) {
+      void fetch(`/api/tv/hero-preview/${encodeURIComponent(neighbor.type)}/${neighbor.id}?check=1`).catch(
+        () => {},
+      );
+    }
+  }, 140);
+}
+
+function shiftHomeHero(delta, opts) {
+  if (homeHeroItems.length < 2) return false;
+  setHomeHeroIndex(homeHeroIndex + delta, opts);
+  return true;
+}
+
+function bindHomeHeroCarousel(root) {
+  const carousel = root?.querySelector('.home-hero-carousel');
+  if (!carousel || homeHeroItems.length < 2) return;
+
+  carousel.querySelectorAll('[data-home-hero-dir]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      shiftHomeHero(Number(btn.dataset.homeHeroDir) || 1, { focusPlay: false });
+      btn.focus({ preventScroll: true });
+    });
+  });
+
+  carousel.querySelectorAll('[data-home-hero-index]').forEach((dot) => {
+    dot.addEventListener('click', () => {
+      setHomeHeroIndex(Number(dot.dataset.homeHeroIndex) || 0, { focusPlay: false });
+      dot.focus({ preventScroll: true });
+    });
+  });
+
+  // Pointer swipe on the hero stage (mouse / touch) — ignore UI controls.
+  let pointerId = null;
+  let startX = 0;
+  let tracking = false;
+  const onDown = (event) => {
+    if (event.button != null && event.button !== 0) return;
+    if (event.target instanceof Element && event.target.closest('button, a, input')) return;
+    pointerId = event.pointerId;
+    startX = event.clientX;
+    tracking = true;
+    try {
+      carousel.setPointerCapture(pointerId);
+    } catch {
+      /* ignore */
+    }
+  };
+  const onUp = (event) => {
+    if (!tracking || (pointerId != null && event.pointerId !== pointerId)) return;
+    tracking = false;
+    const dx = event.clientX - startX;
+    if (Math.abs(dx) > 56) shiftHomeHero(dx < 0 ? 1 : -1, { focusPlay: false });
+    pointerId = null;
+  };
+  const onCancel = () => {
+    tracking = false;
+    pointerId = null;
+  };
+  carousel.addEventListener('pointerdown', onDown);
+  carousel.addEventListener('pointerup', onUp);
+  carousel.addEventListener('pointercancel', onCancel);
+}
+
 async function showHome() {
   if (isProfileGateOpen() || profileSelectionPending) return;
   setActiveNav('home');
   stopDownloadRefresh();
   const data = await fetchJson('/api/tv/home');
   updateNavDownloadAlert(data.downloading || []);
-  const heroHtml = data.hero
-    ? renderHero(data.hero, { showPickForMe: true })
-    : `<div class="empty">Your TV library is empty. Import a movie or episode to see the poster home screen.</div>`;
+  homeHeroItems = Array.isArray(data.heroes) && data.heroes.length
+    ? data.heroes.slice(0, 10)
+    : data.hero
+      ? [data.hero]
+      : [];
+  homeHeroIndex = 0;
+  const heroHtml = renderHomeHeroCarousel(homeHeroItems);
 
   screen.innerHTML = heroHtml + renderRows(data.rows);
   bindHeroActions(screen);
+  bindHomeHeroCarousel(screen);
+  syncHomeHeroChrome();
   window.scrollTo(0, 0);
   // Keep the hero in view on Fire TV — focusing Play can scroll it off-screen.
   const playBtn = screen.querySelector('.hero .btn-primary');
@@ -2501,6 +3000,79 @@ function buildCleanTrailerEmbedUrl(clip) {
   return clip?.embedUrl || 'about:blank';
 }
 
+/** Trailer hero billboard — longer than Home clips to allow YouTube load time. */
+const TRAILER_HERO_PREVIEW_MS = 10000;
+
+/** Muted autoplay billboard for Latest Trailers hero (unmutes if speaker pref is on). */
+function buildTrailerHeroBillboardUrl(clip) {
+  if (!clip?.key) return '';
+  const origin = encodeURIComponent(window.location.origin);
+  const key = encodeURIComponent(clip.key);
+  return (
+    `https://www.youtube-nocookie.com/embed/${key}` +
+    `?autoplay=1&mute=1&controls=0&fs=0&iv_load_policy=3&rel=0&modestbranding=1` +
+    `&playsinline=1&enablejsapi=1&origin=${origin}`
+  );
+}
+
+let trailerHeroBillboardTimer = null;
+let trailerHeroBillboardEndTimer = null;
+let trailerHeroBillboardRevealed = false;
+
+function teardownTrailerHeroBillboard() {
+  if (trailerHeroBillboardTimer) {
+    window.clearTimeout(trailerHeroBillboardTimer);
+    trailerHeroBillboardTimer = null;
+  }
+  if (trailerHeroBillboardEndTimer) {
+    window.clearTimeout(trailerHeroBillboardEndTimer);
+    trailerHeroBillboardEndTimer = null;
+  }
+  trailerHeroBillboardRevealed = false;
+  sendTrailerHeroCommand('pauseVideo');
+  const host = document.getElementById('hero-trailer-billboard');
+  const frame = document.getElementById('hero-trailer-frame');
+  if (frame) frame.src = 'about:blank';
+  host?.classList.remove('is-visible');
+}
+
+function mountTrailerHeroBillboard(clip) {
+  teardownTrailerHeroBillboard();
+  if (prefersReducedMotion()) return;
+  const host = document.getElementById('hero-trailer-billboard');
+  const frame = document.getElementById('hero-trailer-frame');
+  const url = buildTrailerHeroBillboardUrl(clip);
+  if (!host || !frame || !url) return;
+
+  // Defer iframe load so the trailers page paints first (backdrop + UI stay snappy).
+  trailerHeroBillboardTimer = window.setTimeout(() => {
+    trailerHeroBillboardTimer = null;
+    if (!host.isConnected || currentNav !== 'trailers') return;
+    frame.src = url;
+    const reveal = () => {
+      if (trailerHeroBillboardRevealed || !host.isConnected || currentNav !== 'trailers') return;
+      trailerHeroBillboardRevealed = true;
+      host.classList.add('is-visible');
+      // Apply remembered speaker setting after YouTube accepts the player.
+      window.setTimeout(() => applyHeroPreviewSoundPref(), 700);
+      // Match Home/Movies hero preview length — then fade back to the still.
+      trailerHeroBillboardEndTimer = window.setTimeout(() => {
+        trailerHeroBillboardEndTimer = null;
+        if (!host.isConnected || currentNav !== 'trailers') return;
+        sendTrailerHeroCommand('mute');
+        sendTrailerHeroCommand('pauseVideo');
+        host.classList.remove('is-visible');
+        window.setTimeout(() => {
+          if (frame.isConnected) frame.src = 'about:blank';
+        }, 750);
+      }, TRAILER_HERO_PREVIEW_MS);
+    };
+    frame.addEventListener('load', reveal, { once: true });
+    // Fallback reveal if load event is flaky on some WebViews.
+    window.setTimeout(reveal, 1800);
+  }, 450);
+}
+
 const TRAILER_ICONS = {
   play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>',
   pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>',
@@ -2513,19 +3085,26 @@ const TRAILER_ICONS = {
 
 function syncTrailerControlLabels() {
   if (trailerPlayToggle) {
+    const playLabel = trailerIsPaused ? 'Play' : 'Pause';
     trailerPlayToggle.innerHTML = trailerIsPaused
       ? `${TRAILER_ICONS.play}<span>Play</span>`
       : `${TRAILER_ICONS.pause}<span>Pause</span>`;
+    trailerPlayToggle.setAttribute('aria-label', playLabel);
+    trailerPlayToggle.title = playLabel;
   }
   if (trailerMuteToggle) {
-    trailerMuteToggle.innerHTML = trailerIsMuted
-      ? `${TRAILER_ICONS.unmute}<span>Unmute</span>`
-      : `${TRAILER_ICONS.mute}<span>Mute</span>`;
+    const muteLabel = trailerIsMuted ? 'Unmute' : 'Mute';
+    trailerMuteToggle.innerHTML = trailerIsMuted ? TRAILER_ICONS.unmute : TRAILER_ICONS.mute;
+    trailerMuteToggle.setAttribute('aria-label', muteLabel);
+    trailerMuteToggle.title = muteLabel;
   }
   if (trailerFullscreenToggle) {
+    const fsLabel = trailerIsFullscreen ? 'Exit Full Screen' : 'Full Screen';
     trailerFullscreenToggle.innerHTML = trailerIsFullscreen
-      ? `${TRAILER_ICONS.compress}<span>Exit Full Screen</span>`
-      : `${TRAILER_ICONS.expand}<span>Full Screen</span>`;
+      ? TRAILER_ICONS.compress
+      : TRAILER_ICONS.expand;
+    trailerFullscreenToggle.setAttribute('aria-label', fsLabel);
+    trailerFullscreenToggle.title = fsLabel;
   }
   if (trailerShell) {
     trailerShell.classList.toggle('is-fullscreen', trailerIsFullscreen);
@@ -2597,7 +3176,9 @@ function renderActiveTrailerClip() {
     trailerNext.hidden = !canNext;
     const nextLabel =
       activeTrailerPlaylist && activeTrailerPlaylist.length > 1 ? 'Next Trailer' : 'Next Clip';
-    trailerNext.innerHTML = `${TRAILER_ICONS.next}<span>${nextLabel}</span>`;
+    trailerNext.innerHTML = TRAILER_ICONS.next;
+    trailerNext.setAttribute('aria-label', nextLabel);
+    trailerNext.title = nextLabel;
   }
   trailerFrame.src = buildCleanTrailerEmbedUrl(clip);
 }
@@ -2642,7 +3223,7 @@ function openTrailerClips(title, clips, meta = {}, playlist = null, playlistInde
   trailerShell.classList.remove('hidden');
   trailerShell.setAttribute('aria-hidden', 'false');
   renderActiveTrailerClip();
-  (trailerFullscreenToggle || trailerBack)?.focus();
+  (trailerPlayToggle || trailerBack)?.focus();
 }
 
 function closeTrailer() {
@@ -2859,6 +3440,9 @@ async function showLatestTrailers() {
               : `<div class="hero-art hero-art-fallback"></div>
                  <div class="hero-side-poster">${posterMarkup(lead)}</div>`
           }
+          <div id="hero-trailer-billboard" class="hero-trailer-billboard" aria-hidden="true">
+            <iframe id="hero-trailer-frame" title="Trailer preview" allow="autoplay; encrypted-media" allowfullscreen tabindex="-1"></iframe>
+          </div>
           <button
             class="hero-mute"
             type="button"
@@ -2899,6 +3483,8 @@ async function showLatestTrailers() {
     window.scrollTo(0, 0);
     const firstBtn = screen.querySelector('.hero .btn-primary') || screen.querySelector('.trailer-card');
     firstBtn?.focus({ preventScroll: true });
+    // Backdrop first; YouTube billboard loads a beat later so the page stays responsive.
+    if (lead.trailer?.key) mountTrailerHeroBillboard(lead.trailer);
   } catch (error) {
     screen.innerHTML = `<div class="empty">Could not load trailers: ${escapeHtml(error.message)}</div>`;
   }
@@ -2988,7 +3574,6 @@ function renderNewPopularPage(movieItems, tvItems, selectedGenre = 'all') {
     <section class="row row-new-releases">
       <div class="row-heading">
         <h2 class="row-title">New Movie Releases</h2>
-        <span class="row-pill">Movies</span>
       </div>
       <div class="rail rail-emphasis">
         ${
@@ -3001,7 +3586,6 @@ function renderNewPopularPage(movieItems, tvItems, selectedGenre = 'all') {
     <section class="row row-new-releases">
       <div class="row-heading">
         <h2 class="row-title">New TV Releases</h2>
-        <span class="row-pill">TV</span>
       </div>
       <div class="rail rail-emphasis">
         ${
@@ -3438,6 +4022,56 @@ async function setWatched(kind, id, watched) {
   });
 }
 
+async function setWatchlistOnClient(mediaType, mediaId, onList) {
+  const response = await fetch('/api/tv/watchlist', {
+    method: 'POST',
+    headers: tvHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ mediaType, mediaId, onList }),
+  });
+  if (!response.ok) {
+    const text = await response.text().catch(() => '');
+    throw new Error(text || `Watchlist update failed (${response.status})`);
+  }
+  return response.json();
+}
+
+function syncWatchlistButton(button, onList) {
+  if (!(button instanceof HTMLElement)) return;
+  button.dataset.watchlistOn = onList ? '1' : '0';
+  button.setAttribute('aria-pressed', onList ? 'true' : 'false');
+  button.setAttribute('aria-label', onList ? 'Remove from My List' : 'Add to My List');
+  // Keep label text identical so the hero action row does not wrap to a new line.
+  const path = onList ? 'M19 13H5v-2h14v2z' : 'M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z';
+  const svg = button.querySelector('svg path');
+  if (svg) {
+    svg.setAttribute('d', path);
+    return;
+  }
+  button.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="${path}"></path></svg><span>My List</span>`;
+}
+
+function bindWatchlistButtons(root) {
+  root?.querySelectorAll('[data-watchlist-type]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      const mediaType = button.dataset.watchlistType === 'series' ? 'series' : 'movie';
+      const mediaId = Number(button.dataset.watchlistId);
+      if (!Number.isFinite(mediaId) || mediaId <= 0) return;
+      const nextOn = button.dataset.watchlistOn !== '1';
+      const prevOn = !nextOn;
+      syncWatchlistButton(button, nextOn);
+      // Keep carousel item state in sync so slide-back stays correct.
+      const heroItem = homeHeroItems.find((item) => item.type === mediaType && item.id === mediaId);
+      if (heroItem) heroItem.inWatchlist = nextOn;
+      try {
+        await setWatchlistOnClient(mediaType, mediaId, nextOn);
+      } catch {
+        syncWatchlistButton(button, prevOn);
+        if (heroItem) heroItem.inWatchlist = prevOn;
+      }
+    });
+  });
+}
+
 const RATING_OPTIONS = [
   { value: 'okay', label: "It's Okay" },
   { value: 'good', label: 'Good' },
@@ -3687,6 +4321,7 @@ async function showMovie(id) {
           <button class="btn btn-secondary" type="button" id="detail-watched" tabindex="0">
             ${movie.watched ? 'Mark unwatched' : 'Mark watched'}
           </button>
+          <button class="btn btn-secondary" type="button" id="detail-watchlist" data-watchlist-type="movie" data-watchlist-id="${movie.id}" data-watchlist-on="${movie.inWatchlist ? '1' : '0'}" aria-pressed="${movie.inWatchlist ? 'true' : 'false'}" aria-label="${movie.inWatchlist ? 'Remove from My List' : 'Add to My List'}" tabindex="0"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="${movie.inWatchlist ? 'M19 13H5v-2h14v2z' : 'M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z'}"/></svg><span>My List</span></button>
         </div>
         ${renderDetailRatingStrip('movie', movie.id, movie.userRating || null)}
         <div class="detail-panels ${hasCreditsPanel ? '' : 'detail-panels--single'}">
@@ -3799,6 +4434,7 @@ async function showMovie(id) {
     await setWatched('movie', movie.id, !movie.watched);
     void showMovie(id);
   });
+  bindWatchlistButtons(screen);
   document.getElementById('detail-play').focus();
 }
 
@@ -3997,6 +4633,7 @@ async function showSeries(id) {
             <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V4h-4z"/></svg>
             Trailer
           </button>
+          <button class="btn btn-secondary" type="button" id="detail-watchlist" data-watchlist-type="series" data-watchlist-id="${series.id}" data-watchlist-on="${series.inWatchlist ? '1' : '0'}" aria-pressed="${series.inWatchlist ? 'true' : 'false'}" aria-label="${series.inWatchlist ? 'Remove from My List' : 'Add to My List'}" tabindex="0"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="${series.inWatchlist ? 'M19 13H5v-2h14v2z' : 'M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z'}"/></svg><span>My List</span></button>
         </div>
         ${renderDetailRatingStrip('series', series.id, series.userRating || null)}
         <h2 class="row-title series-episodes-title">Episodes</h2>
@@ -4039,6 +4676,7 @@ async function showSeries(id) {
       void showSeries(id);
     });
   });
+  bindWatchlistButtons(screen);
   (document.getElementById('detail-play') || document.getElementById('detail-back')).focus();
 }
 
@@ -5357,6 +5995,41 @@ document.addEventListener('keydown', (event) => {
     return;
   }
 
+  // Home hero carousel: Left/Right on edge actions (or nav chevrons) slides titles.
+  if (
+    currentNav === 'home' &&
+    homeHeroItems.length > 1 &&
+    (event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
+    current.closest('.home-hero-carousel')
+  ) {
+    const actions = [...screen.querySelectorAll('.home-hero-slide-host .hero-actions [tabindex="0"], .home-hero-slide-host .hero-actions button')].filter(
+      (el) => el instanceof HTMLElement && !el.disabled,
+    );
+    const inActions = current.closest('.hero-actions');
+    const onPrev = current.classList.contains('home-hero-prev');
+    const onNext = current.classList.contains('home-hero-next');
+    if (onPrev && event.key === 'ArrowLeft') {
+      event.preventDefault();
+      shiftHomeHero(-1, { focusPlay: true });
+      return;
+    }
+    if (onNext && event.key === 'ArrowRight') {
+      event.preventDefault();
+      shiftHomeHero(1, { focusPlay: true });
+      return;
+    }
+    if (inActions && event.key === 'ArrowLeft' && actions[0] === current) {
+      event.preventDefault();
+      shiftHomeHero(-1, { focusPlay: true });
+      return;
+    }
+    if (inActions && event.key === 'ArrowRight' && actions[actions.length - 1] === current) {
+      event.preventDefault();
+      shiftHomeHero(1, { focusPlay: true });
+      return;
+    }
+  }
+
   const target = findSpatialFocusTarget(current, event.key);
   if (!target) return;
 
@@ -5387,11 +6060,80 @@ navDownloadsAlert?.addEventListener('click', () => {
   jumpToDownloadingRow();
 });
 
-navMenuBtn?.addEventListener('click', () => {
-  // Fire TV only: clock doubles as App Menu / Settings. Never reload the page.
+let navClockSkipClick = false;
+let navClockLongPressTimer = 0;
+
+navMenuBtn?.addEventListener('click', (event) => {
+  event.preventDefault();
+  event.stopPropagation();
+  if (navClockSkipClick) {
+    navClockSkipClick = false;
+    return;
+  }
+  toggleHolidaysPopover();
+});
+
+// Fire TV: long-press / context-menu clock still opens native App Menu / Settings.
+navMenuBtn?.addEventListener('contextmenu', (event) => {
   if (window.NewflixNative && typeof window.NewflixNative.openMenu === 'function') {
+    event.preventDefault();
+    navClockSkipClick = true;
+    closeHolidaysPopover({ restoreFocus: false });
     window.NewflixNative.openMenu();
   }
+});
+
+navMenuBtn?.addEventListener('pointerdown', (event) => {
+  if (!window.NewflixNative || typeof window.NewflixNative.openMenu !== 'function') return;
+  if (event.button != null && event.button !== 0) return;
+  window.clearTimeout(navClockLongPressTimer);
+  navClockLongPressTimer = window.setTimeout(() => {
+    navClockSkipClick = true;
+    closeHolidaysPopover({ restoreFocus: false });
+    window.NewflixNative.openMenu();
+  }, 650);
+});
+navMenuBtn?.addEventListener('pointerup', () => window.clearTimeout(navClockLongPressTimer));
+navMenuBtn?.addEventListener('pointerleave', () => window.clearTimeout(navClockLongPressTimer));
+navMenuBtn?.addEventListener('pointercancel', () => window.clearTimeout(navClockLongPressTimer));
+
+document.addEventListener('click', (event) => {
+  if (!isHolidaysPopoverOpen()) return;
+  const wrap = document.querySelector('.nav-clock-wrap');
+  if (wrap && wrap.contains(event.target)) return;
+  closeHolidaysPopover({ restoreFocus: false });
+});
+
+document.addEventListener(
+  'keydown',
+  (event) => {
+    if (event.key !== 'Escape') return;
+    const toast = holidayToastEl();
+    if (toast && !toast.classList.contains('hidden') && !toast.hidden) {
+      event.preventDefault();
+      event.stopPropagation();
+      dismissHolidayToast();
+      return;
+    }
+    if (!isHolidaysPopoverOpen()) return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeHolidaysPopover({ restoreFocus: true });
+  },
+  true,
+);
+
+document.addEventListener('focusin', (event) => {
+  if (!isHolidaysPopoverOpen()) return;
+  const wrap = document.querySelector('.nav-clock-wrap');
+  if (wrap && wrap.contains(event.target)) return;
+  closeHolidaysPopover({ restoreFocus: false });
+});
+
+holidayToastEl()?.addEventListener('click', (event) => {
+  event.preventDefault();
+  event.stopPropagation();
+  dismissHolidayToast();
 });
 
 // Keep the top-menu download alert pill fresh, but rarely — downloads must not slow Fire TV browsing.
@@ -5493,22 +6235,36 @@ function initScreensaver() {
   player?.addEventListener('pause', () => window.PicSeeScreensaver?.resetIdle?.());
 }
 
+/** Keep Weather hero titles on the same Y as Movies / Shows / Latest Trailers. */
+function syncTopnavMetrics() {
+  const topnav = document.querySelector('.topnav');
+  if (!topnav) return;
+  const height = Math.round(topnav.getBoundingClientRect().height);
+  if (!Number.isFinite(height) || height <= 0) return;
+  document.documentElement.style.setProperty('--topnav-height', `${height}px`);
+}
+
 async function boot() {
   const fireTv = isFireTvClient();
   if (fireTv) {
     document.documentElement.classList.add('firetv');
     document.body?.classList.add('firetv');
   }
-  if (window.NewflixNative) {
-    // Clock doubles as Settings / App Menu on Fire TV only.
-    if (navMenuBtn) {
-      navMenuBtn.setAttribute('aria-label', 'App Menu');
-      navMenuBtn.setAttribute('data-tooltip', 'App Menu');
-    }
+  if (window.NewflixNative && navMenuBtn) {
+    // Clock opens holidays; long-press still opens App Menu on Fire TV.
+    navMenuBtn.setAttribute('aria-label', 'Upcoming holidays');
+    navMenuBtn.setAttribute('data-tooltip', 'Holidays · hold for App Menu');
   }
 
+  syncTopnavMetrics();
+  window.__picseeSyncTopnavMetrics = syncTopnavMetrics;
+  window.addEventListener('resize', syncTopnavMetrics);
   updateNavClock();
   window.setInterval(updateNavClock, 30_000);
+  void syncTodayHolidayReminder();
+  window.setInterval(() => {
+    void syncTodayHolidayReminder();
+  }, 15 * 60 * 1000);
   initScreensaver();
 
   // Fire TV can mount Home behind the opener, so its request needn't wait for the clip.

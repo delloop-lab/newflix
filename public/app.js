@@ -1226,7 +1226,7 @@ function renderFireTv(firetv) {
           <div class="device-actions">
             ${badge(statusLabel, statusKind)}
             <button type="button" class="btn-secondary firetv-act-btn" data-action="test" data-id="${escapeHtml(d.id)}">Test</button>
-            <button type="button" class="firetv-act-btn" data-action="install" data-id="${escapeHtml(d.id)}">Install &amp; Configure</button>
+            <button type="button" class="btn-primary glass-btn glass-btn--primary firetv-act-btn" data-action="install" data-id="${escapeHtml(d.id)}">Install &amp; Configure</button>
             <button type="button" class="btn-secondary firetv-act-btn" data-action="launch" data-id="${escapeHtml(d.id)}">Launch</button>
             <button type="button" class="btn-danger firetv-act-btn" data-action="delete" data-id="${escapeHtml(d.id)}">Remove</button>
           </div>
@@ -1890,7 +1890,7 @@ function openRematchModal(kind, id, currentTitle, currentYear) {
               <div class="meta">TMDB #${escapeHtml(item.tmdbId)}</div>
               ${item.overview ? `<div class="meta">${escapeHtml(item.overview.slice(0, 140))}${item.overview.length > 140 ? '…' : ''}</div>` : ''}
             </div>
-            <button type="button" class="apply-tmdb-btn" data-tmdb="${item.tmdbId}">Use Match</button>
+            <button type="button" class="btn-primary glass-btn glass-btn--primary apply-tmdb-btn" data-tmdb="${item.tmdbId}">Use Match</button>
           </div>`,
         )
         .join('');
@@ -2038,7 +2038,11 @@ function renderWeatherHomeCityResults(results) {
         name: String(row.name || '').trim(),
         lat: Number(row.latitude),
         lon: Number(row.longitude),
-        country: row.country ? String(row.country) : undefined,
+        country: row.country_code
+          ? String(row.country_code).toUpperCase()
+          : row.country
+            ? String(row.country)
+            : undefined,
         admin1: row.admin1 ? String(row.admin1) : undefined,
       };
       weatherRegionsDirty = true;
@@ -2249,7 +2253,7 @@ function openProfileAvatarModal(profile) {
       <div id="modal-avatar-grid" class="avatar-picker-grid">${presetTiles}</div>
 
       <div class="queue-toolbar" style="margin-bottom: 0;">
-        <button id="modal-avatar-save" type="button">Save Avatar</button>
+        <button id="modal-avatar-save" type="button" class="btn-primary glass-btn glass-btn--primary">Save Avatar</button>
         <button id="modal-avatar-cancel" type="button" class="btn-secondary">Cancel</button>
         <span id="modal-avatar-status" class="muted"></span>
       </div>

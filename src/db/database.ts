@@ -90,6 +90,19 @@ function seedDefaults(database: Database.Database, paths: AppPaths): void {
       database.exec(`ALTER TABLE episodes ADD COLUMN still_path TEXT`);
     }
 
+    // Per-profile My List / Watchlist (movies + series).
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS profile_watchlist (
+        profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        media_type TEXT NOT NULL CHECK (media_type IN ('movie', 'series')),
+        media_id INTEGER NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (profile_id, media_type, media_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_watchlist_profile_added
+        ON profile_watchlist(profile_id, created_at DESC);
+    `);
+
     // Allow per-episode ratings (existing DBs may still have movie|series-only CHECK).
     const ratingTableSql = (
       database.prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'profile_ratings'`).get() as

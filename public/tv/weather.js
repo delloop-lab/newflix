@@ -8,7 +8,7 @@
     'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
   const TILE_ATTR = 'Tiles &copy; Esri — Source: Esri, Maxar, Earthstar Geographics';
   const RAINVIEWER_MAPS = 'https://api.rainviewer.com/public/weather-maps.json';
-  const RADAR_OPACITY = 0.6;
+  const RADAR_OPACITY = 0.32;
   const RADAR_FRAME_MS = 600;
   const RADAR_FRAME_COUNT = 8;
   const RADAR_CATALOG_TTL_MS = 5 * 60 * 1000;
@@ -38,8 +38,8 @@
   let radarFetchedAt = 0;
   let radarGeneration = 0;
 
-  let activeRegionId = 'europe';
-  let activeRegionLabel = 'Weather';
+  let activeRegionId = 'local-area';
+  let activeRegionLabel = 'Local Area';
   let spotlightCityId = null;
   let lastFocus = null;
 
@@ -508,14 +508,69 @@
   }
 
   function fmtPct(value) {
-    return Number.isFinite(Number(value)) ? `${Math.round(Number(value))}%` : '--%';
+    return Number.isFinite(Number(value)) ? `${Math.round(Number(value))}%` : '—';
   }
 
-  function dayName(isoDate) {
+  function fmtUv(value) {
+    if (!Number.isFinite(Number(value))) return '—';
+    const n = Math.round(Number(value));
+    let band = 'Low';
+    if (n >= 11) band = 'Extreme';
+    else if (n >= 8) band = 'Very high';
+    else if (n >= 6) band = 'High';
+    else if (n >= 3) band = 'Moderate';
+    return `${n} · ${band}`;
+  }
+
+  function fmtSunTime(iso) {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '—';
+    return d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  }
+
+  function fmtWind(speed, direction) {
+    if (!Number.isFinite(Number(speed))) return '—';
+    const dir = windCompass(direction);
+    return `${Math.round(Number(speed))} km/h${dir && dir !== '--' ? ` ${dir}` : ''}`;
+  }
+
+  function fmtPrecipMm(value) {
+    if (!Number.isFinite(Number(value)) || Number(value) <= 0) return null;
+    const n = Number(value);
+    return n < 1 ? `${n.toFixed(1)} mm` : `${Math.round(n)} mm`;
+  }
+
+  function weatherFact(label, value) {
+    if (value == null || value === '' || value === '—' || value === '--' || value === '--%' || value === '--°') {
+      return '';
+    }
+    return `<div class="wx-fact" role="listitem"><span class="wx-fact-label">${escapeHtml(label)}</span><span class="wx-fact-value">${escapeHtml(String(value))}</span></div>`;
+  }
+
+  function dayName(isoDate, { todayLabel = false } = {}) {
     if (!isoDate) return '—';
     const d = new Date(`${isoDate}T12:00:00`);
     if (Number.isNaN(d.getTime())) return '—';
+    if (todayLabel) {
+      const now = new Date();
+      if (
+        d.getFullYear() === now.getFullYear() &&
+        d.getMonth() === now.getMonth() &&
+        d.getDate() === now.getDate()
+      ) {
+        return 'Today';
+      }
+    }
     return d.toLocaleDateString(undefined, { weekday: 'short' });
+  }
+
+  function hourLabel(isoTime, idx = 0) {
+    if (!isoTime) return '—';
+    const d = new Date(isoTime);
+    if (Number.isNaN(d.getTime())) return '—';
+    if (idx === 0) return 'Now';
+    return d.toLocaleTimeString(undefined, { hour: 'numeric' });
   }
 
   function localTimeLabel(timezone) {
@@ -559,7 +614,9 @@
     const cacheKey = region._localKey ? `local-area:${region._localKey}` : region.id;
     const cached = weatherCache.get(cacheKey);
     if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
-      return cached.cities;
+      const hasHourly = Array.isArray(cached.cities) &&
+        cached.cities.some((c) => Array.isArray(c.hourlyNext) && c.hourlyNext.length);
+      if (hasHourly) return cached.cities;
     }
 
     if (!Array.isArray(region.cities) || !region.cities.length) {
@@ -572,9 +629,11 @@
       `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(lats)}` +
       `&longitude=${encodeURIComponent(lons)}` +
       `&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,wind_direction_10m` +
-      `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max` +
+      `&hourly=temperature_2m,weather_code,precipitation_probability,precipitation` +
+      `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,sunrise,sunset,uv_index_max,wind_speed_10m_max,wind_gusts_10m_max` +
       `&timezone=auto` +
-      `&forecast_days=11`;
+      `&forecast_days=10` +
+      `&forecast_hours=24`;
 
     const res = await fetch(url);
     if (!res.ok) throw new Error(`Weather fetch failed (${res.status})`);
@@ -585,6 +644,7 @@
       const row = rows[index] || {};
       const current = row.current || {};
       const daily = row.daily || {};
+      const hourly = row.hourly || {};
       const times = Array.isArray(daily.time) ? daily.time : [];
       const codes = Array.isArray(daily.weather_code) ? daily.weather_code : [];
       const highs = Array.isArray(daily.temperature_2m_max) ? daily.temperature_2m_max : [];
@@ -592,15 +652,54 @@
       const rain = Array.isArray(daily.precipitation_probability_max)
         ? daily.precipitation_probability_max
         : [];
+      const precip = Array.isArray(daily.precipitation_sum) ? daily.precipitation_sum : [];
+      const sunrises = Array.isArray(daily.sunrise) ? daily.sunrise : [];
+      const sunsets = Array.isArray(daily.sunset) ? daily.sunset : [];
+      const uvMax = Array.isArray(daily.uv_index_max) ? daily.uv_index_max : [];
+      const windMax = Array.isArray(daily.wind_speed_10m_max) ? daily.wind_speed_10m_max : [];
+      const gustMax = Array.isArray(daily.wind_gusts_10m_max) ? daily.wind_gusts_10m_max : [];
+
+      const hTimes = Array.isArray(hourly.time) ? hourly.time : [];
+      const hTemps = Array.isArray(hourly.temperature_2m) ? hourly.temperature_2m : [];
+      const hCodes = Array.isArray(hourly.weather_code) ? hourly.weather_code : [];
+      const hRain = Array.isArray(hourly.precipitation_probability)
+        ? hourly.precipitation_probability
+        : [];
+      const hPrecip = Array.isArray(hourly.precipitation) ? hourly.precipitation : [];
+      const nowMs = Date.now();
+      let hourStart = 0;
+      for (let i = 0; i < hTimes.length; i += 1) {
+        const t = new Date(hTimes[i]).getTime();
+        if (!Number.isFinite(t)) continue;
+        if (t <= nowMs) hourStart = i;
+        else break;
+      }
+      const hourlyNext = [];
+      for (let i = hourStart; i < hourStart + 12 && i < hTimes.length; i += 1) {
+        hourlyNext.push({
+          time: hTimes[i],
+          temperature: hTemps[i] ?? null,
+          weatherCode: hCodes[i] ?? null,
+          rainChance: hRain[i] ?? null,
+          precip: hPrecip[i] ?? null,
+        });
+      }
 
       const forecast = [];
-      for (let i = 1; i <= 10; i += 1) {
+      for (let i = 0; i < 10; i += 1) {
         if (!times[i]) continue;
         forecast.push({
           date: times[i],
           weatherCode: codes[i],
           high: highs[i],
           low: lows[i],
+          rainChance: rain[i] ?? null,
+          precipSum: precip[i] ?? null,
+          sunrise: sunrises[i] ?? null,
+          sunset: sunsets[i] ?? null,
+          uvIndexMax: uvMax[i] ?? null,
+          windMax: windMax[i] ?? null,
+          gustMax: gustMax[i] ?? null,
         });
       }
 
@@ -616,6 +715,10 @@
         high: highs[0] ?? null,
         low: lows[0] ?? null,
         rainChance: rain[0] ?? null,
+        sunrise: sunrises[0] ?? null,
+        sunset: sunsets[0] ?? null,
+        uvIndexMax: uvMax[0] ?? null,
+        hourlyNext,
         forecast,
       };
     });
@@ -637,10 +740,11 @@
 
   function forecastBlurb(city, regionName) {
     const icon = wmoIcon(city.weatherCode);
-    const area = String(regionName || activeRegionLabel || 'the region').trim();
-    const high = fmtTemp(city.high);
-    const low = fmtTemp(city.low);
-    return `${icon.label} conditions across ${area} with highs near ${high} and lows around ${low}.`;
+    const area = String(regionName || activeRegionLabel || 'Local Area').trim();
+    const rain = Number.isFinite(Number(city.rainChance))
+      ? ` Rain chance ${fmtPct(city.rainChance)}.`
+      : '';
+    return `${icon.label} across ${area}.${rain}`;
   }
 
   function escapeHtml(value) {
@@ -1045,6 +1149,31 @@
     return activeCities.find((c) => c.id === id) || null;
   }
 
+  function hourlyStripHtml(hours) {
+    const list = (Array.isArray(hours) ? hours : []).slice(0, 12);
+    if (!list.length) return '';
+    return `<div class="wx-forecast-section">
+      <div class="wx-forecast-section-label">Next 12 hours</div>
+      <div class="wx-forecast-grid wx-forecast-grid--hourly">${list
+        .map((hour, idx) => {
+          const hourIcon = wmoIcon(hour.weatherCode);
+          const rain =
+            Number.isFinite(Number(hour.rainChance)) && Number(hour.rainChance) > 0
+              ? `<span class="wx-forecast-rain">${escapeHtml(fmtPct(hour.rainChance))}</span>`
+              : '<span class="wx-forecast-rain is-empty"></span>';
+          return `
+            <div class="wx-forecast-day${idx === 0 ? ' is-today' : ''}" title="${escapeHtml(hourIcon.label)}">
+              <span class="wx-forecast-name">${escapeHtml(hourLabel(hour.time, idx))}</span>
+              <span class="wx-forecast-glyph">${glyphHtml(hourIcon, 'wx-ani-sm')}</span>
+              <span class="wx-forecast-temps">${escapeHtml(fmtTemp(hour.temperature))}</span>
+              ${rain}
+            </div>`;
+        })
+        .join('')}
+      </div>
+    </div>`;
+  }
+
   function renderSpotlight(city) {
     const el = heroEl();
     if (!el || !city) return;
@@ -1058,38 +1187,56 @@
     const feels = fmtTemp(city.feelsLike);
     const high = fmtTemp(city.high);
     const low = fmtTemp(city.low);
-    const windSpeed = Number.isFinite(Number(city.windSpeed))
-      ? `${Math.round(Number(city.windSpeed))} km/h`
-      : '--';
-    const windDir = windCompass(city.windDirection);
-    const humidity = fmtPct(city.humidity);
-    const metaBits = [
-      icon.label,
-      `Feels ${feels}`,
-      `High ${high} / Low ${low}`,
-      `Wind ${windSpeed} ${windDir}`,
-      `Humidity ${humidity}`,
-    ].filter(Boolean);
     const blurb = forecastBlurb(city, activeRegionLabel);
+    const daylight =
+      city.sunrise || city.sunset
+        ? `${fmtSunTime(city.sunrise)} – ${fmtSunTime(city.sunset)}`
+        : null;
+
+    const facts = [
+      weatherFact('Condition', icon.label),
+      weatherFact('Feels like', feels),
+      weatherFact('High / Low', `${high} / ${low}`),
+      weatherFact(
+        'Rain chance',
+        Number.isFinite(Number(city.rainChance)) ? fmtPct(city.rainChance) : null,
+      ),
+      weatherFact('Wind', fmtWind(city.windSpeed, city.windDirection)),
+      weatherFact('Humidity', Number.isFinite(Number(city.humidity)) ? fmtPct(city.humidity) : null),
+      weatherFact('UV', Number.isFinite(Number(city.uvIndexMax)) ? fmtUv(city.uvIndexMax) : null),
+      weatherFact('Daylight', daylight),
+    ]
+      .filter(Boolean)
+      .join('');
 
     el.innerHTML = `
-      <h1 class="weather-hero-title">${escapeHtml(String(city.name))} ${escapeHtml(temp)}</h1>
-      <div class="weather-hero-meta">
-        <span class="hero-meta-badge hero-meta-badge--new">LIVE</span>
-        <span class="hero-meta-sep" aria-hidden="true">•</span>
-        <span class="hero-meta-text">${escapeHtml(metaBits.join(' • '))}</span>
-      </div>
-      <p class="weather-hero-overview">${escapeHtml(blurb)}</p>
-      <div class="weather-hero-actions hero-actions">
-        <button id="weather-hero-forecast" class="btn btn-secondary" type="button" tabindex="0">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
-          7-Day Forecast
-        </button>
+      <header class="weather-panel-head">
+        <h1 class="weather-hero-title">
+          <span class="weather-hero-city">${escapeHtml(String(city.name))}</span>
+          <span class="weather-hero-temp">${escapeHtml(temp)}</span>
+        </h1>
+        <p class="weather-hero-overview">${escapeHtml(blurb)}</p>
+      </header>
+      <div class="weather-panel">
+        <div class="wx-facts" role="list">${facts}</div>
+        <div class="weather-hero-actions hero-actions">
+          <button id="weather-hero-hourly" class="btn btn-secondary glass-btn glass-btn--sm" type="button" tabindex="0">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 11H7v-2h4V7h2v6z"/></svg>
+            <span>Next 12 Hours</span>
+          </button>
+          <button id="weather-hero-forecast" class="btn btn-secondary glass-btn glass-btn--sm" type="button" tabindex="0">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
+            <span>10-Day Forecast</span>
+          </button>
+        </div>
       </div>
       <div id="weather-status" class="weather-status" hidden></div>`;
 
+    document.getElementById('weather-hero-hourly')?.addEventListener('click', () => {
+      openForecastDrawer(city, 'hourly');
+    });
     document.getElementById('weather-hero-forecast')?.addEventListener('click', () => {
-      openForecastDrawer(city);
+      openForecastDrawer(city, 'daily');
     });
   }
 
@@ -1102,25 +1249,77 @@
     setBadgeSpotlight(null);
   }
 
-  function openForecastDrawer(city) {
+  function openForecastDrawer(city, mode = 'daily') {
     const drawer = forecastDrawer();
     const body = forecastBody();
     const title = document.getElementById('weather-forecast-title');
     if (!drawer || !body || !city) return;
-    if (title) title.textContent = `${city.name} · 7-Day Forecast`;
-    const days = (Array.isArray(city.forecast) ? city.forecast : []).slice(0, 7);
-    body.innerHTML = days.length
-      ? days
-          .map((day, idx) => {
-            const dayIcon = wmoIcon(day.weatherCode);
-            return `
-              <div class="wx-forecast-day${idx === 0 ? ' is-today' : ''}">
-                <span class="wx-forecast-name">${escapeHtml(dayName(day.date))}</span>
-                <span class="wx-forecast-glyph">${glyphHtml(dayIcon, 'wx-ani-sm')}</span>
-                <span class="wx-forecast-temps">${escapeHtml(fmtTemp(day.high))}<span class="wx-forecast-low">/${escapeHtml(fmtTemp(day.low))}</span></span>
-              </div>`;
-          })
-          .join('')
+    const showHourly = mode === 'hourly';
+    if (title) {
+      title.textContent = showHourly
+        ? `${city.name} · Next 12 Hours`
+        : `${city.name} · 10-Day Forecast`;
+    }
+    const days = (Array.isArray(city.forecast) ? city.forecast : []).slice(0, 10);
+    const hours = (Array.isArray(city.hourlyNext) ? city.hourlyNext : []).slice(0, 12);
+    const nowStrip = `
+      <div class="wx-forecast-now">
+        <div class="wx-forecast-now-main">
+          <span class="wx-forecast-now-temp">${escapeHtml(fmtTemp(city.temperature))}</span>
+          <span class="wx-forecast-now-label">${escapeHtml(wmoIcon(city.weatherCode).label)} · Feels ${escapeHtml(fmtTemp(city.feelsLike))}</span>
+        </div>
+        <div class="wx-forecast-now-facts">
+          ${weatherFact('Rain', Number.isFinite(Number(city.rainChance)) ? fmtPct(city.rainChance) : null)}
+          ${weatherFact('Wind', fmtWind(city.windSpeed, city.windDirection))}
+          ${weatherFact('Humidity', Number.isFinite(Number(city.humidity)) ? fmtPct(city.humidity) : null)}
+          ${weatherFact('UV', Number.isFinite(Number(city.uvIndexMax)) ? fmtUv(city.uvIndexMax) : null)}
+          ${weatherFact('Sunrise', city.sunrise ? fmtSunTime(city.sunrise) : null)}
+          ${weatherFact('Sunset', city.sunset ? fmtSunTime(city.sunset) : null)}
+        </div>
+      </div>`;
+    const hourlyStrip = showHourly ? hourlyStripHtml(hours) : '';
+    const dailyStrip =
+      !showHourly && days.length
+        ? `<div class="wx-forecast-section">
+          <div class="wx-forecast-section-label">10-Day</div>
+          <div class="wx-forecast-grid">${days
+            .map((day, idx) => {
+              const dayIcon = wmoIcon(day.weatherCode);
+              const rain =
+                Number.isFinite(Number(day.rainChance)) && Number(day.rainChance) > 0
+                  ? `<span class="wx-forecast-rain">${escapeHtml(fmtPct(day.rainChance))}</span>`
+                  : '<span class="wx-forecast-rain is-empty"></span>';
+              const precip = fmtPrecipMm(day.precipSum);
+              const uv =
+                Number.isFinite(Number(day.uvIndexMax)) && Number(day.uvIndexMax) >= 3
+                  ? `<span class="wx-forecast-uv">UV ${escapeHtml(String(Math.round(Number(day.uvIndexMax))))}</span>`
+                  : '';
+              return `
+                <div class="wx-forecast-day${idx === 0 ? ' is-today' : ''}" title="${escapeHtml(
+                  [
+                    dayIcon.label,
+                    precip ? `Precip ${precip}` : null,
+                    Number.isFinite(Number(day.gustMax))
+                      ? `Gusts ${Math.round(Number(day.gustMax))} km/h`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · '),
+                )}">
+                  <span class="wx-forecast-name">${escapeHtml(dayName(day.date, { todayLabel: true }))}</span>
+                  <span class="wx-forecast-glyph">${glyphHtml(dayIcon, 'wx-ani-sm')}</span>
+                  <span class="wx-forecast-temps">${escapeHtml(fmtTemp(day.high))}<span class="wx-forecast-low">/${escapeHtml(fmtTemp(day.low))}</span></span>
+                  ${rain}
+                  ${uv}
+                </div>`;
+            })
+            .join('')}
+          </div>
+        </div>`
+        : '';
+    const hasContent = showHourly ? hours.length : days.length;
+    body.innerHTML = hasContent
+      ? `${nowStrip}${hourlyStrip}${dailyStrip}`
       : `<div class="empty">No forecast available for ${escapeHtml(city.name)}.</div>`;
     drawer.classList.remove('hidden');
     drawer.setAttribute('aria-hidden', 'false');
@@ -1278,7 +1477,7 @@
         pane: 'wxShade',
         stroke: false,
         fillColor: '#03102a',
-        fillOpacity: 0.42,
+        fillOpacity: 0.22,
         interactive: false,
       },
     ).addTo(map);
@@ -1382,6 +1581,7 @@
     document.documentElement.classList.add('weather-open');
     document.body.classList.add('weather-open');
     window.__picseeMarkWeatherNav?.();
+    window.__picseeSyncTopnavMetrics?.();
     el.classList.remove('hidden');
     el.setAttribute('aria-hidden', 'false');
     el.scrollTop = 0;
@@ -1401,9 +1601,10 @@
       return;
     }
 
+    // Always open on Local Area unless a specific region was requested.
     const preferred =
       (regionId && findRegion(regionId)?.id) ||
-      (findRegion(activeRegionId)?.id) ||
+      (findRegion('local-area')?.id) ||
       list[0].id;
     await selectRegion(preferred);
     window.setTimeout(focusWeatherChrome, 80);
@@ -1444,10 +1645,6 @@
       if (!menu) return;
       if (menu.hidden) openRegionMenu();
       else closeRegionMenu();
-    });
-    document.getElementById('weather-back-movies')?.addEventListener('click', () => {
-      closeWeatherMap();
-      window.__picseeGoNav?.('movies');
     });
     document.getElementById('weather-search-jump')?.addEventListener('click', () => {
       closeRegionMenu();

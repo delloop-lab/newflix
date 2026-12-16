@@ -27,8 +27,9 @@ function resolvePreviewDir(paths: AppPaths): string {
   return dir;
 }
 
+/** v2 clips keep a light AAC track so Home hero can play sound when unmuted. */
 function previewCachePath(paths: AppPaths, type: HeroPreviewType, id: number): string {
-  return path.join(resolvePreviewDir(paths), `${type}-${id}.mp4`);
+  return path.join(resolvePreviewDir(paths), `${type}-${id}-v2.mp4`);
 }
 
 function resolveSourceMedia(type: HeroPreviewType, id: number): { filePath: string; durationSeconds: number | null } | null {
@@ -108,9 +109,12 @@ function generateClipFile(srcFile: string, outFile: string, startOffsetSec: numb
       srcFile,
       '-t',
       String(CLIP_DURATION_SEC),
-      '-an',
       '-sn',
       '-dn',
+      '-map',
+      '0:v:0',
+      '-map',
+      '0:a:0?',
       '-vf',
       "scale='min(960,iw)':-2",
       '-c:v',
@@ -121,6 +125,14 @@ function generateClipFile(srcFile: string, outFile: string, startOffsetSec: numb
       '27',
       '-pix_fmt',
       'yuv420p',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '96k',
+      '-ac',
+      '2',
+      '-ar',
+      '44100',
       '-movflags',
       '+faststart',
       tmpFile,
@@ -216,8 +228,8 @@ function drainQueue(): void {
 }
 
 /**
- * Trigger non-blocking background generation of a 5-second silent hero preview clip.
- * Returns current availability state immediately without blocking the request.
+ * Trigger non-blocking background generation of a 5-second hero preview clip
+ * (video + optional AAC audio). Returns availability immediately without blocking.
  */
 export function prewarmHeroPreview(
   paths: AppPaths,
