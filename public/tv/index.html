@@ -13,7 +13,7 @@
       media="print"
       onload="this.media='all'"
     />
-    <link rel="stylesheet" href="/tv/styles.css?v=20261216aq" />
+    <link rel="stylesheet" href="/tv/styles.css?v=20261216ba" />
     <link rel="stylesheet" href="/tv/screensaver.css?v=20261214r" />
     <link rel="stylesheet" href="/glass-buttons.css?v=20261216v" />
     <link rel="stylesheet" href="/tv/vendor/leaflet/leaflet.css" />
@@ -136,14 +136,29 @@
               <div class="holidays-popover-head">Upcoming holidays</div>
               <div id="holidays-popover-body" class="holidays-popover-body">Loading…</div>
             </div>
-            <div
-              id="holiday-toast"
-              class="holiday-toast hidden"
-              role="status"
-              aria-live="polite"
-              aria-hidden="true"
-              hidden
-            ></div>
+            <div class="nav-under-clock">
+              <div
+                id="holiday-toast"
+                class="holiday-toast hidden"
+                role="status"
+                aria-live="polite"
+                aria-hidden="true"
+                hidden
+              ></div>
+              <button
+                id="sports-ticker-pill"
+                class="sports-ticker-pill hidden"
+                type="button"
+                tabindex="0"
+                hidden
+                aria-hidden="true"
+                aria-haspopup="dialog"
+                aria-controls="sports-ticker-modal"
+              >
+                <span id="sports-ticker-live-dot" class="sports-ticker-live-dot" hidden aria-hidden="true"></span>
+                <span id="sports-ticker-label" class="sports-ticker-label">Sports</span>
+              </button>
+            </div>
           </div>
         </div>
       </header>
@@ -355,6 +370,35 @@
       </div>
     </div>
 
+    <div
+      id="sports-ticker-modal"
+      class="sports-ticker-modal hidden"
+      aria-hidden="true"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="sports-ticker-modal-title"
+      hidden
+    >
+      <div class="sports-ticker-modal-card">
+        <div class="sports-ticker-modal-head">
+          <div class="sports-ticker-modal-heading">
+            <img
+              id="sports-ticker-brand-logo"
+              class="sports-ticker-brand-logo"
+              src="/f1-logo.svg?v=20261216a"
+              alt="Formula 1"
+              hidden
+            />
+            <h2 id="sports-ticker-modal-title">Sports</h2>
+          </div>
+          <button id="sports-ticker-modal-close" class="category-overlay-control" type="button" tabindex="0">
+            Close
+          </button>
+        </div>
+        <div id="sports-ticker-modal-body" class="sports-ticker-modal-body">Loading…</div>
+      </div>
+    </div>
+
     <div id="weather-shell" class="weather-shell hidden" aria-hidden="true" role="dialog" aria-modal="true" aria-label="Live Weather">
       <div class="weather-hero-stage">
         <div id="weather-map" aria-label="Regional weather map"></div>
@@ -425,8 +469,8 @@
 
     <script src="/tv/vendor/leaflet/leaflet.js"></script>
     <script src="/tv/weather-regions.js?v=20261214s"></script>
-    <script src="/tv/weather.js?v=20261216p"></script>
+    <script src="/tv/weather.js?v=20261216r"></script>
     <script src="/tv/screensaver.js?v=20261216a"></script>
-    <script src="/tv/app.js?v=20261216v"></script>
+    <script src="/tv/app.js?v=20261216ad"></script>
   </body>
 </html>

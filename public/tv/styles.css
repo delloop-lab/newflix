@@ -2273,7 +2273,15 @@ html.firetv .detail-badge {
   /* Clear measured topnav so title Y matches Weather */
   padding: var(--hero-title-top) 48px 56px;
   pointer-events: none;
-  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.82) 0%, rgba(0, 0, 0, 0.4) 55%, transparent 100%);
+  /* Leave the menu band clear — Weather/Home only use .topnav’s fade there. */
+  background: linear-gradient(
+    to bottom,
+    transparent 0,
+    transparent var(--topnav-height),
+    rgba(7, 9, 13, 0.42) calc(var(--topnav-height) + 28px),
+    rgba(7, 9, 13, 0.22) 58%,
+    transparent 100%
+  );
 }
 
 .category-overlay-left,
@@ -4012,6 +4020,17 @@ html.firetv .nav-download-arrow {
   align-items: center;
 }
 
+/* Invisible bridge so the pointer can move from the clock onto the stack without losing hover. */
+.nav-clock-wrap::after {
+  content: '';
+  position: absolute;
+  left: -16px;
+  right: -16px;
+  top: 100%;
+  height: 18px;
+  z-index: 84;
+}
+
 .nav-clock-btn {
   position: relative;
   display: inline-flex;
@@ -4043,11 +4062,62 @@ html.firetv .nav-download-arrow {
   display: none !important;
 }
 
-.holiday-toast {
+.nav-under-clock {
   position: absolute;
   top: calc(100% + 10px);
   right: 0;
-  z-index: 85;
+  z-index: 95;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  max-width: min(360px, calc(100vw - 24px));
+  padding: 4px;
+  margin: -4px;
+  pointer-events: none;
+}
+
+.nav-under-clock > * {
+  pointer-events: auto;
+}
+
+/* Keep gaps between pills hoverable so the stack does not collapse mid-move. */
+.nav-clock-wrap:hover .nav-under-clock,
+.nav-clock-wrap:focus-within .nav-under-clock {
+  pointer-events: auto;
+}
+
+/* Holiday + sports stack under the clock; reveal together on hover/focus so the user can choose. */
+.nav-under-clock > .is-enabled {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(-4px);
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease,
+    visibility 0.18s ease,
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.nav-clock-wrap:hover .nav-under-clock > .is-enabled,
+.nav-clock-wrap:focus-within .nav-under-clock > .is-enabled,
+.nav-under-clock > .is-enabled.is-open,
+.nav-under-clock > .is-enabled.is-pinned {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
+.holiday-toast.is-enabled,
+.sports-ticker-pill.is-enabled {
+  position: relative;
+  z-index: 2;
+}
+
+.holiday-toast {
   box-sizing: border-box;
   max-width: min(320px, calc(100vw - 24px));
   padding: 8px 12px;
@@ -4065,6 +4135,446 @@ html.firetv .nav-download-arrow {
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: pointer;
+}
+
+.sports-ticker-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  max-width: min(340px, calc(100vw - 24px));
+  min-height: 32px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(15, 19, 28, 0.78);
+  backdrop-filter: blur(16px) saturate(120%);
+  -webkit-backdrop-filter: blur(16px) saturate(120%);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
+  color: rgba(248, 250, 252, 0.95);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 650;
+  line-height: 1.25;
+  text-align: right;
+  cursor: pointer;
+  transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.sports-ticker-pill.hidden,
+.sports-ticker-pill[hidden] {
+  display: none !important;
+}
+
+.sports-ticker-pill:hover,
+.sports-ticker-pill:focus {
+  outline: none;
+  background: rgba(22, 28, 40, 0.9);
+  border-color: rgba(255, 255, 255, 0.28);
+  transform: scale(1.03);
+}
+
+.sports-ticker-pill:focus-visible,
+html.firetv .sports-ticker-pill:focus {
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.55);
+}
+
+.sports-ticker-pill.is-live {
+  border-color: rgba(248, 113, 113, 0.45);
+}
+
+.sports-ticker-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f87171;
+  box-shadow: 0 0 0 0 rgba(248, 113, 113, 0.55);
+  animation: sports-ticker-pulse 1.6s ease-out infinite;
+  flex: 0 0 auto;
+}
+
+.sports-ticker-live-dot[hidden] {
+  display: none !important;
+}
+
+@keyframes sports-ticker-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(248, 113, 113, 0.55);
+  }
+  70% {
+    box-shadow: 0 0 0 8px rgba(248, 113, 113, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(248, 113, 113, 0);
+  }
+}
+
+.sports-ticker-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sports-ticker-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 160;
+  display: grid;
+  place-items: center;
+  padding: 28px;
+  background: rgba(3, 5, 10, 0.62);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.sports-ticker-modal.hidden,
+.sports-ticker-modal[hidden] {
+  display: none !important;
+}
+
+.sports-ticker-modal-card {
+  width: min(720px, 100%);
+  max-height: min(82vh, 820px);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(12, 16, 24, 0.94);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+}
+
+.sports-ticker-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 20px 10px;
+}
+
+.sports-ticker-modal-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.sports-ticker-brand-logo {
+  display: block;
+  height: 26px;
+  width: auto;
+  max-width: 110px;
+  object-fit: contain;
+  background: transparent;
+  padding: 0;
+}
+
+.sports-ticker-brand-logo[hidden] {
+  display: none !important;
+}
+
+.sports-ticker-modal-head h2 {
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+
+.sports-ticker-modal-body {
+  padding: 0 20px 20px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.sports-ticker-section-title {
+  margin: 0 0 8px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(186, 198, 214, 0.78);
+}
+
+.sports-ticker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sports-ticker-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 12px;
+  align-items: center;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.sports-ticker-row.has-icon {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.sports-ticker-row.is-favorite {
+  border-color: rgba(46, 196, 162, 0.45);
+  background: rgba(46, 196, 162, 0.08);
+}
+
+.sports-ticker-team-icon {
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+  background: transparent !important;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.sports-ticker-team-icon-fallback {
+  display: none;
+}
+
+.sports-ticker-event-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(248, 250, 252, 0.92);
+  font-size: 0.58rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  line-height: 1;
+}
+
+.sports-ticker-event-badge.is-testing {
+  border-color: rgba(96, 165, 250, 0.35);
+  background: rgba(59, 130, 246, 0.16);
+  color: rgba(191, 219, 254, 0.98);
+}
+
+.sports-ticker-event-badge.is-gp {
+  border-color: rgba(248, 113, 113, 0.32);
+  background: rgba(225, 6, 0, 0.18);
+  color: rgba(254, 226, 226, 0.98);
+}
+
+.sports-ticker-row-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.sports-ticker-row-meta {
+  margin-top: 2px;
+  font-size: 0.78rem;
+  color: rgba(186, 198, 214, 0.88);
+}
+
+.sports-ticker-row-side {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: rgba(248, 250, 252, 0.92);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.sports-ticker-row.has-sessions {
+  align-items: start;
+}
+
+.sports-ticker-accordion {
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  overflow: hidden;
+}
+
+.sports-ticker-accordion.is-favorite {
+  border-color: rgba(46, 196, 162, 0.45);
+  background: rgba(46, 196, 162, 0.08);
+}
+
+.sports-ticker-accordion > summary {
+  list-style: none;
+  cursor: pointer;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.sports-ticker-accordion > summary::-webkit-details-marker {
+  display: none;
+}
+
+.sports-ticker-accordion > summary.sports-ticker-row {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  padding-right: 12px;
+}
+
+.sports-ticker-accordion.has-icon > summary.sports-ticker-row {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.sports-ticker-accordion-hint {
+  grid-column: 1 / -1;
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  padding: 3px 8px 3px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(226, 232, 240, 0.88);
+}
+
+.sports-ticker-accordion-hint::after {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg) translateY(-1px);
+  opacity: 0.85;
+  transition: transform 0.15s ease;
+}
+
+.sports-ticker-accordion > summary:hover .sports-ticker-accordion-hint,
+.sports-ticker-accordion > summary:focus-visible .sports-ticker-accordion-hint {
+  border-color: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(248, 250, 252, 0.98);
+}
+
+.sports-ticker-accordion[open] > summary .sports-ticker-accordion-hint::after {
+  transform: rotate(225deg) translateY(-1px);
+}
+
+.sports-ticker-accordion .sports-ticker-sessions {
+  margin: 0 12px 12px;
+}
+
+.sports-ticker-sessions {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(0, 0, 0, 0.22);
+}
+
+.sports-ticker-sessions-note {
+  margin-bottom: 2px;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(186, 198, 214, 0.7);
+}
+
+.sports-ticker-session {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 0.74rem;
+  line-height: 1.25;
+}
+
+.sports-ticker-session-label {
+  font-weight: 700;
+  color: rgba(248, 250, 252, 0.95);
+}
+
+.sports-ticker-session-day {
+  color: rgba(186, 198, 214, 0.88);
+}
+
+.sports-ticker-session-time {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: rgba(248, 250, 252, 0.92);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.sports-ticker-champ-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  margin-bottom: 8px;
+}
+
+.sports-ticker-champ-head .sports-ticker-section-title {
+  margin: 0;
+}
+
+.sports-ticker-champ-tabs {
+  display: inline-flex;
+  gap: 6px;
+  padding: 3px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(0, 0, 0, 0.28);
+}
+
+.sports-ticker-champ-tab {
+  appearance: none;
+  border: 0;
+  border-radius: 999px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: rgba(186, 198, 214, 0.9);
+  background: transparent;
+  cursor: pointer;
+}
+
+.sports-ticker-champ-tab.is-active {
+  color: #0b1220;
+  background: rgba(248, 250, 252, 0.92);
+}
+
+.sports-ticker-champ-tab:focus-visible,
+html.firetv .sports-ticker-champ-tab:focus {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.45);
+}
+
+.sports-ticker-note {
+  margin: 0 0 2px;
+  color: rgba(186, 198, 214, 0.78);
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+.sports-ticker-empty {
+  margin: 0;
+  color: rgba(186, 198, 214, 0.8);
+  font-size: 0.88rem;
 }
 
 .holiday-toast.hidden,
@@ -4099,7 +4609,7 @@ html.firetv .nav-clock-btn:focus {
   position: absolute;
   top: calc(100% + 10px);
   right: 0;
-  z-index: 80;
+  z-index: 90;
   box-sizing: border-box;
   width: 360px;
   min-width: 340px;
@@ -5085,22 +5595,23 @@ html.firetv .holidays-popover {
   gap: 8px;
   margin: 0 0 12px;
   min-width: 0;
-  max-width: min(420px, 100%);
+  max-width: min(520px, 100%);
 }
 
 .weather-hero-title {
   margin: 0;
-  display: block;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.28em;
   font-family: var(--font-ui);
   font-weight: 800;
-  font-size: clamp(2.2rem, 4.2vw, 3.4rem);
-  line-height: 0.98;
+  font-size: clamp(2rem, 3.8vw, 3.1rem);
+  line-height: 1.02;
   letter-spacing: -0.02em;
   color: #ffffff;
   text-shadow: 0 6px 22px rgba(0, 0, 0, 0.7), 0 1px 3px rgba(0, 0, 0, 0.85);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow: visible;
 }
 
 .weather-hero-city,
@@ -5113,8 +5624,15 @@ html.firetv .holidays-popover {
   white-space: nowrap;
 }
 
-.weather-hero-temp::before {
-  content: ' ';
+.weather-hero-city {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.weather-hero-temp {
+  flex: 0 0 auto;
 }
 
 .weather-hero-overview {
@@ -5124,9 +5642,10 @@ html.firetv .holidays-popover {
   font-size: 0.95rem;
   line-height: 1.35;
   font-weight: 500;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
   text-shadow: 0 3px 14px rgba(0, 0, 0, 0.75), 0 1px 2px rgba(0, 0, 0, 0.9);
 }
 

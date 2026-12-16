@@ -31,7 +31,7 @@
         <a class="tv-preview-link" href="/tv/" target="_blank" rel="noreferrer">Open TV preview</a>
         <button id="sidebar-update-pill" class="sidebar-update-pill" type="button" hidden>Update available</button>
         <div class="sidebar-foot">
-          <div id="app-version" class="sidebar-version">v1.24.0</div>
+          <div id="app-version" class="sidebar-version">v1.34.0</div>
           <div id="env-label">Loading…</div>
         </div>
       </aside>
@@ -506,6 +506,60 @@
               <span id="save-screensaver-status" class="muted"></span>
             </div>
           </div>
+
+          <div class="card">
+            <h2>Sports &amp; Live Events Ticker</h2>
+            <p class="muted">
+              Shows a compact sports pill under the TV clock on Home. Formula 1 uses Jolpica; other leagues use
+              TheSportsDB. Optional spoiler protection hides scores for 48 hours after an event ends.
+            </p>
+            <label class="checkbox-row" for="sports-ticker-enabled">
+              <input id="sports-ticker-enabled" type="checkbox" checked />
+              <span>Enable Sports Pill</span>
+            </label>
+            <div class="form-row">
+              <label for="sports-ticker-sport">Primary Sport / Feed</label>
+              <select id="sports-ticker-sport">
+                <option value="f1">Formula 1</option>
+                <option value="motogp">MotoGP</option>
+                <option value="premier-league">Premier League</option>
+                <option value="ucl">UEFA Champions League</option>
+                <option value="nba">NBA</option>
+                <option value="nfl">NFL</option>
+                <option value="ical">Custom iCal (.ics) Feed</option>
+                <option value="none">None</option>
+              </select>
+            </div>
+            <div id="sports-ticker-ical-row" class="form-row" hidden>
+              <label for="sports-ticker-ical-url">Public .ics calendar URL</label>
+              <input
+                id="sports-ticker-ical-url"
+                type="url"
+                placeholder="https://example.com/team-schedule.ics"
+                autocomplete="off"
+              />
+            </div>
+            <div class="form-row">
+              <label for="sports-ticker-favorite">Favorite Team / Driver <span class="muted">(optional)</span></label>
+              <input
+                id="sports-ticker-favorite"
+                type="text"
+                maxlength="64"
+                placeholder="e.g. Verstappen, Ferrari, Arsenal"
+                autocomplete="off"
+              />
+            </div>
+            <label class="checkbox-row" for="sports-ticker-spoilers">
+              <input id="sports-ticker-spoilers" type="checkbox" />
+              <span>Spoiler Protection (hide scores for 48 hours)</span>
+            </label>
+            <div class="queue-toolbar" style="margin-bottom: 0;">
+              <button id="save-sports-ticker-btn" type="button" class="glass-btn glass-btn--primary">
+                Save Sports Ticker
+              </button>
+              <span id="save-sports-ticker-status" class="muted"></span>
+            </div>
+          </div>
         </section>
 
         <section id="panel-status" class="panel">
@@ -582,6 +636,6 @@
         <div id="modal-body"></div>
       </div>
     </div>
-    <script src="/app.js?v=20261216c"></script>
+    <script src="/app.js?v=20261216d"></script>
   </body>
 </html>

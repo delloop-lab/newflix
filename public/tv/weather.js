@@ -377,13 +377,20 @@
   async function resolveLocalOrigin() {
     const localHome = readHomeCityLocal();
     if (localHome) {
-      return { name: localHome.name, lat: localHome.lat, lon: localHome.lon, source: 'home' };
+      return {
+        name: String(localHome.name || '').trim() || 'Your location',
+        lat: localHome.lat,
+        lon: localHome.lon,
+        country: localHome.country,
+        source: 'home',
+      };
     }
     if (configHomeCity?.name) {
       return {
-        name: configHomeCity.name,
+        name: String(configHomeCity.name || '').trim() || 'Your location',
         lat: configHomeCity.lat,
         lon: configHomeCity.lon,
+        country: configHomeCity.country,
         source: 'home',
       };
     }

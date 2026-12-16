@@ -404,6 +404,10 @@ function escapeHtml(value) {
     .replaceAll('"', '&quot;');
 }
 
+function escapeAttr(value) {
+  return escapeHtml(value).replaceAll("'", '&#39;');
+}
+
 /** Clean title for UI: movie name only — no years, dots, or release tags. */
 function displayTitle(raw) {
   let title = String(raw ?? '').trim();
@@ -2423,24 +2427,42 @@ function localDayKey(date = new Date()) {
 function dismissHolidayToast() {
   window.clearTimeout(holidayToastTimer);
   holidayToastTimer = 0;
-  const toast = holidayToastEl();
-  if (!toast) return;
-  toast.classList.add('hidden');
-  toast.hidden = true;
-  toast.setAttribute('aria-hidden', 'true');
-  toast.textContent = '';
+  holidayToastEl()?.classList.remove('is-pinned');
 }
 
-function showHolidayToast(holidayName) {
+function setHolidayUnderClockChip(data) {
   const toast = holidayToastEl();
   if (!toast) return;
-  const label = String(holidayName || 'Holiday').trim() || 'Holiday';
-  toast.textContent = `Today · ${label}`;
+  const holidays = Array.isArray(data?.holidays) ? data.holidays : [];
+  const today = holidays.find((row) => Number(row?.daysAway) === 0) || null;
+  const next = holidays[0] || null;
+
+  if (!holidays.length) {
+    toast.classList.remove('is-enabled', 'is-pinned');
+    toast.classList.add('hidden');
+    toast.hidden = true;
+    toast.setAttribute('aria-hidden', 'true');
+    toast.textContent = '';
+    toast.removeAttribute('tabindex');
+    return;
+  }
+
+  if (today) {
+    const name = today.localName || today.name || 'Holiday';
+    toast.textContent = `Today · ${name}`;
+  } else if (next) {
+    const name = next.localName || next.name || 'Holiday';
+    toast.textContent = `Holidays · ${name}`;
+  } else {
+    toast.textContent = 'Holidays';
+  }
+  toast.classList.add('is-enabled');
   toast.classList.remove('hidden');
   toast.hidden = false;
   toast.setAttribute('aria-hidden', 'false');
-  window.clearTimeout(holidayToastTimer);
-  holidayToastTimer = window.setTimeout(() => dismissHolidayToast(), 8000);
+  toast.setAttribute('role', 'button');
+  toast.setAttribute('tabindex', '0');
+  toast.setAttribute('aria-label', toast.textContent);
 }
 
 function setHolidayClockDot(on) {
@@ -2468,6 +2490,7 @@ async function syncTodayHolidayReminder({ force = false } = {}) {
     applyTodayHolidayReminder(data);
   } catch {
     setHolidayClockDot(false);
+    setHolidayUnderClockChip(null);
   }
 }
 
@@ -2475,6 +2498,7 @@ function applyTodayHolidayReminder(data) {
   const holidays = Array.isArray(data?.holidays) ? data.holidays : [];
   const today = holidays.find((row) => Number(row?.daysAway) === 0) || null;
   setHolidayClockDot(Boolean(today));
+  setHolidayUnderClockChip(data);
   if (!today) return;
 
   const day = localDayKey();
@@ -2493,8 +2517,441 @@ function applyTodayHolidayReminder(data) {
   } catch {
     /* private mode */
   }
-  const name = today.localName || today.name || 'Holiday';
-  showHolidayToast(name);
+  const toast = holidayToastEl();
+  if (!toast) return;
+  toast.classList.add('is-pinned');
+  window.clearTimeout(holidayToastTimer);
+  holidayToastTimer = window.setTimeout(() => dismissHolidayToast(), 8000);
+}
+
+let sportsTickerCache = null;
+let sportsTickerFetchedAt = 0;
+let sportsTickerModalOpen = false;
+
+function sportsTickerPillEl() {
+  return document.getElementById('sports-ticker-pill');
+}
+
+function sportsTickerModalEl() {
+  return document.getElementById('sports-ticker-modal');
+}
+
+function formatSportsCountdown(iso) {
+  if (!iso) return '';
+  const target = new Date(iso).getTime();
+  if (Number.isNaN(target)) return '';
+  const diff = target - Date.now();
+  if (diff <= 0) return 'Now';
+  const totalHours = Math.floor(diff / (60 * 60 * 1000));
+  const days = Math.floor(totalHours / 24);
+  const hours = totalHours % 24;
+  if (days >= 2) return `${days}d`;
+  if (days === 1) return hours ? `1d ${hours}h` : '1d';
+  if (totalHours >= 1) return `${totalHours}h`;
+  return `${Math.max(1, Math.floor(diff / (60 * 1000)))}m`;
+}
+
+function formatSportsWhen(iso, { countdown = false } = {}) {
+  if (!iso) return 'TBD';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return 'TBD';
+  if (countdown) {
+    const left = formatSportsCountdown(iso);
+    if (left) return left;
+  }
+  return new Intl.DateTimeFormat(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date);
+}
+
+function hideSportsTickerPill() {
+  const pill = sportsTickerPillEl();
+  const liveDot = document.getElementById('sports-ticker-live-dot');
+  if (!pill) return;
+  pill.classList.add('hidden');
+  pill.classList.remove('is-enabled', 'is-open', 'is-live', 'is-race-week');
+  pill.hidden = true;
+  pill.setAttribute('aria-hidden', 'true');
+  if (liveDot) {
+    liveDot.hidden = true;
+    liveDot.setAttribute('hidden', '');
+  }
+}
+
+function renderSportsTickerPill(payload) {
+  const pill = sportsTickerPillEl();
+  const label = document.getElementById('sports-ticker-label');
+  const liveDot = document.getElementById('sports-ticker-live-dot');
+  if (!pill || !label) return;
+
+  if (!payload?.visible || !payload?.pill?.label) {
+    hideSportsTickerPill();
+    return;
+  }
+
+  label.textContent = payload.pill.label;
+  pill.title = payload.pill.label;
+  pill.setAttribute('aria-label', payload.pill.label);
+  pill.classList.toggle('is-live', Boolean(payload.pill.live));
+  pill.classList.toggle('is-race-week', Boolean(payload.pill.raceWeek) && !payload.pill.live);
+  pill.classList.toggle('is-open', sportsTickerModalOpen);
+  if (liveDot) {
+    if (payload.pill.live || payload.pill.raceWeek) {
+      liveDot.hidden = false;
+      liveDot.removeAttribute('hidden');
+    } else {
+      liveDot.hidden = true;
+      liveDot.setAttribute('hidden', '');
+    }
+  }
+  // Keep in DOM for hover reveal under the clock; CSS hides until clock hover/focus.
+  pill.classList.add('is-enabled');
+  pill.classList.remove('hidden');
+  pill.hidden = false;
+  pill.setAttribute('aria-hidden', 'false');
+}
+
+function sportsTeamIconHtml(iconUrl, { forceSlot = false } = {}) {
+  if (iconUrl) {
+    return `<img class="sports-ticker-team-icon" src="${escapeAttr(iconUrl)}" alt="" loading="lazy" decoding="async" />`;
+  }
+  if (!forceSlot) return '';
+  return '<span class="sports-ticker-team-icon-fallback" aria-hidden="true"></span>';
+}
+
+function sportsEventBadgeHtml(event) {
+  if (event?.iconUrl) {
+    return sportsTeamIconHtml(event.iconUrl);
+  }
+  const title = String(event?.title || '');
+  if (/pre-season testing|testing/i.test(title)) {
+    return '<span class="sports-ticker-event-badge is-testing" aria-hidden="true">Test</span>';
+  }
+  if (/grand prix|\bgp\b/i.test(title)) {
+    return '<span class="sports-ticker-event-badge is-gp" aria-hidden="true">GP</span>';
+  }
+  return '';
+}
+
+function shortenSportsNote(note, { compact = false } = {}) {
+  const raw = String(note || '').trim();
+  if (!raw) return '';
+  if (!compact) return raw;
+  if (/off-season/i.test(raw)) return 'Off-season · local session times';
+  if (/local timezone|local time/i.test(raw)) return 'Local session times';
+  return raw.length > 72 ? `${raw.slice(0, 69).trim()}…` : raw;
+}
+
+function formatSportsSessionDay(iso) {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  }).format(date);
+}
+
+function formatSportsSessionTime(iso) {
+  if (!iso) return 'TBC';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return 'TBC';
+  // Always browser/device local time (not track timezone).
+  return new Intl.DateTimeFormat(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date);
+}
+
+function sportsSessionsHtml(sessions) {
+  const list = Array.isArray(sessions) ? sessions.filter((row) => row?.label) : [];
+  if (!list.length) return '';
+  return `
+    <div class="sports-ticker-sessions">
+      <div class="sports-ticker-sessions-note">Local time</div>
+      ${list
+        .map(
+          (row) => `
+        <div class="sports-ticker-session">
+          <span class="sports-ticker-session-label">${escapeHtml(row.label)}</span>
+          <span class="sports-ticker-session-day">${escapeHtml(
+            formatSportsSessionDay(row.startsAt || null) || row.day || '',
+          )}</span>
+          <span class="sports-ticker-session-time">${escapeHtml(formatSportsSessionTime(row.startsAt || null))}</span>
+        </div>`,
+        )
+        .join('')}
+    </div>`;
+}
+
+function sportsEventRowHtml(event, { favorite = '', showIcons = false, countdown = false, accordion = false, open = false } = {}) {
+  const title = String(event?.title || 'Event');
+  const highlighted =
+    favorite &&
+    `${title} ${event?.subtitle || ''} ${event?.result || ''}`
+      .toLowerCase()
+      .includes(String(favorite).toLowerCase());
+  const useCountdown =
+    countdown ||
+    /countdown/i.test(String(event?.status || '')) ||
+    /pre-season testing/i.test(title);
+  // Drop countdown from meta when the right-side value already shows days remaining.
+  const status = String(event?.status || '').trim();
+  const statusForMeta =
+    useCountdown && /countdown/i.test(status)
+      ? null
+      : status || null;
+  const metaParts = [
+    event?.subtitle || null,
+    statusForMeta,
+    event?.result || null,
+  ].filter(Boolean);
+  const icon = showIcons ? sportsEventBadgeHtml(event) : sportsTeamIconHtml(event?.iconUrl);
+  const hasSessions = Array.isArray(event?.sessions) && event.sessions.length > 0;
+  const sessions = sportsSessionsHtml(event?.sessions);
+  const side = escapeHtml(formatSportsWhen(event?.startsAt || null, { countdown: useCountdown }));
+  const rowClass = `sports-ticker-row${highlighted ? ' is-favorite' : ''}${icon ? ' has-icon' : ''}${
+    hasSessions ? ' has-sessions' : ''
+  }`;
+  const head = `
+      ${icon}
+      <div class="sports-ticker-row-main">
+        <div class="sports-ticker-row-title">${escapeHtml(title)}</div>
+        <div class="sports-ticker-row-meta">${escapeHtml(metaParts.join(' · ') || ' ')}</div>
+      </div>
+      <div class="sports-ticker-row-side">${side}</div>`;
+
+  if (accordion && hasSessions) {
+    return `
+    <details class="sports-ticker-accordion${highlighted ? ' is-favorite' : ''}${icon ? ' has-icon' : ''}"${
+      open ? ' open' : ''
+    }>
+      <summary class="${rowClass}" aria-label="${escapeAttr(`${title} sessions`)}">
+        ${head}
+        <span class="sports-ticker-accordion-hint">Sessions</span>
+      </summary>
+      ${sessions}
+    </details>`;
+  }
+
+  return `
+    <div class="${rowClass}">
+      ${icon}
+      <div class="sports-ticker-row-main">
+        <div class="sports-ticker-row-title">${escapeHtml(title)}</div>
+        <div class="sports-ticker-row-meta">${escapeHtml(metaParts.join(' · ') || ' ')}</div>
+        ${!accordion ? sessions : ''}
+      </div>
+      <div class="sports-ticker-row-side">${side}</div>
+    </div>`;
+}
+
+function sportsStandingRowHtml(row, { showIcons = false } = {}) {
+  const icon = sportsTeamIconHtml(row?.iconUrl, { forceSlot: showIcons });
+  return `
+    <div class="sports-ticker-row${row?.highlighted ? ' is-favorite' : ''}${icon ? ' has-icon' : ''}">
+      ${icon}
+      <div>
+        <div class="sports-ticker-row-title">${escapeHtml(`${row?.rank || ''}. ${row?.name || ''}`)}</div>
+        <div class="sports-ticker-row-meta">${escapeHtml(row?.detail || ' ')}</div>
+      </div>
+      <div class="sports-ticker-row-side">${escapeHtml(row?.points != null ? `${row.points} pts` : '')}</div>
+    </div>`;
+}
+
+let sportsTickerStandingsTab = 'drivers'; // 'drivers' | 'constructors'
+
+function sportsChampionshipSectionHtml(details, { showIcons = false } = {}) {
+  const season = details.championshipSeason || null;
+  const drivers = Array.isArray(details.driverStandings) ? details.driverStandings : [];
+  const constructors = Array.isArray(details.constructorStandings)
+    ? details.constructorStandings
+    : [];
+  const hasSplit = drivers.length > 0 || constructors.length > 0;
+  if (!hasSplit) {
+    const standings = Array.isArray(details.standings) ? details.standings : [];
+    return `
+    <section>
+      <h3 class="sports-ticker-section-title">${escapeHtml(details.standingsTitle || 'Standings')}</h3>
+      <div class="sports-ticker-list">
+        ${
+          standings.length
+            ? standings.map((row) => sportsStandingRowHtml(row, { showIcons })).join('')
+            : '<p class="sports-ticker-empty">Standings unavailable for this feed.</p>'
+        }
+      </div>
+    </section>`;
+  }
+
+  const active = sportsTickerStandingsTab === 'constructors' ? 'constructors' : 'drivers';
+  const rows = active === 'constructors' ? constructors : drivers;
+  const heading = season
+    ? `${season} ${active === 'constructors' ? 'Constructors' : 'Drivers'} Championship`
+    : active === 'constructors'
+      ? 'Constructors Championship'
+      : 'Drivers Championship';
+  return `
+    <section class="sports-ticker-championship">
+      <div class="sports-ticker-champ-head">
+        <h3 class="sports-ticker-section-title">${escapeHtml(heading)}</h3>
+        <div class="sports-ticker-champ-tabs" role="tablist" aria-label="Championship standings">
+          <button
+            type="button"
+            class="sports-ticker-champ-tab${active === 'drivers' ? ' is-active' : ''}"
+            data-sports-champ-tab="drivers"
+            role="tab"
+            aria-selected="${active === 'drivers' ? 'true' : 'false'}"
+            tabindex="0"
+          >Drivers</button>
+          <button
+            type="button"
+            class="sports-ticker-champ-tab${active === 'constructors' ? ' is-active' : ''}"
+            data-sports-champ-tab="constructors"
+            role="tab"
+            aria-selected="${active === 'constructors' ? 'true' : 'false'}"
+            tabindex="0"
+          >Constructors</button>
+        </div>
+      </div>
+      <div class="sports-ticker-list" role="tabpanel">
+        ${
+          rows.length
+            ? rows.map((row) => sportsStandingRowHtml(row, { showIcons })).join('')
+            : '<p class="sports-ticker-empty">Standings unavailable for this championship.</p>'
+        }
+      </div>
+    </section>`;
+}
+
+function bindSportsChampionshipTabs(root) {
+  root?.querySelectorAll?.('[data-sports-champ-tab]')?.forEach((btn) => {
+    btn.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const next = btn.getAttribute('data-sports-champ-tab') === 'constructors' ? 'constructors' : 'drivers';
+      if (sportsTickerStandingsTab === next) return;
+      sportsTickerStandingsTab = next;
+      if (sportsTickerCache) renderSportsTickerModal(sportsTickerCache);
+    });
+  });
+}
+
+function renderSportsTickerModal(payload) {
+  const body = document.getElementById('sports-ticker-modal-body');
+  const title = document.getElementById('sports-ticker-modal-title');
+  const brand = document.getElementById('sports-ticker-brand-logo');
+  if (!body) return;
+  const details = payload?.details;
+  if (!details) {
+    body.innerHTML = `<p class="sports-ticker-empty">Sports ticker is unavailable.</p>`;
+    if (brand) {
+      brand.hidden = true;
+      brand.setAttribute('hidden', '');
+    }
+    return;
+  }
+  if (title) title.textContent = details.sportLabel || 'Sports';
+  if (brand) {
+    if (details.sport === 'f1' && details.brandLogoUrl) {
+      brand.src = details.brandLogoUrl;
+      brand.alt = 'Formula 1';
+      brand.hidden = false;
+      brand.removeAttribute('hidden');
+    } else {
+      brand.hidden = true;
+      brand.setAttribute('hidden', '');
+    }
+  }
+  const favorite = details.favorite || '';
+  const showIcons = details.sport === 'f1';
+  const upcoming = Array.isArray(details.upcoming) ? details.upcoming : [];
+  const recent = Array.isArray(details.recent) ? details.recent : [];
+  const isF1 = details.sport === 'f1';
+  const note = shortenSportsNote(details.note, { compact: isF1 });
+  body.innerHTML = `
+    ${note ? `<p class="sports-ticker-note">${escapeHtml(note)}</p>` : ''}
+    <section>
+      <h3 class="sports-ticker-section-title">${isF1 ? 'Next sessions' : 'Upcoming'}</h3>
+      <div class="sports-ticker-list">
+        ${
+          upcoming.length
+            ? upcoming
+                .map((event, index) =>
+                  sportsEventRowHtml(event, {
+                    favorite,
+                    showIcons,
+                    accordion: isF1 && Array.isArray(event?.sessions) && event.sessions.length > 0,
+                    open: isF1 && index === 0,
+                  }),
+                )
+                .join('')
+            : '<p class="sports-ticker-empty">No upcoming events.</p>'
+        }
+      </div>
+    </section>
+    <section>
+      <h3 class="sports-ticker-section-title">Recent results</h3>
+      <div class="sports-ticker-list">
+        ${
+          recent.length
+            ? recent.map((event) => sportsEventRowHtml(event, { favorite, showIcons })).join('')
+            : '<p class="sports-ticker-empty">No recent results.</p>'
+        }
+      </div>
+    </section>
+    ${sportsChampionshipSectionHtml(details, { showIcons })}`;
+  bindSportsChampionshipTabs(body);
+}
+
+function closeSportsTickerModal({ restoreFocus = false } = {}) {
+  const modal = sportsTickerModalEl();
+  if (!modal) return;
+  sportsTickerModalOpen = false;
+  modal.classList.add('hidden');
+  modal.hidden = true;
+  modal.setAttribute('aria-hidden', 'true');
+  const pill = sportsTickerPillEl();
+  pill?.classList.remove('is-open');
+  pill?.setAttribute('aria-expanded', 'false');
+  if (restoreFocus) pill?.focus({ preventScroll: true });
+}
+
+function openSportsTickerModal() {
+  const modal = sportsTickerModalEl();
+  if (!modal || !sportsTickerCache?.details) return;
+  closeHolidaysPopover({ restoreFocus: false });
+  holidayToastEl()?.classList.remove('is-pinned');
+  renderSportsTickerModal(sportsTickerCache);
+  sportsTickerModalOpen = true;
+  modal.classList.remove('hidden');
+  modal.hidden = false;
+  modal.setAttribute('aria-hidden', 'false');
+  const pill = sportsTickerPillEl();
+  pill?.classList.add('is-open');
+  pill?.setAttribute('aria-expanded', 'true');
+  document.getElementById('sports-ticker-modal-close')?.focus({ preventScroll: true });
+}
+
+async function syncSportsTicker({ force = false } = {}) {
+  const now = Date.now();
+  if (!force && sportsTickerCache && now - sportsTickerFetchedAt < 2 * 60 * 1000) {
+    renderSportsTickerPill(sportsTickerCache);
+    return;
+  }
+  try {
+    const payload = await fetchJson('/api/tv/sports-ticker', { cache: 'no-store' });
+    sportsTickerCache = payload;
+    sportsTickerFetchedAt = now;
+    renderSportsTickerPill(payload);
+    if (sportsTickerModalOpen) renderSportsTickerModal(payload);
+  } catch {
+    if (!sportsTickerCache) hideSportsTickerPill();
+  }
 }
 
 function namesDiffer(localName, englishName) {
@@ -6108,8 +6565,13 @@ document.addEventListener(
   'keydown',
   (event) => {
     if (event.key !== 'Escape') return;
-    const toast = holidayToastEl();
-    if (toast && !toast.classList.contains('hidden') && !toast.hidden) {
+    if (sportsTickerModalOpen) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeSportsTickerModal({ restoreFocus: true });
+      return;
+    }
+    if (holidayToastEl()?.classList.contains('is-pinned')) {
       event.preventDefault();
       event.stopPropagation();
       dismissHolidayToast();
@@ -6123,6 +6585,23 @@ document.addEventListener(
   true,
 );
 
+sportsTickerPillEl()?.addEventListener('click', (event) => {
+  event.preventDefault();
+  event.stopPropagation();
+  if (sportsTickerModalOpen) closeSportsTickerModal({ restoreFocus: true });
+  else openSportsTickerModal();
+});
+
+document.getElementById('sports-ticker-modal-close')?.addEventListener('click', () => {
+  closeSportsTickerModal({ restoreFocus: true });
+});
+
+sportsTickerModalEl()?.addEventListener('click', (event) => {
+  if (event.target === sportsTickerModalEl()) {
+    closeSportsTickerModal({ restoreFocus: true });
+  }
+});
+
 document.addEventListener('focusin', (event) => {
   if (!isHolidaysPopoverOpen()) return;
   const wrap = document.querySelector('.nav-clock-wrap');
@@ -6134,6 +6613,16 @@ holidayToastEl()?.addEventListener('click', (event) => {
   event.preventDefault();
   event.stopPropagation();
   dismissHolidayToast();
+  closeSportsTickerModal({ restoreFocus: false });
+  void openHolidaysPopover();
+});
+holidayToastEl()?.addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' && event.key !== ' ') return;
+  event.preventDefault();
+  event.stopPropagation();
+  dismissHolidayToast();
+  closeSportsTickerModal({ restoreFocus: false });
+  void openHolidaysPopover();
 });
 
 // Keep the top-menu download alert pill fresh, but rarely — downloads must not slow Fire TV browsing.
@@ -6262,9 +6751,14 @@ async function boot() {
   updateNavClock();
   window.setInterval(updateNavClock, 30_000);
   void syncTodayHolidayReminder();
+  void syncSportsTicker();
   window.setInterval(() => {
     void syncTodayHolidayReminder();
   }, 15 * 60 * 1000);
+  window.setInterval(() => {
+    if (document.hidden) return;
+    void syncSportsTicker();
+  }, 2 * 60 * 1000);
   initScreensaver();
 
   // Fire TV can mount Home behind the opener, so its request needn't wait for the clip.

@@ -88,6 +88,13 @@ import {
   listScreensaverModeOptions,
   setScreensaverMode,
 } from './services/screensaverSettings.js';
+import {
+  getSportsTickerPayload,
+  getSportsTickerSettings,
+  listSportsTickerOptions,
+  setSportsTickerSettings,
+  type SportsTickerSport,
+} from './services/sportsTicker.js';
 import { getOverview, readAppVersion } from './services/systemStatus.js';
 import {
   getCachedActiveDownloads,
@@ -582,6 +589,61 @@ async function main(): Promise<void> {
       };
     } catch (error) {
       return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+
+  app.get('/api/settings/sports-ticker', async (_request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    return {
+      settings: getSportsTickerSettings(),
+      available: listSportsTickerOptions(),
+    };
+  });
+
+  app.put<{
+    Body: {
+      enabled?: boolean;
+      sport?: SportsTickerSport | string;
+      favorite?: string;
+      spoilerProtection?: boolean;
+      icalUrl?: string;
+    };
+  }>('/api/settings/sports-ticker', async (request, reply) => {
+    try {
+      const body = request.body ?? {};
+      const settings = setSportsTickerSettings({
+        enabled: body.enabled,
+        sport: body.sport as SportsTickerSport | undefined,
+        favorite: body.favorite,
+        spoilerProtection: body.spoilerProtection,
+        icalUrl: body.icalUrl,
+      });
+      logActivity(
+        'info',
+        'settings',
+        `Updated sports ticker: ${settings.enabled ? settings.sport : 'disabled'}`,
+      );
+      return {
+        ok: true,
+        settings,
+        available: listSportsTickerOptions(),
+      };
+    } catch (error) {
+      return reply.code(400).send({
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  });
+
+  app.get('/api/tv/sports-ticker', async (_request, reply) => {
+    try {
+      const payload = await getSportsTickerPayload();
+      reply.header('Cache-Control', 'no-store');
+      return payload;
+    } catch (error) {
+      return reply.code(502).send({
+        error: error instanceof Error ? error.message : 'Sports ticker unavailable',
+      });
     }
   });
 

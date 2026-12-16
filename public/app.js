@@ -2635,6 +2635,7 @@ function renderAll(data) {
   renderEnvSettings(data.envSettings);
   renderWeatherRegionsSettings(data.weatherRegions);
   renderScreensaverSettings(data.screensaver);
+  renderSportsTickerSettings(data.sportsTicker);
   renderStatus(data);
 }
 
@@ -2669,6 +2670,44 @@ function renderScreensaverSettings(screensaver) {
     .join('');
 }
 
+function syncSportsTickerIcalVisibility() {
+  const sport = el('sports-ticker-sport')?.value || 'f1';
+  const row = el('sports-ticker-ical-row');
+  if (!row) return;
+  const show = sport === 'ical';
+  row.hidden = !show;
+  if (show) row.removeAttribute('hidden');
+  else row.setAttribute('hidden', '');
+}
+
+function renderSportsTickerSettings(sportsTicker) {
+  if (!sportsTicker?.settings) return;
+  const settings = sportsTicker.settings;
+  const enabled = el('sports-ticker-enabled');
+  const sport = el('sports-ticker-sport');
+  const favorite = el('sports-ticker-favorite');
+  const spoilers = el('sports-ticker-spoilers');
+  const icalUrl = el('sports-ticker-ical-url');
+  if (enabled) enabled.checked = settings.enabled !== false;
+  if (sport) {
+    const available = Array.isArray(sportsTicker.available) ? sportsTicker.available : [];
+    if (available.length) {
+      sport.innerHTML =
+        available
+          .map(
+            (option) =>
+              `<option value="${escapeHtml(option.id)}">${escapeHtml(option.label)}</option>`,
+          )
+          .join('') + '<option value="none">None</option>';
+    }
+    sport.value = settings.sport || 'f1';
+  }
+  if (favorite) favorite.value = settings.favorite || '';
+  if (spoilers) spoilers.checked = Boolean(settings.spoilerProtection);
+  if (icalUrl) icalUrl.value = settings.icalUrl || '';
+  syncSportsTickerIcalVisibility();
+}
+
 let refreshInFlight = null;
 let settingsCache = {
   pathsConfig: null,
@@ -2677,6 +2716,7 @@ let settingsCache = {
   profiles: null,
   weatherRegions: null,
   screensaver: null,
+  sportsTicker: null,
 };
 
 /**
@@ -2702,6 +2742,7 @@ async function refresh(options = {}) {
         fetch('/api/library/health'),
         fetch('/api/settings/weather-regions', { cache: 'no-store' }),
         fetch('/api/settings/screensaver', { cache: 'no-store' }),
+        fetch('/api/settings/sports-ticker', { cache: 'no-store' }),
       );
     } else if (healthPollTimer || latestHealthReport) {
       // Cheap progress peek only while a health scan is relevant.
@@ -2732,6 +2773,7 @@ async function refresh(options = {}) {
         healthResponse,
         weatherRegionsResponse,
         screensaverResponse,
+        sportsTickerResponse,
       ] = responses;
       if (pathsResponse?.ok) settingsCache.pathsConfig = await pathsResponse.json();
       if (firetvResponse?.ok) settingsCache.firetv = await firetvResponse.json();
@@ -2741,6 +2783,7 @@ async function refresh(options = {}) {
         settingsCache.weatherRegions = await weatherRegionsResponse.json();
       }
       if (screensaverResponse?.ok) settingsCache.screensaver = await screensaverResponse.json();
+      if (sportsTickerResponse?.ok) settingsCache.sportsTicker = await sportsTickerResponse.json();
       const healthPayload = healthResponse?.ok ? await healthResponse.json() : null;
       const healthReport = healthPayload?.report ?? latestHealthReport;
       const healthProgress = healthPayload?.progress ?? null;
@@ -2754,6 +2797,7 @@ async function refresh(options = {}) {
         profiles: settingsCache.profiles,
         weatherRegions: settingsCache.weatherRegions,
         screensaver: settingsCache.screensaver,
+        sportsTicker: settingsCache.sportsTicker,
         healthReport,
       });
       if (healthProgress) {
@@ -2781,6 +2825,7 @@ async function refresh(options = {}) {
         profiles: null,
         weatherRegions: null,
         screensaver: null,
+        sportsTicker: null,
         healthReport: latestHealthReport,
       });
       if (healthProgress?.running && !healthPollTimer) {
@@ -3187,6 +3232,47 @@ el('save-screensaver-btn')?.addEventListener('click', async () => {
     renderScreensaverSettings(data);
     const label = (data.available || []).find((row) => row.id === data.mode)?.label || data.mode;
     if (status) status.textContent = `Saved. TV screensaver: ${label}.`;
+  } catch (error) {
+    if (status) status.textContent = error instanceof Error ? error.message : String(error);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
+el('sports-ticker-sport')?.addEventListener('change', () => {
+  syncSportsTickerIcalVisibility();
+});
+
+el('save-sports-ticker-btn')?.addEventListener('click', async () => {
+  const status = el('save-sports-ticker-status');
+  const btn = el('save-sports-ticker-btn');
+  if (btn) btn.disabled = true;
+  if (status) status.textContent = 'Saving sports ticker…';
+  try {
+    const response = await fetch('/api/settings/sports-ticker', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        enabled: Boolean(el('sports-ticker-enabled')?.checked),
+        sport: el('sports-ticker-sport')?.value || 'f1',
+        favorite: el('sports-ticker-favorite')?.value || '',
+        spoilerProtection: Boolean(el('sports-ticker-spoilers')?.checked),
+        icalUrl: el('sports-ticker-ical-url')?.value || '',
+      }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Failed to save sports ticker');
+    settingsCache.sportsTicker = data;
+    renderSportsTickerSettings(data);
+    const label =
+      (data.available || []).find((row) => row.id === data.settings?.sport)?.label ||
+      data.settings?.sport ||
+      'Sports';
+    if (status) {
+      status.textContent = data.settings?.enabled
+        ? `Saved. Home pill: ${label}.`
+        : 'Saved. Sports pill disabled.';
+    }
   } catch (error) {
     if (status) status.textContent = error instanceof Error ? error.message : String(error);
   } finally {
