@@ -98,6 +98,96 @@ export async function getMovieDetails(tmdbId: number): Promise<TmdbMovieDetails>
   return tmdbGet<TmdbMovieDetails>(`/movie/${tmdbId}`);
 }
 
+export type TopCastMember = { name: string; character: string };
+
+const topCastCache = new Map<string, { expiresAt: number; cast: TopCastMember[] }>();
+const titleLogoCache = new Map<string, { expiresAt: number; logoUrl: string | null }>();
+const TOP_CAST_TTL_MS = 24 * 60 * 60 * 1000;
+
+type TmdbLogoImage = {
+  file_path?: string;
+  iso_639_1?: string | null;
+  vote_average?: number;
+  aspect_ratio?: number;
+  width?: number;
+};
+
+function pickBestTitleLogo(logos: TmdbLogoImage[]): string | null {
+  const ranked = logos
+    .filter((l) => (l.file_path || '').trim())
+    .map((l) => {
+      let score = Number(l.vote_average) || 0;
+      const lang = String(l.iso_639_1 || '').toLowerCase();
+      if (lang === 'en') score += 50;
+      else if (!lang) score += 8;
+      const ar = Number(l.aspect_ratio) || 0;
+      // Prefer wide wordmarks over square marks / icons.
+      if (ar >= 2 && ar <= 6) score += 22;
+      else if (ar > 6) score += 12;
+      else if (ar > 0 && ar < 1.4) score -= 8;
+      if ((l.width || 0) >= 400) score += 5;
+      return { path: String(l.file_path).trim(), score };
+    })
+    .sort((a, b) => b.score - a.score);
+  const best = ranked[0];
+  return best ? `https://image.tmdb.org/t/p/w500${best.path}` : null;
+}
+
+/** Lightweight credits fetch — top-billed names only (cached). */
+export async function getTopCast(
+  kind: 'movie' | 'tv',
+  tmdbId: number,
+  limit = 3,
+): Promise<TopCastMember[]> {
+  if (!tmdbId || !Number.isFinite(tmdbId)) return [];
+  const cacheKey = `${kind}:${tmdbId}:${limit}`;
+  const cached = topCastCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) return cached.cast;
+
+  try {
+    const endpoint = kind === 'tv' ? `/tv/${tmdbId}/credits` : `/movie/${tmdbId}/credits`;
+    const data = await tmdbGet<{
+      cast?: Array<{ name?: string; character?: string; order?: number }>;
+    }>(endpoint);
+    const cast = (data.cast ?? [])
+      .filter((c) => (c.name || '').trim())
+      .sort((a, b) => (a.order ?? 99) - (b.order ?? 99))
+      .slice(0, Math.max(1, limit))
+      .map((c) => ({
+        name: String(c.name).trim(),
+        character: String(c.character || '').trim(),
+      }));
+    topCastCache.set(cacheKey, { expiresAt: Date.now() + TOP_CAST_TTL_MS, cast });
+    return cast;
+  } catch {
+    return [];
+  }
+}
+
+/** Official title logo (wordmark) URL, or null when TMDB has none. Cached. */
+export async function getTitleLogoUrl(
+  kind: 'movie' | 'tv',
+  tmdbId: number,
+): Promise<string | null> {
+  if (!tmdbId || !Number.isFinite(tmdbId)) return null;
+  const cacheKey = `${kind}:${tmdbId}`;
+  const cached = titleLogoCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) return cached.logoUrl;
+
+  try {
+    const endpoint = kind === 'tv' ? `/tv/${tmdbId}/images` : `/movie/${tmdbId}/images`;
+    const data = await tmdbGet<{ logos?: TmdbLogoImage[] }>(endpoint, {
+      include_image_language: 'en,null',
+    });
+    const logoUrl = pickBestTitleLogo(data.logos ?? []);
+    titleLogoCache.set(cacheKey, { expiresAt: Date.now() + TOP_CAST_TTL_MS, logoUrl });
+    return logoUrl;
+  } catch {
+    titleLogoCache.set(cacheKey, { expiresAt: Date.now() + TOP_CAST_TTL_MS, logoUrl: null });
+    return null;
+  }
+}
+
 type TmdbRichMovieResponse = TmdbMovieDetails & {
   tagline?: string | null;
   vote_count?: number;

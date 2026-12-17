@@ -14,6 +14,7 @@ const trailerBack = document.getElementById('trailer-back');
 const trailerTitle = document.getElementById('trailer-title');
 const trailerMeta = document.getElementById('trailer-meta');
 const trailerOverview = document.getElementById('trailer-overview');
+const trailerCast = document.getElementById('trailer-cast');
 const trailerPoster = document.getElementById('trailer-poster');
 const trailerKindPill = document.getElementById('trailer-kind-pill');
 const trailerClipLabel = document.getElementById('trailer-clip-label');
@@ -492,9 +493,85 @@ function heroMetaMarkup(item) {
   return `<div class="hero-meta"><span class="${badge.className}">${escapeHtml(badge.label)}</span><span class="hero-meta-sep" aria-hidden="true">•</span><span class="hero-meta-text">${escapeHtml(heroMetaLine(item))}</span></div>`;
 }
 
+function heroCastMarkup(cast) {
+  const names = (Array.isArray(cast) ? cast : [])
+    .map((c) => (c && c.name ? String(c.name).trim() : ''))
+    .filter(Boolean)
+    .slice(0, 3);
+  if (!names.length) return '';
+  return `<p class="hero-cast">Starring ${escapeHtml(names.join(', '))}</p>`;
+}
+
+/** Official title logo — replaces the text title when present. */
+function heroLogoMarkup(logoUrl) {
+  const url = typeof logoUrl === 'string' ? logoUrl.trim() : '';
+  if (!url) return '';
+  return `<div class="hero-logo"><img src="${escapeHtml(url)}" alt="" decoding="async" /></div>`;
+}
+
+function applyHeroLogoSlot(host, logoUrl) {
+  const slot = host?.querySelector?.('.hero-logo-slot');
+  if (!slot) return;
+  slot.innerHTML = heroLogoMarkup(logoUrl);
+  const title = host?.querySelector?.('.hero-copy h1');
+  if (title) title.hidden = Boolean(logoUrl);
+}
+
 function heroTagsMarkup() {
   // Bottom hero pills removed — recommendation status lives in the meta line badge.
   return '';
+}
+
+/**
+ * Fill hero cast + logo without blocking first paint (Home / Movies / TV Shows).
+ * Caches on the item so slides / re-renders stay instant.
+ */
+async function enrichHeroBranding(item, host, { isStillCurrent } = {}) {
+  if (!item || !item.id) return;
+  const kind = item.type === 'series' ? 'series' : item.type === 'movie' ? 'movie' : null;
+  if (!kind) return;
+
+  const castReady = Object.prototype.hasOwnProperty.call(item, 'cast');
+  const logoReady = Object.prototype.hasOwnProperty.call(item, 'logoUrl');
+  if (castReady && logoReady) {
+    if (host?.isConnected && (!isStillCurrent || isStillCurrent())) {
+      applyHeroLogoSlot(host, item.logoUrl);
+      const slot = host.querySelector('.hero-cast-slot');
+      if (slot && !slot.querySelector('.hero-cast')) slot.innerHTML = heroCastMarkup(item.cast);
+    }
+    return;
+  }
+  if (item._castLoading) return;
+  item._castLoading = true;
+  try {
+    const endpoint =
+      kind === 'series' ? `/api/tv/series/${item.id}/cast` : `/api/tv/movies/${item.id}/cast`;
+    const data = await fetchJson(endpoint);
+    const cast = Array.isArray(data?.cast) ? data.cast.slice(0, 3) : [];
+    const logoUrl = typeof data?.logoUrl === 'string' && data.logoUrl.trim() ? data.logoUrl.trim() : null;
+    item.cast = cast;
+    item.logoUrl = logoUrl;
+    const liveHost = host?.isConnected
+      ? host
+      : screen?.querySelector('.home-hero-slide-host, .category-hero-stage') || screen;
+    if (!liveHost) return;
+    if (typeof isStillCurrent === 'function' && !isStillCurrent()) return;
+    applyHeroLogoSlot(liveHost, logoUrl);
+    const slot = liveHost.querySelector('.hero-cast-slot');
+    if (slot) slot.innerHTML = heroCastMarkup(cast);
+  } catch {
+    item.cast = item.cast || [];
+    if (!Object.prototype.hasOwnProperty.call(item, 'logoUrl')) item.logoUrl = null;
+  } finally {
+    item._castLoading = false;
+  }
+}
+
+/** @deprecated use enrichHeroBranding */
+function enrichHomeHeroCast(item, host) {
+  return enrichHeroBranding(item, host, {
+    isStillCurrent: () => homeHeroItems[homeHeroIndex] === item,
+  });
 }
 
 function sortModeLabel(sort) {
@@ -548,11 +625,13 @@ function renderHero(item, { showOverview = true, showPickForMe = false, libraryC
         <svg class="icon-sound-off" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4zm12.5 3l2.1-2.1 1.4 1.4L18 13.4l2 2-1.4 1.4-2.1-2.1-2.1 2.1-1.4-1.4 2.1-2 2.1-2.1-1.4-1.4z"/></svg>
       </button>
       <div class="hero-copy">
-        <h1>${escapeHtml(displayTitle(item.title))}</h1>
+        <div class="hero-logo-slot">${heroLogoMarkup(item.logoUrl)}</div>
+        <h1${item.logoUrl ? ' hidden' : ''}>${escapeHtml(displayTitle(item.title))}</h1>
         ${heroMetaMarkup(item)}
+        <div class="hero-cast-slot">${heroCastMarkup(item.cast)}</div>
         ${
           showOverview
-            ? `<p>${escapeHtml(item.overview || 'No plot summary available yet.')}</p>`
+            ? `<p class="hero-overview">${escapeHtml(item.overview || 'No plot summary available yet.')}</p>`
             : ''
         }
         <div class="hero-actions">
@@ -2177,6 +2256,14 @@ function renderCategoryPage({
   }
 
   bindHeroActions(screen);
+  if (featured) {
+    const heroHost = screen.querySelector('.category-hero-stage') || screen;
+    void enrichHeroBranding(featured, heroHost, {
+      isStillCurrent: () =>
+        Boolean(screen.querySelector('.category-hero-stage .hero, .hero')) &&
+        screen.contains(heroHost),
+    });
+  }
   bindGenrePicker((selected) => {
     renderCategoryPage({
       nav,
@@ -3312,12 +3399,20 @@ function setHomeHeroIndex(nextIndex, { focusPlay = false } = {}) {
     if (focusPlay) {
       host.querySelector('.hero .btn-primary')?.focus({ preventScroll: true });
     }
+    void enrichHeroBranding(item, host, {
+      isStillCurrent: () => homeHeroItems[homeHeroIndex] === item,
+    });
     // Prewarm the neighboring clips quietly.
     const neighbor = homeHeroItems[(homeHeroIndex + 1) % count];
     if (neighbor?.type && neighbor?.id) {
       void fetch(`/api/tv/hero-preview/${encodeURIComponent(neighbor.type)}/${neighbor.id}?check=1`).catch(
         () => {},
       );
+    }
+    if (neighbor) {
+      void enrichHeroBranding(neighbor, null, {
+        isStillCurrent: () => homeHeroItems[homeHeroIndex] === neighbor,
+      });
     }
   }, 140);
 }
@@ -3396,6 +3491,16 @@ async function showHome() {
   bindHeroActions(screen);
   bindHomeHeroCarousel(screen);
   syncHomeHeroChrome();
+  if (homeHeroItems[0]) {
+    void enrichHeroBranding(homeHeroItems[0], screen.querySelector('.home-hero-slide-host'), {
+      isStillCurrent: () => homeHeroItems[homeHeroIndex] === homeHeroItems[0],
+    });
+    if (homeHeroItems[1]) {
+      void enrichHeroBranding(homeHeroItems[1], null, {
+        isStillCurrent: () => homeHeroItems[homeHeroIndex] === homeHeroItems[1],
+      });
+    }
+  }
   window.scrollTo(0, 0);
   // Fire Stick: start on Movies in the top bar. Desktop keeps hero Play.
   if (isFireTvClient()) {
@@ -3621,6 +3726,19 @@ function applyTrailerMeta(title, meta = {}) {
   if (trailerOverview) {
     trailerOverview.textContent = meta.overview || 'No synopsis available for this title yet.';
   }
+  if (trailerCast) {
+    const names = (Array.isArray(meta.cast) ? meta.cast : [])
+      .map((c) => (c && c.name ? String(c.name).trim() : ''))
+      .filter(Boolean)
+      .slice(0, 3);
+    if (names.length) {
+      trailerCast.textContent = `Starring ${names.join(', ')}`;
+      trailerCast.hidden = false;
+    } else {
+      trailerCast.textContent = '';
+      trailerCast.hidden = true;
+    }
+  }
 }
 
 function hasNextTrailerTarget() {
@@ -3673,6 +3791,7 @@ function advanceToNextTrailer() {
       year: item.year,
       releaseDate: item.releaseDate,
       overview: item.overview,
+      cast: item.cast,
     });
     renderActiveTrailerClip();
     return;
@@ -3801,6 +3920,7 @@ function openLatestTrailerItem(items, idx) {
       year: item.year,
       releaseDate: item.releaseDate,
       overview: item.overview,
+      cast: item.cast,
     },
     items,
     idx,
@@ -3857,15 +3977,220 @@ async function appendLatestTrailersRowToHome() {
   }
 }
 
+/** Latest Trailers hero carousel (same slide UX as Home Movies). */
+let trailerHeroItems = [];
+let trailerHeroIndex = 0;
+
+function renderLatestTrailerHero(item, index) {
+  if (!item) return '';
+  const heroArtUrl = item.backdropUrl
+    ? item.backdropUrl.replace('/t/p/w780/', '/t/p/w1280/')
+    : null;
+  const soundOn = isIntroSoundEnabled();
+  const leadMeta = [
+    item.mediaType === 'series' ? 'TV Series' : 'Movie',
+    item.year,
+    item.trailer?.name || 'Official Trailer',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const libraryId = Number(item.libraryId);
+  const hasLibrary = Number.isFinite(libraryId) && libraryId > 0;
+  const moreInfoBtn = hasLibrary
+    ? `<button class="btn btn-secondary" type="button" data-open-type="${escapeHtml(
+        item.mediaType === 'series' ? 'series' : 'movie',
+      )}" data-open-id="${libraryId}" tabindex="0">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
+          More Info
+        </button>`
+    : `<button class="btn btn-secondary" type="button" data-latest-trailer-info-idx="${index}" tabindex="0">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
+          More Info
+        </button>`;
+  return `
+    <section class="hero ${heroArtUrl ? 'has-backdrop' : 'poster-only'}">
+      ${
+        heroArtUrl
+          ? `<div class="hero-art" style="background-image:url('${escapeHtml(heroArtUrl)}')"></div>`
+          : `<div class="hero-art hero-art-fallback"></div>
+             <div class="hero-side-poster">${posterMarkup(item)}</div>`
+      }
+      <div id="hero-trailer-billboard" class="hero-trailer-billboard" aria-hidden="true">
+        <iframe id="hero-trailer-frame" title="Trailer preview" allow="autoplay; encrypted-media" allowfullscreen tabindex="-1"></iframe>
+      </div>
+      <button
+        class="hero-mute"
+        type="button"
+        tabindex="0"
+        aria-pressed="${soundOn ? 'true' : 'false'}"
+        title="${soundOn ? 'Mute sound' : 'Unmute sound'}"
+      >
+        <svg class="icon-sound-on" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4zm11.5 3a3.5 3.5 0 0 0-1.5-2.9v5.8A3.5 3.5 0 0 0 15.5 12z"/></svg>
+        <svg class="icon-sound-off" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4zm12.5 3l2.1-2.1 1.4 1.4L18 13.4l2 2-1.4 1.4-2.1-2.1-2.1 2.1-1.4-1.4 2.1-2 2.1-2.1-1.4-1.4z"/></svg>
+      </button>
+      <div class="hero-copy">
+        <div class="hero-logo-slot">${heroLogoMarkup(item.logoUrl)}</div>
+        <h1${item.logoUrl ? ' hidden' : ''}>${escapeHtml(item.title)}</h1>
+        <div class="hero-meta"><span class="hero-meta-badge hero-meta-badge--new">TRAILER</span><span class="hero-meta-sep" aria-hidden="true">•</span><span class="hero-meta-text">${escapeHtml(leadMeta)}</span></div>
+        ${heroCastMarkup(item.cast)}
+        ${item.overview ? `<p class="hero-overview">${escapeHtml(item.overview)}</p>` : ''}
+        <div class="hero-actions">
+          <button class="btn btn-primary" type="button" data-latest-trailer-idx="${index}" tabindex="0">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
+            Watch Trailer
+          </button>
+          ${moreInfoBtn}
+        </div>
+      </div>
+    </section>`;
+}
+
+function renderTrailerHeroCarousel(items, startIndex = 0) {
+  if (!items.length) return '';
+  const multi = items.length > 1;
+  const safeIndex = Math.max(0, Math.min(startIndex, items.length - 1));
+  const dots = multi
+    ? `<div class="trailer-hero-dots" role="tablist" aria-label="Featured trailers">
+        ${items
+          .map(
+            (_, i) =>
+              `<button type="button" class="trailer-hero-dot${i === safeIndex ? ' is-active' : ''}" data-trailer-hero-index="${i}" role="tab" aria-selected="${i === safeIndex ? 'true' : 'false'}" tabindex="${i === safeIndex ? '0' : '-1'}" aria-label="Trailer ${i + 1} of ${items.length}"></button>`,
+          )
+          .join('')}
+      </div>`
+    : '';
+  const nav = multi
+    ? `<button type="button" class="trailer-hero-nav trailer-hero-prev" data-trailer-hero-dir="-1" tabindex="0" aria-label="Previous trailer">
+         <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>
+       </button>
+       <button type="button" class="trailer-hero-nav trailer-hero-next" data-trailer-hero-dir="1" tabindex="0" aria-label="Next trailer">
+         <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
+       </button>`
+    : '';
+  return `
+    <div class="trailer-hero-carousel${multi ? ' is-multi' : ''}" data-trailer-hero-count="${items.length}">
+      <div class="trailer-hero-slide-host">
+        ${renderLatestTrailerHero(items[safeIndex], safeIndex)}
+      </div>
+      ${nav}
+      ${dots}
+    </div>`;
+}
+
+function syncTrailerHeroChrome() {
+  const carousel = screen?.querySelector('.trailer-hero-carousel');
+  if (!carousel || !trailerHeroItems.length) return;
+  carousel.querySelectorAll('.trailer-hero-dot').forEach((dot, i) => {
+    const active = i === trailerHeroIndex;
+    dot.classList.toggle('is-active', active);
+    dot.setAttribute('aria-selected', active ? 'true' : 'false');
+    dot.tabIndex = active ? 0 : -1;
+  });
+  const prev = carousel.querySelector('.trailer-hero-prev');
+  const next = carousel.querySelector('.trailer-hero-next');
+  if (prev) prev.disabled = trailerHeroItems.length < 2;
+  if (next) next.disabled = trailerHeroItems.length < 2;
+}
+
+function setTrailerHeroIndex(nextIndex, { focusPlay = false } = {}) {
+  if (!trailerHeroItems.length) return;
+  const count = trailerHeroItems.length;
+  const index = ((Number(nextIndex) % count) + count) % count;
+  if (index === trailerHeroIndex && screen?.querySelector('.trailer-hero-slide-host .hero')) {
+    syncTrailerHeroChrome();
+    return;
+  }
+  trailerHeroIndex = index;
+  const host = screen?.querySelector('.trailer-hero-slide-host');
+  const carousel = screen?.querySelector('.trailer-hero-carousel');
+  if (!host || !carousel) return;
+
+  const item = trailerHeroItems[trailerHeroIndex];
+  teardownTrailerHeroBillboard();
+  host.classList.remove('is-in');
+  host.classList.add('is-out');
+  window.setTimeout(() => {
+    // Indices match the full latest list (carousel uses the first 10).
+    host.innerHTML = renderLatestTrailerHero(item, trailerHeroIndex);
+    bindHeroActions(host);
+    bindLatestTrailerCards(host, cachedLatestTrailers.length ? cachedLatestTrailers : trailerHeroItems);
+    syncTrailerHeroChrome();
+    host.classList.remove('is-out');
+    host.classList.add('is-in');
+    if (focusPlay) {
+      host.querySelector('.hero .btn-primary')?.focus({ preventScroll: true });
+    }
+    if (item?.trailer?.key) mountTrailerHeroBillboard(item.trailer);
+  }, 140);
+}
+
+function shiftTrailerHero(delta, opts) {
+  if (trailerHeroItems.length < 2) return false;
+  setTrailerHeroIndex(trailerHeroIndex + delta, opts);
+  return true;
+}
+
+function bindTrailerHeroCarousel(root) {
+  const carousel = root?.querySelector('.trailer-hero-carousel');
+  if (!carousel || trailerHeroItems.length < 2) return;
+
+  carousel.querySelectorAll('[data-trailer-hero-dir]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      shiftTrailerHero(Number(btn.dataset.trailerHeroDir) || 1, { focusPlay: false });
+      btn.focus({ preventScroll: true });
+    });
+  });
+
+  carousel.querySelectorAll('[data-trailer-hero-index]').forEach((dot) => {
+    dot.addEventListener('click', () => {
+      setTrailerHeroIndex(Number(dot.dataset.trailerHeroIndex) || 0, { focusPlay: false });
+      dot.focus({ preventScroll: true });
+    });
+  });
+
+  let pointerId = null;
+  let startX = 0;
+  let tracking = false;
+  const onDown = (event) => {
+    if (event.button != null && event.button !== 0) return;
+    if (event.target instanceof Element && event.target.closest('button, a, input')) return;
+    pointerId = event.pointerId;
+    startX = event.clientX;
+    tracking = true;
+    try {
+      carousel.setPointerCapture(pointerId);
+    } catch {
+      /* ignore */
+    }
+  };
+  const onUp = (event) => {
+    if (!tracking || (pointerId != null && event.pointerId !== pointerId)) return;
+    tracking = false;
+    const dx = event.clientX - startX;
+    if (Math.abs(dx) > 56) shiftTrailerHero(dx < 0 ? 1 : -1, { focusPlay: false });
+    pointerId = null;
+  };
+  const onCancel = () => {
+    tracking = false;
+    pointerId = null;
+  };
+  carousel.addEventListener('pointerdown', onDown);
+  carousel.addEventListener('pointerup', onUp);
+  carousel.addEventListener('pointercancel', onCancel);
+}
+
 async function showLatestTrailers() {
   stopDownloadRefresh();
   setActiveNav('trailers');
+  teardownTrailerHeroBillboard();
   screen.innerHTML = `<div class="empty">Loading latest trailers…</div>`;
   try {
     const data = await fetchJson('/api/tv/trailers/latest');
     const items = (data.items || []).slice(0, 20);
     cachedLatestTrailers = items;
     if (!items.length) {
+      trailerHeroItems = [];
+      trailerHeroIndex = 0;
       screen.innerHTML = `
         <section class="row">
           <div class="row-heading">
@@ -3876,32 +4201,10 @@ async function showLatestTrailers() {
       return;
     }
 
-    const lead = items.find((item) => item.backdropUrl) || items[0];
-    const leadIndex = Math.max(0, items.indexOf(lead));
-    const heroArtUrl = lead.backdropUrl
-      ? lead.backdropUrl.replace('/t/p/w780/', '/t/p/w1280/')
-      : null;
-    const soundOn = isIntroSoundEnabled();
-    const leadMeta = [
-      lead.mediaType === 'series' ? 'TV Series' : 'Movie',
-      lead.year,
-      lead.trailer?.name || 'Official Trailer',
-    ]
-      .filter(Boolean)
-      .join(' · ');
-    const libraryId = Number(lead.libraryId);
-    const hasLibrary = Number.isFinite(libraryId) && libraryId > 0;
-    const moreInfoBtn = hasLibrary
-      ? `<button class="btn btn-secondary" type="button" data-open-type="${escapeHtml(
-          lead.mediaType === 'series' ? 'series' : 'movie',
-        )}" data-open-id="${libraryId}" tabindex="0">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
-            More Info
-          </button>`
-      : `<button class="btn btn-secondary" type="button" data-latest-trailer-info-idx="${leadIndex}" tabindex="0">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
-            More Info
-          </button>`;
+    trailerHeroItems = items.slice(0, 10);
+    const leadIdx = trailerHeroItems.findIndex((item) => item.backdropUrl);
+    trailerHeroIndex = leadIdx >= 0 ? leadIdx : 0;
+    const lead = trailerHeroItems[trailerHeroIndex];
     const overlayBar = categoryBarMarkup('Latest Trailers', [], 'all', {
       overlay: true,
       hideCountChip: true,
@@ -3909,39 +4212,7 @@ async function showLatestTrailers() {
     screen.innerHTML = `
       <div class="category-hero-stage">
         ${overlayBar}
-        <section class="hero ${heroArtUrl ? 'has-backdrop' : 'poster-only'}">
-          ${
-            heroArtUrl
-              ? `<div class="hero-art" style="background-image:url('${escapeHtml(heroArtUrl)}')"></div>`
-              : `<div class="hero-art hero-art-fallback"></div>
-                 <div class="hero-side-poster">${posterMarkup(lead)}</div>`
-          }
-          <div id="hero-trailer-billboard" class="hero-trailer-billboard" aria-hidden="true">
-            <iframe id="hero-trailer-frame" title="Trailer preview" allow="autoplay; encrypted-media" allowfullscreen tabindex="-1"></iframe>
-          </div>
-          <button
-            class="hero-mute"
-            type="button"
-            tabindex="0"
-            aria-pressed="${soundOn ? 'true' : 'false'}"
-            title="${soundOn ? 'Mute sound' : 'Unmute sound'}"
-          >
-            <svg class="icon-sound-on" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4zm11.5 3a3.5 3.5 0 0 0-1.5-2.9v5.8A3.5 3.5 0 0 0 15.5 12z"/></svg>
-            <svg class="icon-sound-off" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4zm12.5 3l2.1-2.1 1.4 1.4L18 13.4l2 2-1.4 1.4-2.1-2.1-2.1 2.1-1.4-1.4 2.1-2 2.1-2.1-1.4-1.4z"/></svg>
-          </button>
-          <div class="hero-copy">
-            <h1>${escapeHtml(lead.title)}</h1>
-            <div class="hero-meta"><span class="hero-meta-badge hero-meta-badge--new">TRAILER</span><span class="hero-meta-sep" aria-hidden="true">•</span><span class="hero-meta-text">${escapeHtml(leadMeta)}</span></div>
-            ${lead.overview ? `<p class="hero-overview">${escapeHtml(lead.overview)}</p>` : ''}
-            <div class="hero-actions">
-              <button class="btn btn-primary" type="button" data-latest-trailer-idx="${leadIndex}" tabindex="0">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
-                Watch Trailer
-              </button>
-              ${moreInfoBtn}
-            </div>
-          </div>
-        </section>
+        ${renderTrailerHeroCarousel(trailerHeroItems, trailerHeroIndex)}
       </div>
       <section class="row row-latest-trailers">
         <div class="row-heading">
@@ -3956,12 +4227,15 @@ async function showLatestTrailers() {
 
     bindHeroActions(screen);
     bindLatestTrailerCards(screen, items);
+    bindTrailerHeroCarousel(screen);
+    syncTrailerHeroChrome();
     window.scrollTo(0, 0);
     const firstBtn = screen.querySelector('.hero .btn-primary') || screen.querySelector('.trailer-card');
     firstBtn?.focus({ preventScroll: true });
-    // Backdrop first; YouTube billboard loads a beat later so the page stays responsive.
-    if (lead.trailer?.key) mountTrailerHeroBillboard(lead.trailer);
+    if (lead?.trailer?.key) mountTrailerHeroBillboard(lead.trailer);
   } catch (error) {
+    trailerHeroItems = [];
+    trailerHeroIndex = 0;
     screen.innerHTML = `<div class="empty">Could not load trailers: ${escapeHtml(error.message)}</div>`;
   }
 }
@@ -4073,6 +4347,11 @@ function renderNewPopularPage(movieItems, tvItems, selectedGenre = 'all') {
     </section>`;
 
   bindHeroActions(screen);
+  if (featured) {
+    void enrichHeroBranding(featured, screen, {
+      isStillCurrent: () => Boolean(screen.querySelector('.hero')),
+    });
+  }
   bindGenrePicker((selected) => {
     renderNewPopularPage(movieItems, tvItems, selected);
   });
@@ -6637,37 +6916,47 @@ document.addEventListener('keydown', (event) => {
     return;
   }
 
-  // Home hero carousel: Left/Right on edge actions (or nav chevrons) slides titles.
+  // Home / Trailers hero carousel: Left/Right on edge actions (or nav chevrons) slides titles.
   if (
-    currentNav === 'home' &&
-    homeHeroItems.length > 1 &&
     (event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
-    current.closest('.home-hero-carousel')
+    ((currentNav === 'home' &&
+      homeHeroItems.length > 1 &&
+      current.closest('.home-hero-carousel')) ||
+      (currentNav === 'trailers' &&
+        trailerHeroItems.length > 1 &&
+        current.closest('.trailer-hero-carousel')))
   ) {
-    const actions = [...screen.querySelectorAll('.home-hero-slide-host .hero-actions [tabindex="0"], .home-hero-slide-host .hero-actions button')].filter(
-      (el) => el instanceof HTMLElement && !el.disabled,
-    );
+    const isTrailers = currentNav === 'trailers';
+    const slideHostSel = isTrailers ? '.trailer-hero-slide-host' : '.home-hero-slide-host';
+    const prevClass = isTrailers ? 'trailer-hero-prev' : 'home-hero-prev';
+    const nextClass = isTrailers ? 'trailer-hero-next' : 'home-hero-next';
+    const shift = isTrailers ? shiftTrailerHero : shiftHomeHero;
+    const actions = [
+      ...screen.querySelectorAll(
+        `${slideHostSel} .hero-actions [tabindex="0"], ${slideHostSel} .hero-actions button`,
+      ),
+    ].filter((el) => el instanceof HTMLElement && !el.disabled);
     const inActions = current.closest('.hero-actions');
-    const onPrev = current.classList.contains('home-hero-prev');
-    const onNext = current.classList.contains('home-hero-next');
+    const onPrev = current.classList.contains(prevClass);
+    const onNext = current.classList.contains(nextClass);
     if (onPrev && event.key === 'ArrowLeft') {
       event.preventDefault();
-      shiftHomeHero(-1, { focusPlay: true });
+      shift(-1, { focusPlay: true });
       return;
     }
     if (onNext && event.key === 'ArrowRight') {
       event.preventDefault();
-      shiftHomeHero(1, { focusPlay: true });
+      shift(1, { focusPlay: true });
       return;
     }
     if (inActions && event.key === 'ArrowLeft' && actions[0] === current) {
       event.preventDefault();
-      shiftHomeHero(-1, { focusPlay: true });
+      shift(-1, { focusPlay: true });
       return;
     }
     if (inActions && event.key === 'ArrowRight' && actions[actions.length - 1] === current) {
       event.preventDefault();
-      shiftHomeHero(1, { focusPlay: true });
+      shift(1, { focusPlay: true });
       return;
     }
   }

@@ -30,7 +30,7 @@ import {
 } from './services/serverLifecycleLog.js';
 import { getLatestTrailers, getTrailersForMedia } from './services/trailers.js';
 import { getEpisodeSkipSegments, getMovieSkipSegments } from './services/introSkip.js';
-import { getRichMovieInfo } from './services/tmdb.js';
+import { getRichMovieInfo, getTitleLogoUrl, getTopCast } from './services/tmdb.js';
 import { probeDetailedMediaInfo, probeMediaFile } from './services/mediaCompat.js';
 import { sendPlayback } from './services/playbackAudio.js';
 import {
@@ -1174,6 +1174,21 @@ async function main(): Promise<void> {
     ]);
     return { ...movie, mediaInfo, extra };
   });
+
+  /** Top-billed cast + title logo — used by Home hero (fast, cached). */
+  app.get<{ Params: { id: string } }>('/api/tv/movies/:id/cast', async (request, reply) => {
+    const movieId = Number(request.params.id);
+    const movie = getTvMovie(movieId, reqProfileId(request));
+    if (!movie) return reply.code(404).send({ error: 'Movie not found' });
+    if (!movie.tmdbId) {
+      return { cast: [] as Array<{ name: string; character: string }>, logoUrl: null as string | null };
+    }
+    const [cast, logoUrl] = await Promise.all([
+      getTopCast('movie', movie.tmdbId, 3),
+      getTitleLogoUrl('movie', movie.tmdbId),
+    ]);
+    return { cast, logoUrl };
+  });
   app.post<{ Params: { id: string }; Body: { positionSeconds?: number; durationSeconds?: number } }>(
     '/api/tv/movies/:id/progress',
     async (request, reply) => {
@@ -1242,6 +1257,22 @@ async function main(): Promise<void> {
     const series = getTvSeries(Number(request.params.id), reqProfileId(request));
     if (!series) return reply.code(404).send({ error: 'Series not found' });
     return series;
+  });
+
+  /** Top-billed cast + title logo — used by TV Shows hero (fast, cached). */
+  app.get<{ Params: { id: string } }>('/api/tv/series/:id/cast', async (request, reply) => {
+    const seriesId = Number(request.params.id);
+    const series = getTvSeries(seriesId, reqProfileId(request));
+    if (!series) return reply.code(404).send({ error: 'Series not found' });
+    const tmdbId = Number((series as { tmdbId?: number | null }).tmdbId);
+    if (!Number.isFinite(tmdbId) || tmdbId <= 0) {
+      return { cast: [] as Array<{ name: string; character: string }>, logoUrl: null as string | null };
+    }
+    const [cast, logoUrl] = await Promise.all([
+      getTopCast('tv', tmdbId, 3),
+      getTitleLogoUrl('tv', tmdbId),
+    ]);
+    return { cast, logoUrl };
   });
   app.post<{ Params: { id: string }; Body: { rating?: string | null } }>(
     '/api/tv/series/:id/rating',

@@ -1,5 +1,5 @@
 import { getDb, getSetting, setSetting } from '../db/database.js';
-import { pickBestMatch, searchMovies } from './tmdb.js';
+import { getTitleLogoUrl, pickBestMatch, searchMovies } from './tmdb.js';
 import { pickBestTvMatch, searchTvShows } from './tmdbTv.js';
 
 export type TrailerClip = {
@@ -10,6 +10,11 @@ export type TrailerClip = {
   publishedAt: string | null;
   embedUrl: string;
   watchUrl: string;
+};
+
+export type TrailerCastMember = {
+  name: string;
+  character: string;
 };
 
 export type LatestTrailerItem = {
@@ -24,6 +29,10 @@ export type LatestTrailerItem = {
   overview: string | null;
   posterUrl: string | null;
   backdropUrl: string | null;
+  /** Official title logo URL when TMDB has one; omit/null otherwise. */
+  logoUrl: string | null;
+  /** Top billed cast (cached with the trailer list for instant More Info). */
+  cast: TrailerCastMember[];
   trailer: TrailerClip;
   clips: TrailerClip[];
 };
@@ -50,7 +59,7 @@ type TmdbListEntry = {
   popularity?: number;
 };
 
-const LATEST_CACHE_KEY = 'tmdb_latest_trailers_v2';
+const LATEST_CACHE_KEY = 'tmdb_latest_trailers_v4';
 const LATEST_CACHE_TTL_MS = 48 * 60 * 60 * 1000; // Every 2nd day (48 hours)
 const LATEST_MAX_TRAILERS = 20;
 const MEDIA_HIT_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -148,6 +157,25 @@ async function fetchTmdbVideos(kind: 'movie' | 'series', tmdbId: number): Promis
     clips = rankYouTubeClips(fallback?.results ?? []);
   }
   return clips;
+}
+
+async function fetchTmdbTopCast(
+  kind: 'movie' | 'series',
+  tmdbId: number,
+  limit = 3,
+): Promise<TrailerCastMember[]> {
+  const endpoint = kind === 'series' ? `/tv/${tmdbId}/credits` : `/movie/${tmdbId}/credits`;
+  const data = await tmdbFetch<{
+    cast?: Array<{ name?: string; character?: string; order?: number }>;
+  }>(endpoint);
+  return (data?.cast ?? [])
+    .filter((c) => (c.name || '').trim())
+    .sort((a, b) => (a.order ?? 99) - (b.order ?? 99))
+    .slice(0, limit)
+    .map((c) => ({
+      name: String(c.name).trim(),
+      character: String(c.character || '').trim(),
+    }));
 }
 
 export async function getTrailersForMedia(
@@ -299,7 +327,13 @@ async function fetchLatestTrailersFromTmdb(limit: number, bucket: number): Promi
     const batchResults = await Promise.all(
       slice.map(async ({ mediaType, entry }) => {
         try {
-          const clips = await fetchTmdbVideos(mediaType, entry.id);
+          // Videos + cast + logo in parallel so hero chrome is ready after the list is cached.
+          const tmdbKind = mediaType === 'series' ? 'tv' : 'movie';
+          const [clips, cast, logoUrl] = await Promise.all([
+            fetchTmdbVideos(mediaType, entry.id),
+            fetchTmdbTopCast(mediaType, entry.id, 3).catch(() => [] as TrailerCastMember[]),
+            getTitleLogoUrl(tmdbKind, entry.id).catch(() => null),
+          ]);
           // Prefer Trailer/Teaser for Latest Trailers
           const primary =
             clips.find((c) => c.type.toLowerCase() === 'trailer') ??
@@ -327,6 +361,8 @@ async function fetchLatestTrailersFromTmdb(limit: number, bucket: number): Promi
             backdropUrl: entry.backdrop_path
               ? `https://image.tmdb.org/t/p/w780${entry.backdrop_path}`
               : null,
+            logoUrl,
+            cast,
             trailer: primary,
             clips: clips.slice(0, 4),
           };

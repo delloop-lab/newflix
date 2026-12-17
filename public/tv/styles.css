@@ -507,32 +507,43 @@ body.firetv .topnav-right [data-tooltip]::after {
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
 }
 
-/* Home main hero carousel — slide across ~10 featured titles */
-.home-hero-carousel {
+/* Home / Trailers hero carousel — slide across featured titles */
+.home-hero-carousel,
+.trailer-hero-carousel {
   position: relative;
   margin-bottom: 28px;
 }
 
-.home-hero-carousel .hero {
+.home-hero-carousel .hero,
+.trailer-hero-carousel .hero {
   margin-bottom: 0;
 }
 
-.home-hero-slide-host {
+.category-hero-stage .trailer-hero-carousel {
+  margin-bottom: 0;
+  min-height: inherit;
+}
+
+.home-hero-slide-host,
+.trailer-hero-slide-host {
   transition: opacity 140ms ease, transform 140ms ease;
 }
 
-.home-hero-slide-host.is-out {
+.home-hero-slide-host.is-out,
+.trailer-hero-slide-host.is-out {
   opacity: 0;
   transform: translateX(-12px);
 }
 
-.home-hero-slide-host.is-in {
+.home-hero-slide-host.is-in,
+.trailer-hero-slide-host.is-in {
   opacity: 1;
   transform: translateX(0);
 }
 
 /* Plain mid-height chevrons — hidden until hover / d-pad focus */
-.home-hero-nav {
+.home-hero-nav,
+.trailer-hero-nav {
   position: absolute;
   top: 50%;
   z-index: 12;
@@ -553,34 +564,42 @@ body.firetv .topnav-right [data-tooltip]::after {
   transition: opacity 140ms ease, color 140ms ease, transform 140ms ease;
 }
 
-.home-hero-nav svg {
+.home-hero-nav svg,
+.trailer-hero-nav svg {
   width: 22px;
   height: 22px;
   filter: drop-shadow(0 1px 6px rgba(0, 0, 0, 0.65));
 }
 
-.home-hero-prev {
+.home-hero-prev,
+.trailer-hero-prev {
   left: 10px;
 }
 
-.home-hero-next {
+.home-hero-next,
+.trailer-hero-next {
   right: 10px;
 }
 
-.home-hero-carousel.is-multi:hover .home-hero-nav {
+.home-hero-carousel.is-multi:hover .home-hero-nav,
+.trailer-hero-carousel.is-multi:hover .trailer-hero-nav {
   opacity: 0.55;
 }
 
 .home-hero-nav:hover,
 .home-hero-nav:focus,
-.home-hero-nav:focus-visible {
+.home-hero-nav:focus-visible,
+.trailer-hero-nav:hover,
+.trailer-hero-nav:focus,
+.trailer-hero-nav:focus-visible {
   opacity: 1;
   color: #ffffff;
   outline: none;
   transform: scale(1.08);
 }
 
-.home-hero-dots {
+.home-hero-dots,
+.trailer-hero-dots {
   position: absolute;
   left: 50%;
   bottom: 12px;
@@ -591,7 +610,8 @@ body.firetv .topnav-right [data-tooltip]::after {
   pointer-events: auto;
 }
 
-.home-hero-dot {
+.home-hero-dot,
+.trailer-hero-dot {
   width: 5px;
   height: 5px;
   padding: 0;
@@ -602,37 +622,48 @@ body.firetv .topnav-right [data-tooltip]::after {
   transition: background-color 140ms ease, transform 140ms ease;
 }
 
-.home-hero-dot.is-active {
+.home-hero-dot.is-active,
+.trailer-hero-dot.is-active {
   width: 5px;
   background: #ffffff;
   transform: scale(1.15);
 }
 
 .home-hero-dot:focus,
-.home-hero-dot:focus-visible {
+.home-hero-dot:focus-visible,
+.trailer-hero-dot:focus,
+.trailer-hero-dot:focus-visible {
   outline: 1px solid rgba(255, 255, 255, 0.9);
   outline-offset: 2px;
 }
 
 html.firetv .home-hero-nav,
-body.firetv .home-hero-nav {
+body.firetv .home-hero-nav,
+html.firetv .trailer-hero-nav,
+body.firetv .trailer-hero-nav {
   width: 26px;
   height: 26px;
   margin-top: -13px;
 }
 
 html.firetv .home-hero-prev,
-body.firetv .home-hero-prev {
+body.firetv .home-hero-prev,
+html.firetv .trailer-hero-prev,
+body.firetv .trailer-hero-prev {
   left: 6px;
 }
 
 html.firetv .home-hero-next,
-body.firetv .home-hero-next {
+body.firetv .home-hero-next,
+html.firetv .trailer-hero-next,
+body.firetv .trailer-hero-next {
   right: 6px;
 }
 
 html.firetv .home-hero-dot,
-body.firetv .home-hero-dot {
+body.firetv .home-hero-dot,
+html.firetv .trailer-hero-dot,
+body.firetv .trailer-hero-dot {
   width: 4px;
   height: 4px;
 }
@@ -659,6 +690,23 @@ body.firetv .hero h1 {
 html.firetv .hero-meta,
 body.firetv .hero-meta {
   font-size: 0.82rem;
+  margin-bottom: 8px;
+}
+
+html.firetv .hero-logo,
+body.firetv .hero-logo {
+  margin-bottom: 10px;
+  max-width: min(360px, 68%);
+}
+
+html.firetv .hero-logo img,
+body.firetv .hero-logo img {
+  max-height: 78px;
+}
+
+html.firetv .hero-cast,
+body.firetv .hero-cast {
+  font-size: 0.78rem;
   margin-bottom: 8px;
 }
 
@@ -782,8 +830,8 @@ body.firetv .genre-option {
   height: auto;
   z-index: 0;
   background-size: cover;
-  /* Prefer upper portion of landscape artwork so faces are less likely to be clipped */
-  background-position: center 28%;
+  /* Bias toward upper frame so faces stay in view (crop more from the bottom) */
+  background-position: center 20%;
   transform: translateX(0) scale(1.08);
   filter: saturate(1.05);
   will-change: transform;
@@ -801,7 +849,8 @@ body.firetv .genre-option {
   height: 100%;
   z-index: 1;
   object-fit: cover;
-  object-position: center 30%;
+  /* Match backdrop bias — keep heads/action in the upper area of the crop */
+  object-position: center 20%;
   opacity: 0;
   pointer-events: none;
   user-select: none;
@@ -838,7 +887,8 @@ body.firetv .genre-option {
   min-width: 100%;
   min-height: 56.25vw;
   border: 0;
-  transform: translate(-50%, -50%) scale(1.12);
+  /* Milder zoom + shift down so more of the upper frame (faces) stays visible */
+  transform: translate(-50%, -42%) scale(1.06);
   pointer-events: none;
 }
 
@@ -994,6 +1044,26 @@ body.firetv .hero-library-count {
   margin-bottom: 12px;
 }
 
+.hero-logo-slot:empty {
+  display: none;
+}
+
+.hero-logo {
+  margin: 0 0 14px;
+  max-width: min(440px, 72%);
+}
+
+.hero-logo img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  max-height: 110px;
+  height: auto;
+  object-fit: contain;
+  object-position: left center;
+  filter: drop-shadow(0 10px 28px rgba(0, 0, 0, 0.55));
+}
+
 .hero h1 {
   margin: 0 0 10px;
   font-family: var(--font-ui);
@@ -1005,7 +1075,7 @@ body.firetv .hero-library-count {
 }
 
 .hero-meta {
-  margin: 0 0 16px;
+  margin: 0 0 10px;
   color: rgba(255, 255, 255, 0.88);
   font-size: 0.95rem;
   letter-spacing: 0.01em;
@@ -1015,7 +1085,21 @@ body.firetv .hero-library-count {
   gap: 8px;
 }
 
-.hero p {
+.hero-cast-slot:empty {
+  display: none;
+}
+
+.hero-cast {
+  margin: 0 0 12px;
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 0.92rem;
+  line-height: 1.35;
+  letter-spacing: 0.01em;
+  max-width: 52ch;
+}
+
+.hero p,
+.hero-overview {
   margin: 0 0 22px;
   color: #d5dde7;
   font-size: 1.02rem;
@@ -3540,6 +3624,17 @@ html.firetv .profile-nav-chip {
   min-height: 0;
 }
 
+.trailer-modal-cast {
+  margin: 8px 0 0;
+  color: rgba(214, 223, 234, 0.88);
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.trailer-modal-cast[hidden] {
+  display: none;
+}
+
 .trailer-modal-clip {
   color: #93a4b8;
   font-size: 0.76rem;
@@ -3712,6 +3807,11 @@ html.firetv .trailer-modal-overview {
   -webkit-line-clamp: 4;
 }
 
+html.firetv .trailer-modal-cast {
+  font-size: 0.68rem;
+  margin-top: 6px;
+}
+
 html.firetv .trailer-modal-clip {
   font-size: 0.66rem;
 }
@@ -3804,6 +3904,7 @@ html.firetv .trailer-modal-action--icon svg {
 
 .trailer-shell.is-fullscreen .trailer-modal-poster,
 .trailer-shell.is-fullscreen .trailer-modal-overview,
+.trailer-shell.is-fullscreen .trailer-modal-cast,
 .trailer-shell.is-fullscreen .trailer-modal-meta,
 .trailer-shell.is-fullscreen .trailer-modal-pill {
   display: none;

@@ -91,6 +91,7 @@ type SeriesRow = {
   backdrop_path: string | null;
   date_added: string;
   watched: number;
+  tmdb_id?: number | null;
 };
 
 function effectiveProfileId(profileId?: number): number {
@@ -894,7 +895,7 @@ export function getTvSeries(id: number, profileId?: number) {
   const pid = effectiveProfileId(profileId);
   const series = db
     .prepare(
-      `SELECT id, title, year, overview, genres, poster_path, backdrop_path, date_added, watched
+      `SELECT id, title, year, overview, genres, poster_path, backdrop_path, date_added, watched, tmdb_id
        FROM series WHERE id = ?`,
     )
     .get(id) as SeriesRow | undefined;
@@ -916,6 +917,7 @@ export function getTvSeries(id: number, profileId?: number) {
 
   return {
     ...mapSeries(series),
+    tmdbId: series.tmdb_id ?? null,
     userRating: getUserRating(pid, 'series', series.id),
     inWatchlist: isOnWatchlist(pid, 'series', series.id),
     episodes: episodes.map((episode) => {
