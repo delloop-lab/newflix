@@ -3951,6 +3951,134 @@ async function refreshTorlnkQueue() {
   }
 }
 
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      const comma = result.indexOf(',');
+      resolve(comma >= 0 ? result.slice(comma + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error || new Error('Could not read torrent file'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function isTorrentFile(file) {
+  if (!file) return false;
+  const name = String(file.name || '').toLowerCase();
+  const type = String(file.type || '').toLowerCase();
+  return name.endsWith('.torrent') || type.includes('bittorrent');
+}
+
+async function addTorrentFiles(fileList) {
+  const files = [...(fileList || [])].filter(Boolean);
+  const dropzone = el('torlnk-dropzone');
+  const feedback = el('torlnk-feedback');
+  if (!files.length) return;
+
+  const invalid = files.filter((f) => !isTorrentFile(f));
+  const torrents = files.filter(isTorrentFile);
+  if (!torrents.length) {
+    dropzone?.classList.add('is-error');
+    if (feedback) feedback.textContent = 'Only .torrent files are supported.';
+    return;
+  }
+
+  dropzone?.classList.remove('is-error');
+  dropzone?.classList.add('is-busy');
+  let started = 0;
+  let duplicates = 0;
+  const errors = [];
+
+  try {
+    for (const file of torrents) {
+      if (file.size > 5 * 1024 * 1024) {
+        errors.push(`${file.name}: too large (max 5 MB)`);
+        continue;
+      }
+      try {
+        if (feedback) feedback.textContent = `Starting ${file.name}…`;
+        const torrentBase64 = await fileToBase64(file);
+        const res = await fetch('/api/torlnk/add-torrent', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            torrentBase64,
+            name: file.name.replace(/\.torrent$/i, ''),
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `Could not add ${file.name}`);
+        started += 1;
+        if (data.duplicate) duplicates += 1;
+      } catch (error) {
+        errors.push(`${file.name}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+
+    await refreshTorlnkQueue();
+
+    const bits = [];
+    if (started) bits.push(`Started ${started} download${started === 1 ? '' : 's'}`);
+    if (duplicates) bits.push(`${duplicates} already queued (resumed)`);
+    if (invalid.length) bits.push(`skipped ${invalid.length} non-torrent file${invalid.length === 1 ? '' : 's'}`);
+    if (errors.length) bits.push(errors.slice(0, 2).join(' · '));
+    if (feedback) {
+      feedback.textContent = bits.join(' · ') || 'No torrents started.';
+    }
+    if (errors.length) dropzone?.classList.add('is-error');
+  } finally {
+    dropzone?.classList.remove('is-busy');
+  }
+}
+
+(() => {
+  const dropzone = el('torlnk-dropzone');
+  const fileInput = el('torlnk-file-input');
+  const browseBtn = el('torlnk-browse-btn');
+  if (!dropzone || !fileInput) return;
+
+  const openPicker = () => fileInput.click();
+  browseBtn?.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    openPicker();
+  });
+  dropzone.addEventListener('click', () => openPicker());
+  dropzone.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      openPicker();
+    }
+  });
+  fileInput.addEventListener('change', () => {
+    void addTorrentFiles(fileInput.files);
+    fileInput.value = '';
+  });
+
+  ['dragenter', 'dragover'].forEach((name) => {
+    dropzone.addEventListener(name, (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      dropzone.classList.add('is-dragover');
+    });
+  });
+  ['dragleave', 'dragend'].forEach((name) => {
+    dropzone.addEventListener(name, (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      dropzone.classList.remove('is-dragover');
+    });
+  });
+  dropzone.addEventListener('drop', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    dropzone.classList.remove('is-dragover');
+    void addTorrentFiles(event.dataTransfer?.files);
+  });
+})();
+
 el('torlnk-search-form')?.addEventListener('submit', async (event) => {
   event.preventDefault();
   const query = (el('torlnk-query')?.value || '').trim();

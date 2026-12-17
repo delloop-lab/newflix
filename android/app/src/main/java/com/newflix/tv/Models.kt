@@ -52,3 +52,15 @@ data class NextEpisodeInfo(
     val episodeTitle: String,
     val playUrl: String,
 )
+
+data class SkipSegment(
+    val startSec: Double,
+    /** Null means the segment runs to the end of the file (common for credits). */
+    val endSec: Double?,
+)
+
+data class SkipSegments(
+    val intro: SkipSegment? = null,
+    val recap: SkipSegment? = null,
+    val credits: SkipSegment? = null,
+)

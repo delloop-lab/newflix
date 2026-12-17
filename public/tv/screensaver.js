@@ -907,9 +907,16 @@
     if (wakeArmed === on) return;
     wakeArmed = on;
     const method = on ? 'addEventListener' : 'removeEventListener';
-    ['mousemove', 'keydown', 'touchstart', 'wheel', 'pointerdown'].forEach((name) => {
-      window[method](name, onWakeEvent, { capture: true });
-    });
+    ['mousemove', 'keydown', 'keyup', 'touchstart', 'touchend', 'wheel', 'pointerdown', 'click'].forEach(
+      (name) => {
+        window[method](name, onWakeEvent, { capture: true });
+      },
+    );
+    const el = root();
+    if (el) {
+      el[method]('click', onScreensaverPointerDismiss);
+      el[method]('pointerup', onScreensaverPointerDismiss);
+    }
   }
 
   function skipNextFeature() {
@@ -954,6 +961,19 @@
 
     if (event.type === 'keydown') {
       const key = event.key;
+      // Fire TV Back / Escape always dismisses — never leave users stuck on cinema.
+      if (key === 'Escape' || key === 'Backspace' || key === 'GoBack') {
+        try {
+          event.preventDefault();
+          event.stopPropagation();
+          event.stopImmediatePropagation?.();
+        } catch {
+          /* ignore */
+        }
+        hideOverlay({ soft: false });
+        resetIdle();
+        return;
+      }
       if (key === 'ArrowRight') {
         try {
           event.preventDefault();
@@ -982,6 +1002,18 @@
       event.preventDefault();
       event.stopPropagation();
       if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
+    } catch {
+      /* ignore */
+    }
+    hideOverlay({ soft: false });
+    resetIdle();
+  }
+
+  function onScreensaverPointerDismiss(event) {
+    if (phase === 'active') return;
+    try {
+      event.preventDefault();
+      event.stopPropagation();
     } catch {
       /* ignore */
     }
@@ -1170,6 +1202,8 @@
 
   function onIdleTick() {
     if (isBlocked() || isPlaying()) {
+      // If cinema somehow covered playback, tear it down immediately.
+      if (phase !== 'active') hideOverlay({ soft: false });
       resetIdle();
       return;
     }
@@ -1250,5 +1284,6 @@
     syncModeFromServer,
     hide: () => hideOverlay({ soft: false }),
     resetIdle,
+    isActive: () => phase !== 'active',
   };
 })(window);

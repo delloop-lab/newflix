@@ -29,6 +29,7 @@ import {
   readServerLifecycleLog,
 } from './services/serverLifecycleLog.js';
 import { getLatestTrailers, getTrailersForMedia } from './services/trailers.js';
+import { getEpisodeSkipSegments, getMovieSkipSegments } from './services/introSkip.js';
 import { getRichMovieInfo } from './services/tmdb.js';
 import { probeDetailedMediaInfo, probeMediaFile } from './services/mediaCompat.js';
 import { sendPlayback } from './services/playbackAudio.js';
@@ -49,6 +50,7 @@ import { getSyncDatesStatus, startSyncAddedDates } from './services/freshness.js
 import { getCollectionBackfillStatus, startCollectionBackfill } from './services/collections.js';
 import {
   addToTorlnk,
+  addTorrentFileToTorlnk,
   browseTorlnkTop,
   controlTorlnkDownload,
   ensureTorlnkServe,
@@ -364,6 +366,19 @@ async function main(): Promise<void> {
         return await addToTorlnk(paths, {
           magnet: request.body?.magnet,
           link: request.body?.link,
+          name: request.body?.name,
+        });
+      } catch (error) {
+        return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
+      }
+    },
+  );
+  app.post<{ Body: { torrentBase64?: string; name?: string } }>(
+    '/api/torlnk/add-torrent',
+    async (request, reply) => {
+      try {
+        return await addTorrentFileToTorlnk(paths, {
+          torrentBase64: request.body?.torrentBase64 || '',
           name: request.body?.name,
         });
       } catch (error) {
@@ -1334,6 +1349,18 @@ async function main(): Promise<void> {
     const id = Number(request.params.id);
     if (!getEpisode(id)) return reply.code(404).send({ error: 'Episode not found' });
     return { items: await getSubtitlesForPlayback(paths, 'episode', id) };
+  });
+
+  app.get<{ Params: { id: string } }>('/api/tv/movies/:id/skip-segments', async (request, reply) => {
+    const id = Number(request.params.id);
+    if (!getTvMovie(id)) return reply.code(404).send({ error: 'Movie not found' });
+    return getMovieSkipSegments(id);
+  });
+
+  app.get<{ Params: { id: string } }>('/api/tv/episodes/:id/skip-segments', async (request, reply) => {
+    const id = Number(request.params.id);
+    if (!getEpisode(id)) return reply.code(404).send({ error: 'Episode not found' });
+    return getEpisodeSkipSegments(id);
   });
 
   // Free TMDB Trailers (per movie, per series, and Latest 15 Trailers from TMDB)

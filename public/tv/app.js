@@ -62,7 +62,11 @@ const playerToggle = document.getElementById('player-toggle');
 const playerTime = document.getElementById('player-time');
 const playerSeek = document.getElementById('player-seek');
 const playerFullscreen = document.getElementById('player-fullscreen');
+const playerSkipSegment = document.getElementById('player-skip-segment');
 let introStartedThisLoad = false;
+let skipSegments = null;
+let skipSegmentsDismissed = new Set();
+let activeSkipKind = null;
 
 function wait(ms) {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
@@ -3393,12 +3397,13 @@ async function showHome() {
   bindHomeHeroCarousel(screen);
   syncHomeHeroChrome();
   window.scrollTo(0, 0);
-  // Keep the hero in view on Fire TV — focusing Play can scroll it off-screen.
-  const playBtn = screen.querySelector('.hero .btn-primary');
-  if (playBtn) {
-    playBtn.focus({ preventScroll: true });
+  // Fire Stick: start on Movies in the top bar. Desktop keeps hero Play.
+  if (isFireTvClient()) {
+    focusMoviesNav();
   } else {
-    focusFirst();
+    const playBtn = screen.querySelector('.hero .btn-primary');
+    if (playBtn) playBtn.focus({ preventScroll: true });
+    else focusFirst();
   }
 
   if ((data.downloading || []).length) {
@@ -5659,11 +5664,126 @@ function syncPlayerSeeMore(options = {}) {
   delete playerSeeMore.dataset.openId;
 }
 
+function resetSkipSegments() {
+  skipSegments = null;
+  skipSegmentsDismissed = new Set();
+  activeSkipKind = null;
+  hideSkipSegmentButton();
+}
+
+function hideSkipSegmentButton() {
+  if (!playerSkipSegment) return;
+  playerSkipSegment.hidden = true;
+  playerSkipSegment.classList.add('hidden');
+  playerSkipSegment.setAttribute('aria-hidden', 'true');
+  activeSkipKind = null;
+}
+
+function showSkipSegmentButton(kind, endSec) {
+  if (!playerSkipSegment) return;
+  const label = kind === 'recap' ? 'Skip Recap' : kind === 'credits' ? 'Skip Credits' : 'Skip Intro';
+  playerSkipSegment.textContent = label;
+  playerSkipSegment.dataset.kind = kind;
+  playerSkipSegment.dataset.endSec = String(endSec);
+  playerSkipSegment.hidden = false;
+  playerSkipSegment.classList.remove('hidden');
+  playerSkipSegment.setAttribute('aria-hidden', 'false');
+  activeSkipKind = kind;
+}
+
+function activeSkipCandidate(positionSec) {
+  if (!skipSegments) return null;
+  const pos = Number(positionSec) || 0;
+  const dur = playerDuration();
+  const order = ['recap', 'intro', 'credits'];
+  for (const kind of order) {
+    if (skipSegmentsDismissed.has(kind)) continue;
+    const seg = skipSegments[kind];
+    if (!seg) continue;
+    const start = Number(seg.startSec) || 0;
+    const end =
+      seg.endSec == null || !Number.isFinite(Number(seg.endSec))
+        ? dur > 0
+          ? dur
+          : Number.POSITIVE_INFINITY
+        : Number(seg.endSec);
+    if (!Number.isFinite(end) || end - start < 3) continue;
+    // Show slightly before the segment and until ~1.5s before it ends.
+    if (pos >= Math.max(0, start - 0.75) && pos < end - 1.5) {
+      return { kind, endSec: end };
+    }
+  }
+  return null;
+}
+
+function syncSkipSegmentButton() {
+  if (!playerSkipSegment || playerShell?.classList.contains('hidden')) {
+    hideSkipSegmentButton();
+    return;
+  }
+  const candidate = activeSkipCandidate(playerPosition());
+  if (!candidate) {
+    hideSkipSegmentButton();
+    return;
+  }
+  if (activeSkipKind !== candidate.kind) {
+    showSkipSegmentButton(candidate.kind, candidate.endSec);
+  }
+}
+
+async function loadSkipSegments(options = {}) {
+  resetSkipSegments();
+  const url = options.episodeId
+    ? `/api/tv/episodes/${options.episodeId}/skip-segments`
+    : options.movieId
+      ? `/api/tv/movies/${options.movieId}/skip-segments`
+      : null;
+  if (!url) return;
+  try {
+    const data = await fetchJson(url);
+    skipSegments = {
+      intro: data?.intro || null,
+      recap: data?.recap || null,
+      credits: data?.credits || null,
+    };
+    // If we resume past a segment, treat it as already handled.
+    const startAt = Math.max(0, Number(options.startAt) || 0);
+    for (const kind of ['intro', 'recap', 'credits']) {
+      const seg = skipSegments[kind];
+      if (!seg) continue;
+      if (seg.endSec == null || !Number.isFinite(Number(seg.endSec))) {
+        if (startAt >= Number(seg.startSec) + 2) skipSegmentsDismissed.add(kind);
+        continue;
+      }
+      if (startAt >= Number(seg.endSec) - 1) skipSegmentsDismissed.add(kind);
+    }
+    syncSkipSegmentButton();
+  } catch {
+    skipSegments = null;
+  }
+}
+
+function skipActiveSegment() {
+  if (!activeSkipKind || !skipSegments?.[activeSkipKind]) return;
+  const seg = skipSegments[activeSkipKind];
+  const dur = playerDuration();
+  const endSec =
+    seg.endSec == null || !Number.isFinite(Number(seg.endSec))
+      ? dur > 0
+        ? Math.max(0, dur - 1)
+        : 0
+      : Number(seg.endSec);
+  skipSegmentsDismissed.add(activeSkipKind);
+  hideSkipSegmentButton();
+  if (endSec > 0) seekPlaybackTo(endSec + 0.25);
+}
+
 function openPlayer(title, src, options = {}) {
   teardownHeroPreview();
   hidePlayerEndOverlay();
   endOverlayShownForPlayback = false;
   endAutoplayCancelled = false;
+  resetSkipSegments();
   activePlaybackContext = {
     title,
     src,
@@ -5683,6 +5803,7 @@ function openPlayer(title, src, options = {}) {
       ...activePlaybackContext,
       startedAt: Date.now(),
     };
+    dismissScreensaverIfActive();
     window.NewflixNative.play(
       String(title || ''),
       String(src || ''),
@@ -5699,6 +5820,7 @@ function openPlayer(title, src, options = {}) {
   syncPlayerSeeMore(options);
   hidePlayerError();
   clearSubtitleTracks();
+  dismissScreensaverIfActive();
   playerShell.classList.remove('hidden');
   playerShell.setAttribute('aria-hidden', 'false');
   // Browser only. Fire TV never reaches here; it plays the original file.
@@ -5804,6 +5926,7 @@ function openPlayer(title, src, options = {}) {
     }, 5000);
   }
 
+  void loadSkipSegments(options);
   playerBack.focus();
 }
 
@@ -6084,8 +6207,13 @@ player.addEventListener('timeupdate', () => {
     setPlayerLoading(false);
   }
   lastPlayerTimeSample = t;
+  syncSkipSegmentButton();
   maybeShowEarlyEndOverlay();
   maybeDismissEarlyEndOverlayAfterSeek();
+});
+
+playerSkipSegment?.addEventListener('click', () => {
+  skipActiveSegment();
 });
 player.addEventListener('playing', () => {
   playerHasPaintedFrame = true;
@@ -6097,6 +6225,7 @@ player.addEventListener('pause', () => {
 function closePlayer() {
   if (progressTimer) clearInterval(progressTimer);
   hidePlayerEndOverlay();
+  resetSkipSegments();
   activePlaybackContext = null;
   liveStream = null;
   seekDragging = false;
@@ -6119,12 +6248,21 @@ function closePlayer() {
   if (lastFocus && typeof lastFocus.focus === 'function') lastFocus.focus();
 }
 
+function focusMoviesNav() {
+  const movies = document.querySelector('.menu-item[data-nav="movies"]');
+  if (!(movies instanceof HTMLElement)) return false;
+  movies.focus({ preventScroll: true });
+  return document.activeElement === movies;
+}
+
 function focusFirst() {
+  // Fire Stick / TV: land on Movies in the top menu first.
+  if (isFireTvClient() && focusMoviesNav()) return;
   const candidate =
     screen.querySelector('.btn-primary') ||
     screen.querySelector('.poster') ||
     screen.querySelector('button, input');
-  candidate?.focus();
+  candidate?.focus({ preventScroll: true });
 }
 
 function openWeatherBroadcast() {
@@ -6238,56 +6376,76 @@ playerCc?.addEventListener('click', () => {
   setSubtitlesEnabled(!isSubtitlesEnabled());
 });
 
+/** True when a control should receive DPAD / remote focus. */
+function isElementVisibleForFocus(node) {
+  if (!(node instanceof HTMLElement)) return false;
+  if (node.disabled || node.getAttribute('aria-disabled') === 'true') return false;
+  if (node.hidden || node.closest('[hidden]')) return false;
+  if (node.getAttribute('aria-hidden') === 'true') return false;
+  if (node.closest('[aria-hidden="true"]')) return false;
+  const style = window.getComputedStyle(node);
+  if (style.display === 'none' || style.visibility === 'hidden') return false;
+  if (Number.parseFloat(style.opacity || '1') < 0.05) return false;
+  // Skip hover-only under-clock chips until they are actually revealed.
+  if (node.closest('.nav-under-clock') && style.pointerEvents === 'none') return false;
+  const rect = node.getBoundingClientRect();
+  if (rect.width < 2 || rect.height < 2) return false;
+  // Keep on-screen-ish (allow slight offscreen for scrolled rows).
+  if (rect.bottom < -20 || rect.top > window.innerHeight + 20) return false;
+  if (rect.right < -20 || rect.left > window.innerWidth + 20) return false;
+  return true;
+}
+
 function listFocusables() {
   if (isPlayerEndOverlayOpen() && playerEndOverlay) {
-    return [...playerEndOverlay.querySelectorAll('button, [tabindex="0"]')].filter(
-      (node) => !node.disabled && node.offsetParent !== null,
-    );
+    return [...playerEndOverlay.querySelectorAll('button, [tabindex="0"]')].filter(isElementVisibleForFocus);
   }
   if (isTrailerOpen() && trailerShell) {
-    return [...trailerShell.querySelectorAll('button, [tabindex="0"]')].filter(
-      (node) => !node.disabled && node.offsetParent !== null,
-    );
+    return [...trailerShell.querySelectorAll('button, [tabindex="0"]')].filter(isElementVisibleForFocus);
   }
   if (isProfileGateOpen() && profileGate) {
-    return [...profileGate.querySelectorAll('button, input, [tabindex="0"]')].filter(
-      (node) => !node.disabled && node.offsetParent !== null,
-    );
+    return [...profileGate.querySelectorAll('button, input, [tabindex="0"]')].filter(isElementVisibleForFocus);
   }
   if (isPickForMeOpen()) {
     const pickModal = document.getElementById('pick-for-me-modal');
     if (pickModal) {
-      return [...pickModal.querySelectorAll('button, [tabindex="0"]')].filter(
-        (node) => !node.disabled && node.offsetParent !== null,
-      );
+      return [...pickModal.querySelectorAll('button, [tabindex="0"]')].filter(isElementVisibleForFocus);
     }
   }
   if (isFilterMenuOpen()) {
     const filterMenu = document.getElementById('filter-menu');
     if (filterMenu) {
-      return [...filterMenu.querySelectorAll('button, [tabindex="0"]')].filter(
-        (node) => !node.disabled && node.offsetParent !== null,
-      );
+      return [...filterMenu.querySelectorAll('button, [tabindex="0"]')].filter(isElementVisibleForFocus);
     }
   }
   if (isGenreMenuOpen()) {
     const genreMenu = document.getElementById('genre-menu');
     if (genreMenu) {
-      return [...genreMenu.querySelectorAll('button, [tabindex="0"]')].filter(
-        (node) => !node.disabled && node.offsetParent !== null,
-      );
+      return [...genreMenu.querySelectorAll('button, [tabindex="0"]')].filter(isElementVisibleForFocus);
+    }
+  }
+  const sportsModal = document.getElementById('sports-ticker-modal');
+  if (sportsModal && !sportsModal.hidden && !sportsModal.classList.contains('hidden')) {
+    return [...sportsModal.querySelectorAll('button, [tabindex="0"]')].filter(isElementVisibleForFocus);
+  }
+  if (isHolidaysPopoverOpen()) {
+    const pop = holidaysPopoverEl();
+    if (pop) {
+      const items = [...pop.querySelectorAll('button, [tabindex="0"]')].filter(isElementVisibleForFocus);
+      if (items.length) return items;
     }
   }
   return [...document.querySelectorAll('button, input, select, [tabindex="0"]')].filter(
     (node) =>
-      !node.disabled &&
-      node.offsetParent !== null &&
+      isElementVisibleForFocus(node) &&
       !playerShell.contains(node) &&
       !node.closest('.splash') &&
       !node.closest('.profile-gate') &&
       !node.closest('.trailer-shell') &&
+      !node.closest('#screensaver') &&
       !node.closest('.genre-menu-backdrop') &&
-      !node.closest('.pick-modal-backdrop'),
+      !node.closest('.pick-modal-backdrop') &&
+      !node.closest('#sports-ticker-modal'),
   );
 }
 
@@ -6305,6 +6463,10 @@ function focusRect(el) {
   };
 }
 
+function isTopnavFocusable(el) {
+  return Boolean(el?.closest?.('.topnav'));
+}
+
 /** Spatial D-pad navigation: Left/Right stay on a row, Up/Down change rows. */
 function findSpatialFocusTarget(current, key) {
   const focusables = listFocusables().filter((el) => el !== current);
@@ -6313,6 +6475,7 @@ function findSpatialFocusTarget(current, key) {
   const horizontal = key === 'ArrowLeft' || key === 'ArrowRight';
   const goingRight = key === 'ArrowRight';
   const goingDown = key === 'ArrowDown';
+  const fromTopnav = isTopnavFocusable(current);
 
   let best = null;
   let bestScore = Infinity;
@@ -6329,10 +6492,10 @@ function findSpatialFocusTarget(current, key) {
       if (primary < -12) continue;
       cross = Math.abs(to.cy - from.cy);
       overlap = Math.max(0, Math.min(from.bottom, to.bottom) - Math.max(from.top, to.top));
-      // Prefer items on roughly the same row
-      if (overlap < Math.min(from.height, to.height) * 0.25 && cross > 48) continue;
-      bestScore = Number.isFinite(bestScore) ? bestScore : Infinity;
-      const score = primary + cross * 2.5;
+      // Prefer items on roughly the same row (looser for topnav icon sizes).
+      const rowSlack = fromTopnav || isTopnavFocusable(el) ? 72 : 48;
+      if (overlap < Math.min(from.height, to.height) * 0.2 && cross > rowSlack) continue;
+      const score = primary + cross * 2.2;
       if (score < bestScore) {
         bestScore = score;
         best = el;
@@ -6341,8 +6504,8 @@ function findSpatialFocusTarget(current, key) {
       primary = goingDown ? to.top - from.bottom : from.top - to.bottom;
       if (primary < -12) continue;
       cross = Math.abs(to.cx - from.cx);
-      // Strongly prefer vertically below/above, with modest horizontal penalty
-      const score = primary * 3 + cross;
+      // From topnav down into hero / rows, prefer content under the menu rather than far-right icons.
+      const score = primary * 3 + cross * (fromTopnav && goingDown ? 1.15 : 1);
       if (score < bestScore) {
         bestScore = score;
         best = el;
@@ -6396,6 +6559,11 @@ document.addEventListener('keydown', (event) => {
     } else {
       closeTrailer();
     }
+    return;
+  }
+
+  if (event.key === 'Escape' && dismissScreensaverIfActive()) {
+    event.preventDefault();
     return;
   }
 
@@ -6457,10 +6625,13 @@ document.addEventListener('keydown', (event) => {
 
   const current = document.activeElement;
   if (!(current instanceof HTMLElement) || !listFocusables().includes(current)) {
-    const first = listFocusables()[0];
+    const movies = document.querySelector('.menu-item[data-nav="movies"]');
+    const first =
+      (movies instanceof HTMLElement && listFocusables().includes(movies) && movies) ||
+      listFocusables()[0];
     if (first) {
       event.preventDefault();
-      first.focus({ preventScroll: false });
+      first.focus({ preventScroll: true });
       first.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
     return;
@@ -6685,14 +6856,10 @@ profileGateAddForm?.addEventListener('submit', async (event) => {
 function isScreensaverPlaybackActive() {
   // Native Fire TV ExoPlayer handoff — treat as playing until the web UI regains focus.
   if (pendingNativePlayback) return true;
-  if (playerShell && !playerShell.classList.contains('hidden') && player && !player.paused && !player.ended) {
-    return true;
-  }
-  // Trailer modal actively playing.
-  if (trailerShell && !trailerShell.classList.contains('hidden')) {
-    const label = String(trailerPlayToggle?.textContent || '').toLowerCase();
-    if (label.includes('pause')) return true;
-  }
+  // Whole player session blocks screensaver: playing, paused, buffering, ended, ratings card.
+  // Otherwise idle cinema can cover the player (screensaver z-index is above player-shell).
+  if (playerShell && !playerShell.classList.contains('hidden')) return true;
+  if (trailerShell && !trailerShell.classList.contains('hidden')) return true;
   return false;
 }
 
@@ -6702,6 +6869,21 @@ function isScreensaverBlocked() {
   if (isProfileGateOpen()) return true;
   const weather = document.getElementById('weather-shell');
   if (weather && !weather.classList.contains('hidden')) return true;
+  const sportsModal = document.getElementById('sports-ticker-modal');
+  if (sportsModal && !sportsModal.hidden && !sportsModal.classList.contains('hidden')) return true;
+  return false;
+}
+
+function dismissScreensaverIfActive() {
+  try {
+    if (window.PicSeeScreensaver?.isActive?.()) {
+      window.PicSeeScreensaver.hide?.();
+      window.PicSeeScreensaver.resetIdle?.();
+      return true;
+    }
+  } catch {
+    /* ignore */
+  }
   return false;
 }
 
@@ -6733,9 +6915,15 @@ function initScreensaver() {
       }
     },
   });
-  // Keep idle clock honest around playback edges.
-  player?.addEventListener('play', () => window.PicSeeScreensaver?.resetIdle?.());
+  // Keep idle clock honest around playback edges, and never leave cinema over video.
+  const bumpScreensaverForPlayback = () => {
+    window.PicSeeScreensaver?.hide?.();
+    window.PicSeeScreensaver?.resetIdle?.();
+  };
+  player?.addEventListener('play', bumpScreensaverForPlayback);
+  player?.addEventListener('playing', bumpScreensaverForPlayback);
   player?.addEventListener('pause', () => window.PicSeeScreensaver?.resetIdle?.());
+  player?.addEventListener('ended', () => window.PicSeeScreensaver?.resetIdle?.());
 }
 
 /** Keep Weather hero titles on the same Y as Movies / Shows / Latest Trailers. */

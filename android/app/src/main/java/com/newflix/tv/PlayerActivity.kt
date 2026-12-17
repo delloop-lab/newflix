@@ -72,6 +72,7 @@ class PlayerActivity : FragmentActivity() {
     private lateinit var btnSpeed: View
     private lateinit var btnNextEpisode: Button
     private lateinit var btnSeeMore: Button
+    private lateinit var btnSkipSegment: Button
     private var seeMoreKind: String = ""
     private var seeMoreId: Long = -1L
     private lateinit var nextEpisodeCard: View
@@ -90,6 +91,11 @@ class PlayerActivity : FragmentActivity() {
     private var nextPromptDismissed = false
     private var nextAutoplaySecondsLeft = 0
     private var selectedAudioGroupIndex: Int = 0
+    private var skipSegments: SkipSegments? = null
+    private val skipDismissed = mutableSetOf<String>()
+    private var activeSkipKind: String? = null
+    private var playbackStartAtSec: Long = 0L
+    private var skipFocusOffered = false
 
     private val handler = Handler(Looper.getMainLooper())
     private val hideHudRunnable = Runnable { hideHud() }
@@ -134,6 +140,11 @@ class PlayerActivity : FragmentActivity() {
         seeMoreKind = intent.getStringExtra(EXTRA_SEE_MORE_KIND).orEmpty()
         seeMoreId = intent.getLongExtra(EXTRA_SEE_MORE_ID, -1L)
         val startAt = intent.getLongExtra(EXTRA_START_AT, 0L)
+        playbackStartAtSec = startAt.coerceAtLeast(0L)
+        skipDismissed.clear()
+        activeSkipKind = null
+        skipSegments = null
+        skipFocusOffered = false
 
         if (playPath.isNullOrBlank()) {
             Toast.makeText(this, R.string.error_play, Toast.LENGTH_LONG).show()
@@ -231,6 +242,26 @@ class PlayerActivity : FragmentActivity() {
                     btnNextEpisode.visibility = View.VISIBLE
                     txtNextEpisodeTitle.text = nextEp.title
                 }
+            }
+        }
+
+        if (mediaId >= 0) {
+            lifecycleScope.launch {
+                val segments = withContext(Dispatchers.IO) {
+                    ApiClient(this@PlayerActivity).fetchSkipSegments(mediaKind, mediaId)
+                }
+                skipSegments = segments
+                val startSec = playbackStartAtSec.toDouble()
+                for (kind in listOf("intro", "recap", "credits")) {
+                    val seg = segmentForKind(kind) ?: continue
+                    val end = seg.endSec
+                    if (end == null) {
+                        if (startSec >= seg.startSec + 2.0) skipDismissed.add(kind)
+                    } else if (startSec >= end - 1.0) {
+                        skipDismissed.add(kind)
+                    }
+                }
+                updateSkipSegmentButton()
             }
         }
 
@@ -335,6 +366,7 @@ class PlayerActivity : FragmentActivity() {
         btnSpeed = findViewById(R.id.btn_speed)
         btnNextEpisode = findViewById(R.id.btn_next_episode)
         btnSeeMore = findViewById(R.id.btn_see_more)
+        btnSkipSegment = findViewById(R.id.btn_skip_segment)
         nextEpisodeCard = findViewById(R.id.next_episode_card)
         txtNextEpisodeTitle = findViewById(R.id.txt_next_episode_title)
         txtNextEpisodeCountdown = findViewById(R.id.txt_next_episode_countdown)
@@ -352,6 +384,8 @@ class PlayerActivity : FragmentActivity() {
         btnNextEpisode.setOnClickListener { playNextEpisode() }
         btnPlayNextNow.setOnClickListener { playNextEpisode() }
         btnCancelNextEpisode.setOnClickListener { cancelNextAutoplay() }
+        btnSkipSegment.setOnClickListener { skipActiveSegment() }
+        btnSkipSegment.visibility = View.GONE
 
         if (seeMoreKind.isNotBlank() && seeMoreId > 0L) {
             btnSeeMore.visibility = View.VISIBLE
@@ -501,6 +535,33 @@ class PlayerActivity : FragmentActivity() {
 
         // 3. HUD hidden: Netflix-style direct D-pad controls.
         if (hud.visibility != View.VISIBLE) {
+            val skipVisible = ::btnSkipSegment.isInitialized && btnSkipSegment.visibility == View.VISIBLE
+            if (skipVisible && currentFocus === btnSkipSegment && event.action == KeyEvent.ACTION_DOWN) {
+                when (code) {
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                        skipActiveSegment()
+                        return true
+                    }
+                    KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        showHud(focusTarget = btnPlayPause)
+                        return true
+                    }
+                    KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        showHud(focusTarget = seekBar)
+                        stepSeek(if (event.repeatCount > 2) -30_000L else -10_000L)
+                        return true
+                    }
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        showHud(focusTarget = seekBar)
+                        stepSeek(if (event.repeatCount > 2) 30_000L else 10_000L)
+                        return true
+                    }
+                    KeyEvent.KEYCODE_DPAD_UP -> {
+                        btnSkipSegment.requestFocus()
+                        return true
+                    }
+                }
+            }
             if (event.action == KeyEvent.ACTION_DOWN) {
                 when (code) {
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
@@ -519,6 +580,10 @@ class PlayerActivity : FragmentActivity() {
                         return true
                     }
                     KeyEvent.KEYCODE_DPAD_UP -> {
+                        if (skipVisible) {
+                            btnSkipSegment.requestFocus()
+                            return true
+                        }
                         showHud(focusTarget = seekBar)
                         return true
                     }
@@ -551,6 +616,25 @@ class PlayerActivity : FragmentActivity() {
             return true
         }
 
+        // While Skip is focused with HUD up, Select skips; Down returns to controls.
+        if (::btnSkipSegment.isInitialized &&
+            btnSkipSegment.visibility == View.VISIBLE &&
+            currentFocus === btnSkipSegment &&
+            event.action == KeyEvent.ACTION_DOWN
+        ) {
+            when (code) {
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                    skipActiveSegment()
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    btnPlayPause.requestFocus()
+                    scheduleHudHide()
+                    return true
+                }
+            }
+        }
+
         // While SeekBar is focused, intercept Left/Right/Center ourselves for smooth,
         // predictable Netflix-style timeline scrubbing without snap-back!
         if (currentFocus === seekBar) {
@@ -563,6 +647,13 @@ class PlayerActivity : FragmentActivity() {
                     KeyEvent.KEYCODE_DPAD_RIGHT -> {
                         stepSeek(if (event.repeatCount > 2) 30_000L else 10_000L)
                         return true
+                    }
+                    KeyEvent.KEYCODE_DPAD_UP -> {
+                        if (::btnSkipSegment.isInitialized && btnSkipSegment.visibility == View.VISIBLE) {
+                            btnSkipSegment.requestFocus()
+                            scheduleHudHide()
+                            return true
+                        }
                     }
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
                         if (pendingSeekMs != null) {
@@ -1016,6 +1107,80 @@ class PlayerActivity : FragmentActivity() {
         }
     }
 
+    private fun segmentForKind(kind: String): SkipSegment? {
+        val segments = skipSegments ?: return null
+        return when (kind) {
+            "intro" -> segments.intro
+            "recap" -> segments.recap
+            "credits" -> segments.credits
+            else -> null
+        }
+    }
+
+    private fun activeSkipCandidate(positionSec: Double): Pair<String, Double>? {
+        val durSec = ((player?.duration ?: 0L).coerceAtLeast(0L) / 1000.0)
+        for (kind in listOf("recap", "intro", "credits")) {
+            if (skipDismissed.contains(kind)) continue
+            val seg = segmentForKind(kind) ?: continue
+            val endSec = seg.endSec ?: if (durSec > 0.0) durSec else continue
+            if (endSec - seg.startSec < 3.0) continue
+            if (positionSec >= (seg.startSec - 0.75).coerceAtLeast(0.0) && positionSec < endSec - 1.5) {
+                return kind to endSec
+            }
+        }
+        return null
+    }
+
+    private fun updateSkipSegmentButton() {
+        if (!::btnSkipSegment.isInitialized) return
+        val exo = player
+        val positionSec = if (exo != null) (pendingSeekMs ?: exo.currentPosition).coerceAtLeast(0L) / 1000.0 else 0.0
+        val candidate = activeSkipCandidate(positionSec)
+        if (candidate == null) {
+            activeSkipKind = null
+            skipFocusOffered = false
+            if (currentFocus === btnSkipSegment) {
+                btnPlayPause.requestFocus()
+            }
+            btnSkipSegment.visibility = View.GONE
+            seekBar.nextFocusUpId = View.NO_ID
+            btnPlayPause.nextFocusUpId = R.id.seek_bar
+            return
+        }
+        val (kind, _) = candidate
+        val label = when (kind) {
+            "recap" -> "Skip Recap"
+            "credits" -> "Skip Credits"
+            else -> "Skip Intro"
+        }
+        val becameVisible = btnSkipSegment.visibility != View.VISIBLE || activeSkipKind != kind
+        btnSkipSegment.text = label
+        btnSkipSegment.visibility = View.VISIBLE
+        seekBar.nextFocusUpId = R.id.btn_skip_segment
+        btnPlayPause.nextFocusUpId = R.id.btn_skip_segment
+        btnSkipSegment.nextFocusDownId = R.id.btn_play_pause
+        activeSkipKind = kind
+        // Offer focus once when the button appears so Select works immediately.
+        if (becameVisible && !skipFocusOffered) {
+            skipFocusOffered = true
+            btnSkipSegment.post { btnSkipSegment.requestFocus() }
+        }
+    }
+
+    private fun skipActiveSegment() {
+        val kind = activeSkipKind ?: return
+        val seg = segmentForKind(kind) ?: return
+        skipDismissed.add(kind)
+        activeSkipKind = null
+        btnSkipSegment.visibility = View.GONE
+        val durMs = player?.duration?.coerceAtLeast(0L) ?: 0L
+        val endSec = seg.endSec ?: if (durMs > 0L) (durMs / 1000.0) - 1.0 else return
+        val targetMs = ((endSec + 0.25) * 1000.0).toLong().coerceAtLeast(0L)
+        player?.seekTo(if (durMs > 0L) targetMs.coerceAtMost(durMs - 500L) else targetMs)
+        updateTimelineUi()
+        scheduleHudHide()
+    }
+
     private fun updateTimelineUi() {
         val exo = player ?: return
         val dur = exo.duration.coerceAtLeast(0L)
@@ -1024,6 +1189,7 @@ class PlayerActivity : FragmentActivity() {
 
         txtPosition.text = formatTime(pos)
         txtDuration.text = if (dur > 0L) formatTime(dur) else "--:--"
+        updateSkipSegmentButton()
         if (dur > 0L) {
             seekBar.progress = ((pos * 1000L) / dur).toInt().coerceIn(0, 1000)
             seekBar.secondaryProgress = ((buf * 1000L) / dur).toInt().coerceIn(0, 1000)

@@ -114,6 +114,35 @@ class ApiClient(private val context: Context) {
         )
     }
 
+    fun fetchSkipSegments(kind: String, id: Long): SkipSegments {
+        val path = when (kind) {
+            "episode" -> "/api/tv/episodes/$id/skip-segments"
+            else -> "/api/tv/movies/$id/skip-segments"
+        }
+        return try {
+            val json = getJson(path)
+            SkipSegments(
+                intro = parseSkipSegment(json.optJSONObject("intro")),
+                recap = parseSkipSegment(json.optJSONObject("recap")),
+                credits = parseSkipSegment(json.optJSONObject("credits")),
+            )
+        } catch (_: Exception) {
+            SkipSegments()
+        }
+    }
+
+    private fun parseSkipSegment(obj: JSONObject?): SkipSegment? {
+        if (obj == null) return null
+        val start = obj.optDouble("startSec", Double.NaN)
+        if (!start.isFinite()) return null
+        if (!obj.has("endSec") || obj.isNull("endSec")) {
+            return SkipSegment(startSec = start.coerceAtLeast(0.0), endSec = null)
+        }
+        val end = obj.optDouble("endSec", Double.NaN)
+        if (!end.isFinite() || end - start < 3.0) return null
+        return SkipSegment(startSec = start.coerceAtLeast(0.0), endSec = end.coerceAtLeast(0.0))
+    }
+
     fun postProgress(kind: String, id: Long, positionSeconds: Double, durationSeconds: Double?) {
         val bodyJson = JSONObject()
             .put("positionSeconds", positionSeconds)

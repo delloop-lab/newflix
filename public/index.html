@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>PicSee Admin</title>
     <link rel="icon" type="image/png" href="/picsee_p.png?v=20261213i" />
-    <link rel="stylesheet" href="/styles.css?v=20261216c" />
+    <link rel="stylesheet" href="/styles.css?v=20261217a" />
     <link rel="stylesheet" href="/glass-buttons.css?v=20261216v" />
   </head>
   <body>
@@ -31,7 +31,7 @@
         <a class="tv-preview-link" href="/tv/" target="_blank" rel="noreferrer">Open TV preview</a>
         <button id="sidebar-update-pill" class="sidebar-update-pill" type="button" hidden>Update available</button>
         <div class="sidebar-foot">
-          <div id="app-version" class="sidebar-version">v1.44.0</div>
+          <div id="app-version" class="sidebar-version">v1.54.0</div>
           <div id="env-label">Loading…</div>
         </div>
       </aside>
@@ -190,6 +190,20 @@
               </select>
               <button id="torlnk-search-btn" type="submit" class="glass-btn glass-btn--primary">Search</button>
             </form>
+            <div
+              id="torlnk-dropzone"
+              class="torlnk-dropzone"
+              tabindex="0"
+              role="button"
+              aria-label="Drop or choose a .torrent file to download"
+            >
+              <input id="torlnk-file-input" type="file" accept=".torrent,application/x-bittorrent" multiple hidden />
+              <div class="torlnk-dropzone-copy">
+                <strong>Drop .torrent files here</strong>
+                <span class="muted">torlnk downloads the content · click to browse · never-seed</span>
+              </div>
+              <button id="torlnk-browse-btn" type="button" class="btn-secondary">Browse…</button>
+            </div>
             <div class="torlnk-browse-bar">
               <span class="muted">Browse charts:</span>
               <button id="torlnk-top-movies-btn" type="button" class="btn-secondary torlnk-chart-btn">Top Movies</button>
@@ -644,6 +658,6 @@
         <div id="modal-body"></div>
       </div>
     </div>
-    <script src="/app.js?v=20261216e"></script>
+    <script src="/app.js?v=20261217a"></script>
   </body>
 </html>

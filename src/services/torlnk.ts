@@ -1975,36 +1975,39 @@ function startSupervisor(): void {
   }, SUPERVISOR_INTERVAL_MS);
 }
 
-export async function addToTorlnk(
+async function postTorlnkAdd(
   paths: AppPaths,
-  input: { magnet?: string; link?: string; name?: string },
+  body: Record<string, unknown>,
+  meta: { name?: string; magnet?: string | null; link?: string | null; label: string },
 ) {
   currentPaths = paths;
-  const rawMagnet = String(input.magnet || '').trim();
-  const link = String(input.link || '').trim();
-  if (!rawMagnet && !link) {
-    throw new Error('Missing magnet or torrent link.');
-  }
-
-  const magnet = rawMagnet ? enrichMagnetWithTrackers(rawMagnet) : '';
   const { downloadDir, stagingDir } = await ensureTorlnkServe(paths);
 
-  // Always enforce seedTime: "1s" per torrent (never 0, since 0 means seed forever in torlnk!)
-  const body = magnet ? { magnet, seedTime: '1s' } : { link, seedTime: '1s' };
+  const addOnce = async () => {
+    const res = await fetch(`${TORLNK_BASE_URL}/add`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...body, seedTime: '1s' }),
+      signal: AbortSignal.timeout(15000),
+    });
+    const text = await res.text();
+    let payload: Record<string, unknown> = {};
+    try {
+      payload = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+    } catch {
+      payload = { raw: text };
+    }
+    return { res, text, payload };
+  };
 
-  const res = await fetch(`${TORLNK_BASE_URL}/add`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(10000),
-  });
-
-  const text = await res.text();
-  let payload: Record<string, unknown> = {};
-  try {
-    payload = text ? (JSON.parse(text) as Record<string, unknown>) : {};
-  } catch {
-    payload = { raw: text };
+  let { res, text, payload } = await addOnce();
+  // torlnk sometimes returns a WebRTC warning as a hard 400 on a cold start — retry once.
+  if (
+    !res.ok &&
+    /webrtc peers unavailable/i.test(String(payload.error || text || ''))
+  ) {
+    await new Promise((r) => setTimeout(r, 400));
+    ({ res, text, payload } = await addOnce());
   }
 
   if (!res.ok) {
@@ -2013,6 +2016,8 @@ export async function addToTorlnk(
 
   downloadsCache = null;
 
+  const magnet = meta.magnet || null;
+  const link = meta.link || null;
   const addedId =
     (typeof payload.infoHash === 'string' && payload.infoHash) ||
     (typeof payload.id === 'string' && payload.id) ||
@@ -2028,18 +2033,98 @@ export async function addToTorlnk(
     }
   }
 
+  const displayName =
+    meta.name ||
+    (typeof payload.name === 'string' ? payload.name : null) ||
+    addedId;
+
   upsertTorlnkJob({
     id: addedId,
-    infoHash: typeof payload.infoHash === 'string' ? payload.infoHash : extractInfoHashFromMagnet(magnet),
-    name: input.name || (typeof payload.name === 'string' ? payload.name : addedId),
-    magnet: magnet || null,
-    link: link || null,
+    infoHash:
+      typeof payload.infoHash === 'string'
+        ? payload.infoHash
+        : magnet
+          ? extractInfoHashFromMagnet(magnet)
+          : null,
+    name: displayName,
+    magnet,
+    link,
     status: 'downloading',
     progress: 0,
     lastError: null,
   });
 
   startSupervisor();
-  logActivity('info', 'torlnk', `Started download via torlnk (SSD staging, never-seed): ${input.name || magnet.slice(0, 60) || link}`);
-  return { ok: true, downloadDir, stagingDir, result: payload };
+  logActivity(
+    'info',
+    'torlnk',
+    `Started download via torlnk (SSD staging, never-seed): ${meta.label || displayName}`,
+  );
+  return {
+    ok: true,
+    downloadDir,
+    stagingDir,
+    duplicate: payload.outcome === 'duplicate',
+    result: payload,
+  };
+}
+
+export async function addToTorlnk(
+  paths: AppPaths,
+  input: { magnet?: string; link?: string; name?: string },
+) {
+  const rawMagnet = String(input.magnet || '').trim();
+  const link = String(input.link || '').trim();
+  if (!rawMagnet && !link) {
+    throw new Error('Missing magnet or torrent link.');
+  }
+
+  const magnet = rawMagnet ? enrichMagnetWithTrackers(rawMagnet) : '';
+  // Always enforce seedTime: "1s" per torrent (never 0, since 0 means seed forever in torlnk!)
+  const body = magnet ? { magnet } : { link };
+  return postTorlnkAdd(paths, body, {
+    name: input.name,
+    magnet: magnet || null,
+    link: link || null,
+    label: input.name || magnet.slice(0, 60) || link,
+  });
+}
+
+const MAX_TORRENT_BYTES = 5 * 1024 * 1024;
+
+export async function addTorrentFileToTorlnk(
+  paths: AppPaths,
+  input: { torrentBase64: string; name?: string },
+) {
+  const raw = String(input.torrentBase64 || '').trim();
+  if (!raw) throw new Error('Missing torrent file data.');
+
+  // Strip optional data-URL prefix from the browser.
+  const b64 = raw.replace(/^data:application\/x-bittorrent;base64,/i, '').replace(/^data:application\/octet-stream;base64,/i, '');
+  let bytes: Buffer;
+  try {
+    bytes = Buffer.from(b64, 'base64');
+  } catch {
+    throw new Error('Invalid torrent file encoding.');
+  }
+  if (!bytes.length) throw new Error('Torrent file is empty.');
+  if (bytes.length > MAX_TORRENT_BYTES) {
+    throw new Error(`Torrent file too large (max ${Math.round(MAX_TORRENT_BYTES / 1024 / 1024)} MB).`);
+  }
+
+  const name =
+    String(input.name || '')
+      .trim()
+      .replace(/\.torrent$/i, '') || undefined;
+
+  return postTorlnkAdd(
+    paths,
+    { torrent: b64 },
+    {
+      name,
+      magnet: null,
+      link: null,
+      label: name || `torrent (${bytes.length} bytes)`,
+    },
+  );
 }

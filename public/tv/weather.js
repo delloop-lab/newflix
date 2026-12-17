@@ -1171,7 +1171,7 @@
           return `
             <div class="wx-forecast-day${idx === 0 ? ' is-today' : ''}" title="${escapeHtml(hourIcon.label)}">
               <span class="wx-forecast-name">${escapeHtml(hourLabel(hour.time, idx))}</span>
-              <span class="wx-forecast-glyph">${glyphHtml(hourIcon, 'wx-ani-sm')}</span>
+              <span class="wx-forecast-glyph">${glyphHtml(hourIcon, 'wx-ani-forecast')}</span>
               <span class="wx-forecast-temps">${escapeHtml(fmtTemp(hour.temperature))}</span>
               ${rain}
             </div>`;
@@ -1314,7 +1314,7 @@
                     .join(' · '),
                 )}">
                   <span class="wx-forecast-name">${escapeHtml(dayName(day.date, { todayLabel: true }))}</span>
-                  <span class="wx-forecast-glyph">${glyphHtml(dayIcon, 'wx-ani-sm')}</span>
+                  <span class="wx-forecast-glyph">${glyphHtml(dayIcon, 'wx-ani-forecast')}</span>
                   <span class="wx-forecast-temps">${escapeHtml(fmtTemp(day.high))}<span class="wx-forecast-low">/${escapeHtml(fmtTemp(day.low))}</span></span>
                   ${rain}
                   ${uv}

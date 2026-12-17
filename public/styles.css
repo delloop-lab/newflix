@@ -1453,6 +1453,54 @@ select:focus {
   display: none;
 }
 
+.torlnk-dropzone {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 12px 0 14px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px dashed rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.04);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.torlnk-dropzone:hover,
+.torlnk-dropzone:focus {
+  outline: none;
+  border-color: rgba(255, 255, 255, 0.45);
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.torlnk-dropzone.is-dragover {
+  border-color: rgba(125, 211, 252, 0.85);
+  background: rgba(56, 189, 248, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(125, 211, 252, 0.35);
+}
+
+.torlnk-dropzone.is-busy {
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+.torlnk-dropzone.is-error {
+  border-color: rgba(248, 113, 113, 0.7);
+  background: rgba(248, 113, 113, 0.08);
+}
+
+.torlnk-dropzone-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.torlnk-dropzone-copy strong {
+  font-size: 0.92rem;
+}
+
 .torlnk-feedback {
   font-size: 0.84rem;
   min-height: 1.2em;
