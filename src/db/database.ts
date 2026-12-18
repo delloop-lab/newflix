@@ -103,6 +103,32 @@ function seedDefaults(database: Database.Database, paths: AppPaths): void {
         ON profile_watchlist(profile_id, created_at DESC);
     `);
 
+    // Trailer / discovery download wishlist (manual confirm when a proper release appears).
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS download_wishlist (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        media_type TEXT NOT NULL CHECK (media_type IN ('movie', 'series')),
+        tmdb_id INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        year INTEGER,
+        poster_url TEXT,
+        library_id INTEGER,
+        status TEXT NOT NULL DEFAULT 'watching' CHECK (status IN ('watching', 'ready', 'queued')),
+        match_name TEXT,
+        match_magnet TEXT,
+        match_info_hash TEXT,
+        match_size_bytes INTEGER,
+        match_seeders INTEGER,
+        match_source TEXT,
+        last_checked_at TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(media_type, tmdb_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_download_wishlist_status
+        ON download_wishlist(status, updated_at DESC);
+    `);
+
     // Allow per-episode ratings (existing DBs may still have movie|series-only CHECK).
     const ratingTableSql = (
       database.prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'profile_ratings'`).get() as

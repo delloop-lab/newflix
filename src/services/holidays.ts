@@ -418,7 +418,7 @@ async function reverseGeocode(
     const url =
       `https://geocoding-api.open-meteo.com/v1/reverse?latitude=${encodeURIComponent(String(lat))}` +
       `&longitude=${encodeURIComponent(String(lon))}&language=en&format=json`;
-    const res = await fetch(url);
+    const res = await fetch(url, { signal: AbortSignal.timeout(4_000) });
     if (!res.ok) return { countryCode: null, admin1: null, name: null };
     const data = (await res.json()) as {
       results?: Array<{ country_code?: string; country?: string; admin1?: string; name?: string }>;
@@ -493,6 +493,41 @@ async function resolveLocationContext(): Promise<LocationContext> {
   }
 
   return { countryCode, regionCode, cityName, admin1 };
+}
+
+/** Fast country code for streaming rails — avoids reverse-geocode network waits. */
+export function resolveWatchRegionCodeSync(): string {
+  const home = getWeatherHomeCity();
+  if (home?.country) {
+    const fromHome = normalizeCountryCode(home.country) || countryCodeFromName(home.country);
+    if (fromHome) return fromHome;
+  }
+  return (
+    countryCodeFromTimezone(serverTimezone()) ||
+    countryCodeFromLocale(
+      process.env.LANG ||
+        process.env.LC_ALL ||
+        Intl.DateTimeFormat().resolvedOptions().locale ||
+        '',
+    ) ||
+    'US'
+  );
+}
+
+/** ISO country used for TMDB watch-region / streaming rails (e.g. PT, AU, US). */
+export async function resolveWatchRegionCode(): Promise<string> {
+  // Prefer the configured weather home country immediately when present.
+  const home = getWeatherHomeCity();
+  if (home?.country) {
+    const fromHome = normalizeCountryCode(home.country) || countryCodeFromName(home.country);
+    if (fromHome) return fromHome;
+  }
+  try {
+    const loc = await resolveLocationContext();
+    return loc.countryCode || resolveWatchRegionCodeSync();
+  } catch {
+    return resolveWatchRegionCodeSync();
+  }
 }
 
 function startOfLocalDay(d = new Date()): Date {

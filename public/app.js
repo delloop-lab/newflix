@@ -2670,35 +2670,56 @@ function renderScreensaverSettings(screensaver) {
     .join('');
 }
 
-function sportsTickerFeedHint(sport) {
+function sportsTickerFeedHint(sport, available = []) {
+  const option = available.find((row) => row.id === sport);
+  if (option?.hint) return option.hint;
   switch (String(sport || 'f1')) {
     case 'f1':
       return 'Formula 1 includes a built-in session calendar (NextRaceF1) for FP / quali / sprint / race times. Prefer your own schedule? Choose Custom iCal and paste a public .ics URL.';
     case 'ical':
       return 'Paste any public .ics calendar URL below — team schedules, race calendars, or your own export. PicSee will show upcoming events from that feed.';
-    case 'motogp':
-    case 'premier-league':
-    case 'ucl':
-    case 'nba':
-    case 'nfl':
-      return 'This league uses TheSportsDB for fixtures and results. For a custom calendar instead, choose Custom iCal.';
+    case 'espn-custom':
+      return 'Any league ESPN covers. Enter its path, e.g. basketball/wnba or soccer/ita.1.';
     case 'none':
       return 'Sports pill stays hidden on Home.';
     default:
-      return 'Choose a sport feed for the Home pill, or Custom iCal to use your own .ics calendar.';
+      return 'Live fixtures, scores, team badges and standings. Prefer your own schedule? Choose Custom iCal.';
   }
 }
 
-function syncSportsTickerIcalVisibility() {
+function syncSportsTickerFeedVisibility() {
   const sport = el('sports-ticker-sport')?.value || 'f1';
-  const row = el('sports-ticker-ical-row');
+  const icalRow = el('sports-ticker-ical-row');
+  const espnRow = el('sports-ticker-espn-row');
   const hint = el('sports-ticker-feed-hint');
-  if (hint) hint.textContent = sportsTickerFeedHint(sport);
-  if (!row) return;
-  const show = sport === 'ical';
-  row.hidden = !show;
-  if (show) row.removeAttribute('hidden');
-  else row.setAttribute('hidden', '');
+  const favorite = el('sports-ticker-favorite');
+  const available = Array.isArray(settingsCache.sportsTicker?.available)
+    ? settingsCache.sportsTicker.available
+    : [];
+  if (hint) hint.textContent = sportsTickerFeedHint(sport, available);
+  if (favorite) {
+    const option = available.find((row) => row.id === sport);
+    if (option?.favoriteHint) favorite.placeholder = option.favoriteHint;
+  }
+  if (icalRow) {
+    const show = sport === 'ical';
+    icalRow.hidden = !show;
+    if (show) icalRow.removeAttribute('hidden');
+    else icalRow.setAttribute('hidden', '');
+  }
+  if (espnRow) {
+    const show = sport === 'espn-custom';
+    espnRow.hidden = !show;
+    if (show) espnRow.removeAttribute('hidden');
+    else espnRow.setAttribute('hidden', '');
+  }
+}
+
+function syncSportsTickerFavoriteForSport(sport) {
+  const favorite = el('sports-ticker-favorite');
+  if (!favorite) return;
+  const favorites = settingsCache.sportsTicker?.settings?.favorites || {};
+  favorite.value = favorites?.[sport] || '';
 }
 
 function renderSportsTickerSettings(sportsTicker) {
@@ -2709,6 +2730,8 @@ function renderSportsTickerSettings(sportsTicker) {
   const favorite = el('sports-ticker-favorite');
   const spoilers = el('sports-ticker-spoilers');
   const icalUrl = el('sports-ticker-ical-url');
+  const customLeague = el('sports-ticker-custom-league');
+  const customLabel = el('sports-ticker-custom-label');
   if (enabled) enabled.checked = settings.enabled !== false;
   if (sport) {
     const available = Array.isArray(sportsTicker.available) ? sportsTicker.available : [];
@@ -2726,7 +2749,9 @@ function renderSportsTickerSettings(sportsTicker) {
   if (favorite) favorite.value = settings.favorite || '';
   if (spoilers) spoilers.checked = Boolean(settings.spoilerProtection);
   if (icalUrl) icalUrl.value = settings.icalUrl || '';
-  syncSportsTickerIcalVisibility();
+  if (customLeague) customLeague.value = settings.customLeague || '';
+  if (customLabel) customLabel.value = settings.customLabel || '';
+  syncSportsTickerFeedVisibility();
 }
 
 let refreshInFlight = null;
@@ -3261,7 +3286,9 @@ el('save-screensaver-btn')?.addEventListener('click', async () => {
 });
 
 el('sports-ticker-sport')?.addEventListener('change', () => {
-  syncSportsTickerIcalVisibility();
+  const sport = el('sports-ticker-sport')?.value || 'f1';
+  syncSportsTickerFavoriteForSport(sport);
+  syncSportsTickerFeedVisibility();
 });
 
 el('save-sports-ticker-btn')?.addEventListener('click', async () => {
@@ -3279,6 +3306,8 @@ el('save-sports-ticker-btn')?.addEventListener('click', async () => {
         favorite: el('sports-ticker-favorite')?.value || '',
         spoilerProtection: Boolean(el('sports-ticker-spoilers')?.checked),
         icalUrl: el('sports-ticker-ical-url')?.value || '',
+        customLeague: el('sports-ticker-custom-league')?.value || '',
+        customLabel: el('sports-ticker-custom-label')?.value || '',
       }),
     });
     const data = await response.json();
@@ -4227,9 +4256,203 @@ document.querySelector('[data-panel="torlnk"]')?.addEventListener('click', () =>
   void refreshTorlnkStatus();
   void refreshTorlnkQueue();
   void refreshTorlnkAlerts();
+  void refreshDownloadWishlist();
   void fetch('/api/downloads/refresh', { method: 'POST' })
     .then(() => refresh())
     .catch(() => {});
+});
+
+// ── Trailer download wishlist (waiting / ready) ─────────────────────────────
+let downloadWishlistItems = [];
+
+function formatWishlistBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n <= 0) return '';
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(0)} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+}
+
+function renderDownloadWishlist() {
+  const list = el('torlnk-wishlist-list');
+  const sub = el('torlnk-wishlist-sub');
+  if (!list) return;
+
+  const items = Array.isArray(downloadWishlistItems) ? downloadWishlistItems : [];
+  const readyCount = items.filter((item) => item.status === 'ready').length;
+  const findingCount = items.filter((item) => item.status === 'watching').length;
+  if (sub) {
+    if (!items.length) {
+      sub.textContent =
+        'Titles added from TV trailers · PicSee watches for a proper WEB-DL / WEBRip / BluRay release';
+    } else {
+      const parts = [];
+      if (readyCount) parts.push(`${readyCount} ready`);
+      if (findingCount) parts.push(`${findingCount} still finding`);
+      const queued = items.length - readyCount - findingCount;
+      if (queued > 0) parts.push(`${queued} queued`);
+      sub.textContent = parts.join(' · ') || `${items.length} waiting`;
+    }
+  }
+
+  if (!items.length) {
+    list.innerHTML =
+      '<div class="empty">No titles waiting yet. Add one from a TV trailer with <strong>Add to Downloads</strong>.</div>';
+    return;
+  }
+
+  list.innerHTML = items
+    .map((item) => {
+      const title = escapeHtml(item.title || 'Untitled');
+      const year = item.year ? ` · ${escapeHtml(String(item.year))}` : '';
+      const kind = item.mediaType === 'series' ? 'TV' : 'Movie';
+      const poster = item.posterUrl
+        ? `<img class="torlnk-wishlist-poster" src="${escapeHtml(item.posterUrl)}" alt="" loading="lazy" />`
+        : `<div class="torlnk-wishlist-poster is-empty" aria-hidden="true">?</div>`;
+      const inLibrary = Boolean(item.inLibrary);
+      const isReady = !inLibrary && item.status === 'ready';
+      const isQueued = !inLibrary && item.status === 'queued';
+      const statusClass = inLibrary
+        ? 'is-library'
+        : isReady
+          ? 'is-ready'
+          : isQueued
+            ? 'is-queued'
+            : 'is-finding';
+      const statusLabel = inLibrary
+        ? 'Already in catalog'
+        : isReady
+          ? 'Ready to download'
+          : isQueued
+            ? 'Queued'
+            : 'Still finding';
+      const matchBits = [
+        item.matchName ? escapeHtml(item.matchName) : null,
+        item.matchSeeders != null ? `${Number(item.matchSeeders)} seeders` : null,
+        formatWishlistBytes(item.matchSizeBytes),
+      ].filter(Boolean);
+      const matchLine = inLibrary
+        ? `<div class="torlnk-wishlist-meta">Matched to your PicSee library — safe to remove from this list</div>`
+        : isReady && matchBits.length
+          ? `<div class="torlnk-wishlist-meta">${matchBits.join(' · ')}</div>`
+          : !isReady && !isQueued
+            ? `<div class="torlnk-wishlist-meta">Watching for WEB-DL / WEBRip / BluRay${year ? ` (${escapeHtml(String(item.year))})` : ''}</div>`
+            : '';
+      const actions = `
+        <div class="torlnk-wishlist-actions">
+          ${
+            isReady
+              ? `<button type="button" class="glass-btn glass-btn--primary" data-wishlist-download="${item.id}">Download</button>`
+              : ''
+          }
+          <button type="button" class="btn-secondary" data-wishlist-remove="${item.id}">Remove</button>
+        </div>`;
+      return `
+        <div class="row torlnk-wishlist-row" data-wishlist-id="${item.id}">
+          ${poster}
+          <div class="torlnk-wishlist-copy">
+            <strong>${title}</strong>
+            <div class="torlnk-wishlist-meta">${escapeHtml(kind)}${year}</div>
+            <span class="torlnk-wishlist-status ${statusClass}">${statusLabel}</span>
+            ${matchLine}
+          </div>
+          ${actions}
+        </div>`;
+    })
+    .join('');
+
+  list.querySelectorAll('[data-wishlist-download]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      void startWishlistDownloadFromAdmin(Number(btn.getAttribute('data-wishlist-download')), btn);
+    });
+  });
+  list.querySelectorAll('[data-wishlist-remove]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      void removeWishlistFromAdmin(Number(btn.getAttribute('data-wishlist-remove')), btn);
+    });
+  });
+}
+
+async function refreshDownloadWishlist() {
+  try {
+    const res = await fetch('/api/tv/download-wishlist');
+    if (!res.ok) throw new Error(`Wishlist failed (${res.status})`);
+    const data = await res.json();
+    downloadWishlistItems = Array.isArray(data.items) ? data.items : [];
+    renderDownloadWishlist();
+  } catch {
+    const list = el('torlnk-wishlist-list');
+    if (list && !downloadWishlistItems.length) {
+      list.innerHTML = '<div class="empty">Could not load waiting titles.</div>';
+    }
+  }
+}
+
+async function startWishlistDownloadFromAdmin(id, button) {
+  if (!Number.isFinite(id) || id <= 0) return;
+  const original = button?.textContent;
+  if (button) {
+    button.disabled = true;
+    button.textContent = 'Starting…';
+  }
+  try {
+    const res = await fetch(`/api/tv/download-wishlist/${id}/download`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `Download failed (${res.status})`);
+    await refreshDownloadWishlist();
+    void refreshTorlnkQueue();
+    void fetch('/api/downloads/refresh', { method: 'POST' }).then(() => refresh()).catch(() => {});
+  } catch (error) {
+    if (button) {
+      button.textContent = error instanceof Error ? error.message.slice(0, 28) : 'Failed';
+      window.setTimeout(() => {
+        button.disabled = false;
+        button.textContent = original || 'Download';
+      }, 2200);
+    }
+  }
+}
+
+async function removeWishlistFromAdmin(id, button) {
+  if (!Number.isFinite(id) || id <= 0) return;
+  if (button) button.disabled = true;
+  try {
+    const res = await fetch(`/api/tv/download-wishlist/${id}`, { method: 'DELETE' });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.error || `Remove failed (${res.status})`);
+    }
+    downloadWishlistItems = downloadWishlistItems.filter((item) => item.id !== id);
+    renderDownloadWishlist();
+  } catch {
+    if (button) button.disabled = false;
+  }
+}
+
+el('torlnk-wishlist-refresh-btn')?.addEventListener('click', () => {
+  void refreshDownloadWishlist();
+});
+
+el('torlnk-wishlist-check-btn')?.addEventListener('click', async () => {
+  const btn = el('torlnk-wishlist-check-btn');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Checking…';
+  }
+  try {
+    await fetch('/api/tv/download-wishlist/check', { method: 'POST' });
+    await refreshDownloadWishlist();
+  } catch {
+    /* ignore */
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Check Now';
+    }
+  }
 });
 
 let torlnkAlertsState = {

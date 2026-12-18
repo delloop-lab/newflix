@@ -28,7 +28,8 @@ import {
   markServerExit,
   readServerLifecycleLog,
 } from './services/serverLifecycleLog.js';
-import { getLatestTrailers, getTrailersForMedia } from './services/trailers.js';
+import { getLatestTrailers, getTrailersForMedia, getTrailersForTmdbId } from './services/trailers.js';
+import { getStreamingProviderRails } from './services/streamingCatalog.js';
 import { getEpisodeSkipSegments, getMovieSkipSegments } from './services/introSkip.js';
 import { getRichMovieInfo, getTitleLogoUrl, getTopCast } from './services/tmdb.js';
 import { probeDetailedMediaInfo, probeMediaFile } from './services/mediaCompat.js';
@@ -104,6 +105,18 @@ import {
   startActiveDownloadsCache,
   stopActiveDownloadsCache,
 } from './services/activeDownloads.js';
+import {
+  addToDownloadWishlist,
+  checkDownloadWishlist,
+  getReadyWishlistHomeCards,
+  getWishlistStatusForTmdb,
+  listDownloadWishlist,
+  removeFromDownloadWishlist,
+  startDownloadWishlistChecker,
+  startWishlistDownload,
+  stopDownloadWishlistChecker,
+  type WishlistMediaType,
+} from './services/downloadWishlist.js';
 import {
   browseWindowsFolder,
   deleteFireTvDevice,
@@ -622,6 +635,8 @@ async function main(): Promise<void> {
       favorite?: string;
       spoilerProtection?: boolean;
       icalUrl?: string;
+      customLeague?: string;
+      customLabel?: string;
     };
   }>('/api/settings/sports-ticker', async (request, reply) => {
     try {
@@ -632,6 +647,8 @@ async function main(): Promise<void> {
         favorite: body.favorite,
         spoilerProtection: body.spoilerProtection,
         icalUrl: body.icalUrl,
+        customLeague: body.customLeague,
+        customLabel: body.customLabel,
       });
       logActivity(
         'info',
@@ -1137,7 +1154,85 @@ async function main(): Promise<void> {
     });
   });
   // Fire TV polls this often — serve background cache only (never walk Z:\ here).
-  app.get('/api/tv/downloads', async () => ({ items: getCachedActiveDownloads() }));
+  app.get('/api/tv/downloads', async () => ({
+    items: [...getReadyWishlistHomeCards(), ...getCachedActiveDownloads()],
+  }));
+
+  app.get('/api/tv/download-wishlist', async () => ({
+    items: listDownloadWishlist(),
+  }));
+
+  app.get<{ Querystring: { mediaType?: string; tmdbId?: string } }>(
+    '/api/tv/download-wishlist/status',
+    async (request, reply) => {
+      const mediaType = String(request.query.mediaType || '') === 'series' ? 'series' : 'movie';
+      const tmdbId = Number(request.query.tmdbId);
+      if (!Number.isFinite(tmdbId) || tmdbId <= 0) {
+        return reply.code(400).send({ error: 'Invalid tmdbId' });
+      }
+      return { item: getWishlistStatusForTmdb(mediaType, tmdbId) };
+    },
+  );
+
+  app.post<{
+    Body: {
+      mediaType?: string;
+      tmdbId?: number;
+      title?: string;
+      year?: number | null;
+      posterUrl?: string | null;
+      libraryId?: number | null;
+    };
+  }>('/api/tv/download-wishlist', async (request, reply) => {
+    try {
+      const body = request.body ?? {};
+      const mediaType: WishlistMediaType =
+        String(body.mediaType || '') === 'series' ? 'series' : 'movie';
+      const item = addToDownloadWishlist({
+        mediaType,
+        tmdbId: Number(body.tmdbId),
+        title: String(body.title || ''),
+        year: body.year ?? null,
+        posterUrl: body.posterUrl ?? null,
+        libraryId: body.libraryId ?? null,
+      });
+      return { ok: true, item };
+    } catch (error) {
+      return reply.code(400).send({
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/tv/download-wishlist/:id', async (request, reply) => {
+    const id = Number(request.params.id);
+    if (!Number.isFinite(id) || id <= 0) return reply.code(400).send({ error: 'Invalid id' });
+    const ok = removeFromDownloadWishlist(id);
+    if (!ok) return reply.code(404).send({ error: 'Not found' });
+    return { ok: true };
+  });
+
+  app.post<{ Params: { id: string } }>(
+    '/api/tv/download-wishlist/:id/download',
+    async (request, reply) => {
+      const id = Number(request.params.id);
+      if (!Number.isFinite(id) || id <= 0) return reply.code(400).send({ error: 'Invalid id' });
+      try {
+        const result = await startWishlistDownload(paths, id);
+        kickActiveDownloadsRefresh();
+        return result;
+      } catch (error) {
+        return reply.code(400).send({
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    },
+  );
+
+  app.post('/api/tv/download-wishlist/check', async () => {
+    const result = await checkDownloadWishlist();
+    return { ok: true, ...result, items: listDownloadWishlist() };
+  });
   // Admin can nudge a background refresh without blocking the request on a NAS walk.
   app.post('/api/downloads/refresh', async () => {
     kickActiveDownloadsRefresh();
@@ -1411,6 +1506,38 @@ async function main(): Promise<void> {
     items: await getLatestTrailers(20),
   }));
 
+  app.get<{ Params: { mediaType: string; tmdbId: string } }>(
+    '/api/tv/trailers/tmdb/:mediaType/:tmdbId',
+    async (request, reply) => {
+      const mediaType = String(request.params.mediaType || '') === 'series' ? 'series' : 'movie';
+      const tmdbId = Number(request.params.tmdbId);
+      if (!Number.isFinite(tmdbId) || tmdbId <= 0) {
+        return reply.code(400).send({ error: 'Invalid tmdbId' });
+      }
+      return { items: await getTrailersForTmdbId(mediaType, tmdbId) };
+    },
+  );
+
+  app.get('/api/tv/streaming', async () => getStreamingProviderRails());
+
+  /** Fire TV deep link for Watch on Netflix/Prime — content id when known, else null. */
+  app.get<{
+    Querystring: { provider?: string; title?: string; year?: string; tmdbId?: string };
+  }>('/api/tv/streaming/deep-link', async (request) => {
+    const { resolveStreamingDeepLink } = await import('./services/streamingDeepLinks.js');
+    const provider = String(request.query.provider || '').trim().toLowerCase();
+    const title = String(request.query.title || '').trim();
+    const yearRaw = Number(request.query.year);
+    const tmdbRaw = Number(request.query.tmdbId);
+    const result = await resolveStreamingDeepLink({
+      provider,
+      title,
+      year: Number.isFinite(yearRaw) && yearRaw > 0 ? yearRaw : null,
+      tmdbId: Number.isFinite(tmdbRaw) && tmdbRaw > 0 ? tmdbRaw : null,
+    });
+    return result;
+  });
+
   app.get<{ Params: { id: string } }>('/api/subtitles/:id', async (request, reply) => {
     const filePath = getSubtitleFilePath(Number(request.params.id));
     if (!filePath || !existsSync(filePath)) return reply.code(404).send({ error: 'Subtitle not found' });
@@ -1449,6 +1576,7 @@ async function main(): Promise<void> {
   const shutdown = async (signal: string) => {
     markServerExit(`signal-${signal}`, { exitCode: 0, signal });
     stopActiveDownloadsCache();
+    stopDownloadWishlistChecker();
     stopNightlyLibraryScan();
     stopEpisodeAdvisorScheduler();
     stopManagedTorlnkServe();
@@ -1497,6 +1625,7 @@ async function main(): Promise<void> {
   // Torlnk adds finished downloads straight into the library; external torrent apps
   // save into movie folders and are picked up by Scan Library / the nightly check.
   startActiveDownloadsCache();
+  startDownloadWishlistChecker();
   startNightlyLibraryScan(paths);
 
   logActivity('info', 'system', 'PicSee Media Manager started', {

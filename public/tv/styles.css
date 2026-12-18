@@ -132,8 +132,14 @@ button {
   background: #040410;
 }
 
+/* Warm starts stay on a plain dark stage — never a static wordmark under/before the mp4. */
 .splash.is-warm-start .opener-stage-frame {
-  background: #040410 url('/picsee_logo_wordmark.png') center / 44% auto no-repeat;
+  background: #040410;
+}
+
+/* Animated opener and static logo must never share the stage. */
+.splash.is-playing .opener-stage-frame {
+  background: #040410;
 }
 
 .opener-video-wrap {
@@ -355,6 +361,13 @@ body.firetv .topnav-right [data-tooltip].tooltip-align-right:focus::after {
   transform: translateY(0);
 }
 
+/* The clock reveals its own holiday/sports pills underneath; a tooltip would stack behind them. */
+.topnav-right #nav-menu-btn[data-tooltip]::before,
+.topnav-right #nav-menu-btn[data-tooltip]::after {
+  content: none;
+  display: none;
+}
+
 html.firetv .topnav-right [data-tooltip]::after,
 body.firetv .topnav-right [data-tooltip]::after {
   font-size: 0.62rem;
@@ -532,13 +545,11 @@ body.firetv .topnav-right [data-tooltip]::after {
 .home-hero-slide-host.is-out,
 .trailer-hero-slide-host.is-out {
   opacity: 0;
-  transform: translateX(-12px);
 }
 
 .home-hero-slide-host.is-in,
 .trailer-hero-slide-host.is-in {
   opacity: 1;
-  transform: translateX(0);
 }
 
 /* Plain mid-height chevrons — hidden until hover / d-pad focus */
@@ -602,12 +613,27 @@ body.firetv .topnav-right [data-tooltip]::after {
 .trailer-hero-dots {
   position: absolute;
   left: 50%;
-  bottom: 12px;
+  bottom: 8px;
   z-index: 12;
   display: flex;
+  align-items: center;
   gap: 5px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  outline: none;
   transform: translateX(-50%);
+  transition:
+    transform 120ms ease-out,
+    background-color 120ms ease-out,
+    box-shadow 120ms ease-out;
   pointer-events: auto;
+}
+
+.home-hero-dots:focus,
+.home-hero-dots:focus-visible {
+  background-color: rgba(0, 0, 0, 0.6);
+  box-shadow: 0 0 0 2px #ffffff;
+  transform: translateX(-50%) scale(1.45);
 }
 
 .home-hero-dot,
@@ -964,7 +990,7 @@ body.firetv .genre-option {
 .hero-library-count {
   position: absolute;
   top: 18px;
-  right: 58px; /* leave room for the mute button */
+  right: 16px;
   z-index: 3;
   max-width: min(48%, 420px);
   padding: 6px 12px;
@@ -985,38 +1011,27 @@ body.firetv .genre-option {
 html.firetv .hero-library-count,
 body.firetv .hero-library-count {
   top: 14px;
-  right: 52px;
+  right: 16px;
   font-size: 0.7rem;
   padding: 5px 10px;
 }
 
-.hero-mute {
-  position: absolute;
-  top: 16px;
-  right: 16px;
-  z-index: 3;
-  width: 32px;
-  height: 32px;
+/* Mute lives in the hero action row so it never fights the clock / holiday stack. */
+.hero-actions .hero-mute {
+  position: static;
+  width: 40px;
+  min-width: 40px;
+  height: 40px;
+  padding: 0;
   border-radius: 999px;
   display: inline-grid;
   place-items: center;
-  color: #fff;
-  background: rgba(20, 20, 20, 0.45);
-  border: 1px solid rgba(255, 255, 255, 0.32);
-  outline: none;
-  backdrop-filter: blur(8px);
-  transition: transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1), background 0.16s ease, box-shadow 0.16s ease;
+  flex: 0 0 auto;
 }
 
-.hero-mute svg {
-  width: 14px;
-  height: 14px;
-}
-
-.hero-mute:focus {
-  transform: scale(1.18);
-  background: rgba(255, 255, 255, 0.22);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5);
+.hero-actions .hero-mute svg {
+  width: 16px;
+  height: 16px;
 }
 
 .hero-mute[aria-pressed='true'] .icon-sound-off,
@@ -1307,11 +1322,55 @@ body.firetv .hero-library-count {
   overflow-x: auto;
   padding: 8px 4px 10px;
   scroll-snap-type: x mandatory;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
+  /* Desktop: thin bar on hover so mouse users can drag. Fire TV keeps them hidden. */
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.rail:hover,
+.rail:focus-within {
+  scrollbar-color: rgba(255, 255, 255, 0.35) transparent;
 }
 
 .rail::-webkit-scrollbar {
+  height: 8px;
+}
+
+.rail::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.rail::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 999px;
+}
+
+.rail:hover::-webkit-scrollbar-thumb,
+.rail:focus-within::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.35);
+}
+
+html.firetv .rail,
+body.firetv .rail {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  scroll-snap-type: none;
+}
+
+html.firetv .poster .poster-frame,
+body.firetv .poster .poster-frame,
+html.firetv .billboard .billboard-frame,
+body.firetv .billboard .billboard-frame,
+html.firetv .trailer-card,
+body.firetv .trailer-card {
+  transition:
+    transform 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+html.firetv .rail::-webkit-scrollbar,
+body.firetv .rail::-webkit-scrollbar {
   display: none;
   width: 0;
   height: 0;
@@ -1659,6 +1718,193 @@ body.firetv .hero-library-count {
   color: rgba(248, 250, 252, 0.88);
 }
 
+.poster-download-badge.is-ready {
+  background: rgba(6, 78, 59, 0.88);
+  border-color: rgba(52, 211, 153, 0.55);
+  color: #ecfdf5;
+}
+
+.poster-download-badge.is-watching {
+  background: rgba(30, 64, 175, 0.9);
+  border-color: rgba(96, 165, 250, 0.55);
+  color: #dbeafe;
+}
+
+.poster.is-wishlist-ready .poster-frame {
+  box-shadow: inset 0 0 0 2px rgba(52, 211, 153, 0.35);
+}
+
+.poster.is-wishlist-watching .poster-frame {
+  box-shadow: inset 0 0 0 2px rgba(96, 165, 250, 0.35);
+}
+
+.poster-streaming-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 3;
+  padding: 5px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  background: rgba(0, 0, 0, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.42);
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+}
+
+.poster.is-streaming .poster-frame {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+
+.poster.is-streaming:focus .poster-frame,
+.poster.is-streaming:focus-visible .poster-frame {
+  border-color: rgba(255, 255, 255, 0.92);
+  transform: scale(1.06);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.5);
+}
+
+.streaming-hub {
+  padding-top: 0;
+}
+
+.streaming-hub .category-hero-stage {
+  margin-bottom: 8px;
+}
+
+.streaming-overlay-bar h1 {
+  margin: 0;
+  font-size: clamp(1.6rem, 3vw, 2.2rem);
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.streaming-hub-sub-inline {
+  color: rgba(244, 244, 245, 0.78);
+  font-size: 0.92rem;
+  white-space: nowrap;
+}
+
+.streaming-hub-bar {
+  padding-top: var(--hero-title-top);
+  margin-bottom: 10px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.streaming-hub-bar h1 {
+  margin: 0;
+}
+
+.streaming-hub-sub {
+  flex: 1 1 100%;
+  margin: 0;
+  color: var(--muted, #a1a1aa);
+  font-size: 0.95rem;
+  line-height: 1.35;
+}
+
+.streaming-hub .streaming-service-pills {
+  position: relative;
+  z-index: 2;
+  margin-top: 6px;
+  padding-left: 4px;
+}
+
+.streaming-service-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin: 0 0 22px;
+  padding: 2px 0 4px;
+}
+
+.streaming-service-pills--home {
+  margin: 4px 0 8px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding-bottom: 8px;
+  scrollbar-width: none;
+}
+
+.streaming-service-pills--home::-webkit-scrollbar {
+  display: none;
+}
+
+.streaming-pill {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f4f4f5;
+  border-radius: 999px;
+  padding: 10px 16px;
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+  outline: none;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+}
+
+.streaming-pill.is-active {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.55);
+  box-shadow: inset 0 -2px 0 rgba(255, 255, 255, 0.85);
+}
+
+.streaming-pill:focus,
+.streaming-pill:focus-visible {
+  border-color: #ffffff;
+  transform: scale(1.04);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.35);
+}
+
+.streaming-pill.is-active:focus,
+.streaming-pill.is-active:focus-visible {
+  box-shadow:
+    inset 0 -2px 0 rgba(255, 255, 255, 0.85),
+    0 0 0 2px rgba(255, 255, 255, 0.35);
+}
+
+.streaming-hub .rail-streaming-top10 {
+  grid-auto-columns: minmax(180px, 12vw);
+  gap: 18px;
+}
+
+.streaming-hub .rail-streaming-top10 .poster {
+  width: 100%;
+  max-width: 220px;
+}
+
+.streaming-hub .poster-caption-title,
+.streaming-hub .poster-caption span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html.firetv .streaming-hub-bar,
+body.firetv .streaming-hub-bar {
+  padding-top: var(--hero-title-top);
+}
+
+html.firetv .streaming-pill,
+body.firetv .streaming-pill {
+  min-height: 40px;
+  padding: 8px 14px;
+  font-size: 0.82rem;
+}
+
+html.firetv .streaming-hub .rail-streaming-top10,
+body.firetv .streaming-hub .rail-streaming-top10 {
+  grid-auto-columns: minmax(168px, 11.5vw);
+}
+
 .poster.is-downloading.is-stopped .poster-download-bar-fill {
   background: rgba(244, 244, 245, 0.45);
   box-shadow: none;
@@ -1816,13 +2062,6 @@ body.firetv .hero-library-count {
   max-width: 1160px;
 }
 
-.detail-header-row {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-}
-
 .detail h1 {
   margin: 0 0 6px;
   font-family: var(--font-display);
@@ -1830,12 +2069,20 @@ body.firetv .hero-library-count {
   line-height: 1.08;
 }
 
+/* Keep Back on the left, clear of the clock / holidays stack on the right. */
 .detail-back-btn {
-  flex-shrink: 0;
-  margin-top: 4px;
-  padding: 5px 11px;
-  font-size: 0.72rem;
-  opacity: 0.85;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding: 8px 14px;
+  font-size: 0.82rem;
+  opacity: 0.95;
+}
+
+.detail-back-btn svg {
+  width: 16px;
+  height: 16px;
 }
 
 .detail-tagline {
@@ -2344,22 +2591,6 @@ html.firetv .detail-badge {
   max-width: 760px;
 }
 
-.category-hero-stage .hero-mute {
-  top: calc(var(--topnav-height) + 8px);
-  right: 48px;
-  z-index: 24;
-  background: #0e1014;
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  backdrop-filter: none;
-}
-
-.category-hero-stage .hero-mute:focus,
-.category-hero-stage .hero-mute:focus-visible {
-  background: #151821;
-  border-color: rgba(255, 255, 255, 0.42);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5);
-}
-
 .category-overlay-bar {
   position: absolute;
   top: 0;
@@ -2518,6 +2749,31 @@ body.firetv .hero-actions .btn-secondary {
   background: #0e1014;
   border-color: rgba(255, 255, 255, 0.28);
   color: #ffffff;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* Remote focus: programmatic .focus() doesn't always match :focus-visible in WebView,
+   so key off :focus and keep it transform/outline only (no layout, no blur). */
+html.firetv .hero-actions .btn,
+body.firetv .hero-actions .btn {
+  transition:
+    transform 120ms ease-out,
+    background-color 120ms ease-out,
+    outline-color 120ms ease-out;
+}
+
+html.firetv .hero-actions .btn:focus,
+body.firetv .hero-actions .btn:focus {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+  transform: scale(1.07);
+  box-shadow: none;
+}
+
+html.firetv .hero-actions .btn-secondary:focus,
+body.firetv .hero-actions .btn-secondary:focus {
+  background: #2a2d35;
 }
 
 .category-load-more {
@@ -3717,6 +3973,34 @@ html.firetv .profile-nav-chip {
   height: 18px;
 }
 
+.trailer-modal-action--wishlist {
+  min-width: 0;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.trailer-modal-action--wishlist.is-watching {
+  border-color: rgba(96, 165, 250, 0.45) !important;
+  color: #bfdbfe !important;
+}
+
+.trailer-modal-action--wishlist.is-ready {
+  border-color: rgba(52, 211, 153, 0.55) !important;
+  color: #a7f3d0 !important;
+  background: rgba(16, 185, 129, 0.14) !important;
+}
+
+.trailer-modal-action--wishlist.is-library,
+.trailer-modal-action--wishlist:disabled {
+  opacity: 0.72;
+}
+
 .trailer-modal-actions .btn:hover:not(:disabled),
 .trailer-modal-actions .btn:focus,
 .trailer-modal-actions .btn:focus-visible,
@@ -3845,6 +4129,13 @@ html.firetv .trailer-modal-action--icon {
 html.firetv .trailer-modal-action--icon svg {
   width: 16px;
   height: 16px;
+}
+
+html.firetv .trailer-modal-action--wishlist {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 12px;
+  font-size: 0.7rem;
 }
 
 /* Full Screen trailer mode (works cleanly inside Fire TV WebView & PC browser) */
@@ -4064,6 +4355,15 @@ html.firetv .trailer-shell.is-fullscreen .trailer-modal-close {
   text-overflow: ellipsis;
 }
 
+.trailer-card-cast {
+  margin-top: 2px;
+  color: rgba(244, 244, 245, 0.72);
+  font-size: 0.72rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .trailer-card:hover .trailer-card-frame,
 .trailer-card:focus .trailer-card-frame {
   transform: scale(1.03);
@@ -4265,6 +4565,21 @@ html.firetv .nav-download-arrow {
   transform: translateY(0);
 }
 
+/* The holidays list opens in the same spot; the pills would sit on top of it. */
+.nav-clock-wrap.is-popover-open .nav-under-clock,
+.nav-clock-wrap.is-popover-open .nav-under-clock > .is-enabled {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+/* On detail pages, keep the right-side stack quiet so Back stays easy to hit. */
+body:has(#detail-back) .nav-under-clock {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .holiday-toast.is-enabled,
 .sports-ticker-pill.is-enabled {
   position: relative;
@@ -4429,15 +4744,22 @@ html.firetv .sports-ticker-pill:focus {
   display: none !important;
 }
 
+.sports-ticker-modal-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex: 0 0 auto;
+}
+
 .sports-ticker-favorite-logo {
   display: block;
-  height: 34px;
-  width: 34px;
-  margin-left: 4px;
+  height: 64px;
+  width: 64px;
   object-fit: contain;
   background: transparent;
   padding: 0;
   border-radius: 0;
+  flex: 0 0 auto;
 }
 
 .sports-ticker-favorite-logo[hidden] {
@@ -4506,7 +4828,73 @@ html.firetv .sports-ticker-pill:focus {
 }
 
 .sports-ticker-team-icon-fallback {
-  display: none;
+  display: inline-block;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.sports-ticker-matchup {
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto;
+  gap: 10px 14px;
+}
+
+.sports-ticker-matchup.is-live {
+  border-color: color-mix(in srgb, var(--sports-accent, #e10600) 55%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sports-accent, #e10600) 25%, transparent);
+}
+
+.sports-ticker-matchup-teams {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sports-ticker-matchup-team {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+
+.sports-ticker-matchup-team .sports-ticker-team-icon,
+.sports-ticker-matchup-team .sports-ticker-team-icon-fallback {
+  width: 28px;
+  height: 28px;
+}
+
+.sports-ticker-matchup-name {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sports-ticker-matchup-score {
+  min-width: 1.6rem;
+  font-size: 0.95rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: rgba(248, 250, 252, 0.95);
+}
+
+.sports-ticker-matchup-team.is-winner .sports-ticker-matchup-name,
+.sports-ticker-matchup-team.is-winner .sports-ticker-matchup-score {
+  color: #fff;
+}
+
+.sports-ticker-matchup-meta {
+  min-width: 0;
+}
+
+.sports-ticker-matchup-meta .sports-ticker-row-meta {
+  margin-top: 0;
 }
 
 .sports-ticker-event-badge {
@@ -6417,5 +6805,29 @@ body.firetv .wx-badge .wx-ani * {
 html.firetv .wx-badge,
 body.firetv .wx-badge {
   box-shadow: 0 3px 8px rgba(0, 0, 0, 0.45);
+}
+
+.tv-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 72px;
+  transform: translateX(-50%) translateY(12px);
+  z-index: 12000;
+  max-width: min(720px, calc(100vw - 64px));
+  padding: 14px 22px;
+  border-radius: 10px;
+  background: rgba(12, 16, 24, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #f4f7fb;
+  font-size: 18px;
+  line-height: 1.35;
+  text-align: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+.tv-toast.is-visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
 }
 

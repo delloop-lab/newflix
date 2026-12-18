@@ -33,6 +33,8 @@ export type LatestTrailerItem = {
   logoUrl: string | null;
   /** Top billed cast (cached with the trailer list for instant More Info). */
   cast: TrailerCastMember[];
+  /** Top billed actor names for trailer cards / overlay. */
+  starring: string[];
   trailer: TrailerClip;
   clips: TrailerClip[];
 };
@@ -147,6 +149,20 @@ function rankYouTubeClips(results: TmdbVideo[] = [], max = 5): TrailerClip[] {
   return clips;
 }
 
+async function fetchTmdbStarring(kind: 'movie' | 'series', tmdbId: number, limit = 3): Promise<string[]> {
+  const endpoint = kind === 'series' ? `/tv/${tmdbId}/credits` : `/movie/${tmdbId}/credits`;
+  const data = await tmdbFetch<{
+    cast?: Array<{ name?: string; order?: number }>;
+  }>(endpoint);
+  const cast = Array.isArray(data?.cast) ? data!.cast : [];
+  return cast
+    .slice()
+    .sort((a, b) => (a.order ?? 999) - (b.order ?? 999))
+    .map((c) => String(c.name || '').trim())
+    .filter(Boolean)
+    .slice(0, limit);
+}
+
 async function fetchTmdbVideos(kind: 'movie' | 'series', tmdbId: number): Promise<TrailerClip[]> {
   const endpoint = kind === 'series' ? `/tv/${tmdbId}/videos` : `/movie/${tmdbId}/videos`;
   const data = await tmdbFetch<{ results?: TmdbVideo[] }>(endpoint, { language: 'en-US' });
@@ -176,6 +192,19 @@ async function fetchTmdbTopCast(
       name: String(c.name).trim(),
       character: String(c.character || '').trim(),
     }));
+}
+
+/** Trailers for a raw TMDB id (wishlist / streaming cards not in the local library). */
+export async function getTrailersForTmdbId(
+  mediaType: 'movie' | 'series',
+  tmdbId: number,
+): Promise<TrailerClip[]> {
+  if (!Number.isFinite(tmdbId) || tmdbId <= 0) return [];
+  try {
+    return await fetchTmdbVideos(mediaType, tmdbId);
+  } catch {
+    return [];
+  }
 }
 
 export async function getTrailersForMedia(
@@ -346,6 +375,7 @@ async function fetchLatestTrailersFromTmdb(limit: number, bucket: number): Promi
           const releaseDate = (mediaType === 'movie' ? entry.release_date : entry.first_air_date) ?? null;
           const yearMatch = releaseDate?.match(/^(\d{4})/);
           const year = yearMatch ? Number(yearMatch[1]) : null;
+          const starring = cast.map((c) => c.name).filter(Boolean);
 
           const item: LatestTrailerItem = {
             id: `tmdb-${mediaType}-${entry.id}`,
@@ -363,6 +393,7 @@ async function fetchLatestTrailersFromTmdb(limit: number, bucket: number): Promi
               : null,
             logoUrl,
             cast,
+            starring,
             trailer: primary,
             clips: clips.slice(0, 4),
           };
@@ -399,10 +430,30 @@ function attachLibraryIds(items: LatestTrailerItem[]): LatestTrailerItem[] {
         item.mediaType === 'series'
           ? (seriesStmt.get(item.tmdbId) as { id: number } | undefined)
           : (movieStmt.get(item.tmdbId) as { id: number } | undefined);
-      return { ...item, libraryId: row?.id ?? null };
+      return {
+        ...item,
+        libraryId: row?.id ?? null,
+        cast: Array.isArray(item.cast) ? item.cast : [],
+        logoUrl: item.logoUrl ?? null,
+        starring: Array.isArray(item.starring)
+          ? item.starring
+          : Array.isArray(item.cast)
+            ? item.cast.map((c) => c.name).filter(Boolean)
+            : [],
+      };
     });
   } catch {
-    return items.map((item) => ({ ...item, libraryId: item.libraryId ?? null }));
+    return items.map((item) => ({
+      ...item,
+      libraryId: item.libraryId ?? null,
+      cast: Array.isArray(item.cast) ? item.cast : [],
+      logoUrl: item.logoUrl ?? null,
+      starring: Array.isArray(item.starring)
+        ? item.starring
+        : Array.isArray(item.cast)
+          ? item.cast.map((c) => c.name).filter(Boolean)
+          : [],
+    }));
   }
 }
 

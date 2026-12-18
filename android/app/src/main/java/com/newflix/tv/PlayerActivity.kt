@@ -1137,14 +1137,15 @@ class PlayerActivity : FragmentActivity() {
         val positionSec = if (exo != null) (pendingSeekMs ?: exo.currentPosition).coerceAtLeast(0L) / 1000.0 else 0.0
         val candidate = activeSkipCandidate(positionSec)
         if (candidate == null) {
+            val hadSkipFocus = currentFocus === btnSkipSegment
             activeSkipKind = null
             skipFocusOffered = false
-            if (currentFocus === btnSkipSegment) {
-                btnPlayPause.requestFocus()
-            }
             btnSkipSegment.visibility = View.GONE
             seekBar.nextFocusUpId = View.NO_ID
             btnPlayPause.nextFocusUpId = R.id.seek_bar
+            // Never leave focus on a GONE skip button or a control inside a hidden HUD —
+            // that makes the Fire Stick remote feel completely dead.
+            if (hadSkipFocus) restorePlaybackFocus()
             return
         }
         val (kind, _) = candidate
@@ -1167,6 +1168,19 @@ class PlayerActivity : FragmentActivity() {
         }
     }
 
+    private fun restorePlaybackFocus() {
+        if (hud.visibility == View.VISIBLE) {
+            btnPlayPause.requestFocus()
+            return
+        }
+        // HUD hidden: keep focus on the skip button's parent root so DPAD still
+        // hits our dispatchKeyEvent Netflix-style handlers (not a GONE control).
+        val root = findViewById<View>(R.id.player_root)
+        root?.isFocusable = true
+        root?.isFocusableInTouchMode = true
+        root?.requestFocus()
+    }
+
     private fun skipActiveSegment() {
         val kind = activeSkipKind ?: return
         val seg = segmentForKind(kind) ?: return
@@ -1177,6 +1191,7 @@ class PlayerActivity : FragmentActivity() {
         val endSec = seg.endSec ?: if (durMs > 0L) (durMs / 1000.0) - 1.0 else return
         val targetMs = ((endSec + 0.25) * 1000.0).toLong().coerceAtLeast(0L)
         player?.seekTo(if (durMs > 0L) targetMs.coerceAtMost(durMs - 500L) else targetMs)
+        restorePlaybackFocus()
         updateTimelineUi()
         scheduleHudHide()
     }

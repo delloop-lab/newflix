@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>PicSee Admin</title>
     <link rel="icon" type="image/png" href="/picsee_p.png?v=20261213i" />
-    <link rel="stylesheet" href="/styles.css?v=20261217a" />
+    <link rel="stylesheet" href="/styles.css?v=20261218b" />
     <link rel="stylesheet" href="/glass-buttons.css?v=20261216v" />
   </head>
   <body>
@@ -31,7 +31,7 @@
         <a class="tv-preview-link" href="/tv/" target="_blank" rel="noreferrer">Open TV preview</a>
         <button id="sidebar-update-pill" class="sidebar-update-pill" type="button" hidden>Update available</button>
         <div class="sidebar-foot">
-          <div id="app-version" class="sidebar-version">v1.64.0</div>
+          <div id="app-version" class="sidebar-version">v1.74.0</div>
           <div id="env-label">Loading…</div>
         </div>
       </aside>
@@ -164,6 +164,24 @@
               <div class="empty">Click <strong>Check Now</strong> to scan your TV shows for new episodes available on torlnk.</div>
             </div>
             <div id="torlnk-watched-series" class="torlnk-watched-series" hidden></div>
+          </div>
+
+          <div class="card" id="torlnk-wishlist-card">
+            <div class="torlnk-head-row">
+              <div>
+                <h2>Waiting to Download</h2>
+                <p class="muted" id="torlnk-wishlist-sub">
+                  Titles added from TV trailers · PicSee watches for a proper WEB-DL / WEBRip / BluRay release
+                </p>
+              </div>
+              <div class="torlnk-head-actions">
+                <button id="torlnk-wishlist-check-btn" type="button" class="btn-secondary">Check Now</button>
+                <button id="torlnk-wishlist-refresh-btn" type="button" class="btn-secondary">Refresh</button>
+              </div>
+            </div>
+            <div id="torlnk-wishlist-list" class="list torlnk-wishlist-list">
+              <div class="empty">No titles waiting yet. Add one from a TV trailer with <strong>Add to Downloads</strong>.</div>
+            </div>
           </div>
 
           <div class="card">
@@ -538,14 +556,42 @@
                 <option value="motogp">MotoGP</option>
                 <option value="premier-league">Premier League</option>
                 <option value="ucl">UEFA Champions League</option>
+                <option value="la-liga">LaLiga</option>
+                <option value="liga-portugal">Liga Portugal</option>
                 <option value="nba">NBA</option>
                 <option value="nfl">NFL</option>
+                <option value="nhl">NHL</option>
+                <option value="mlb">MLB</option>
+                <option value="espn-custom">Other league (ESPN)</option>
                 <option value="ical">Custom iCal (.ics) Feed</option>
                 <option value="none">None</option>
               </select>
               <p id="sports-ticker-feed-hint" class="muted" style="margin: 8px 0 0;">
                 Formula 1 includes a built-in session calendar (NextRaceF1). Prefer your own schedule? Choose
                 Custom iCal and paste a public .ics URL below.
+              </p>
+            </div>
+            <div id="sports-ticker-espn-row" class="form-row" hidden>
+              <label for="sports-ticker-custom-league">ESPN league path</label>
+              <input
+                id="sports-ticker-custom-league"
+                type="text"
+                maxlength="64"
+                placeholder="e.g. basketball/wnba or soccer/ita.1"
+                autocomplete="off"
+              />
+              <label for="sports-ticker-custom-label" style="margin-top: 10px;">Display name</label>
+              <input
+                id="sports-ticker-custom-label"
+                type="text"
+                maxlength="40"
+                placeholder="e.g. WNBA or Serie A"
+                autocomplete="off"
+              />
+              <p class="muted" style="margin: 8px 0 0;">
+                Path format is <code>sport/league</code>. Examples: <code>basketball/wnba</code>,
+                <code>soccer/ita.1</code>, <code>soccer/ger.1</code>, <code>soccer/usa.1</code>,
+                <code>football/college-football</code>.
               </p>
             </div>
             <div id="sports-ticker-ical-row" class="form-row" hidden>
@@ -562,12 +608,12 @@
               </p>
             </div>
             <div class="form-row">
-              <label for="sports-ticker-favorite">Favorite Team / Driver <span class="muted">(optional)</span></label>
+              <label for="sports-ticker-favorite">Favorite Team / Driver <span class="muted">(optional, remembered per sport)</span></label>
               <input
                 id="sports-ticker-favorite"
                 type="text"
                 maxlength="64"
-                placeholder="e.g. Verstappen, Ferrari, Arsenal"
+                placeholder="e.g. Ferrari, Lakers, Benfica"
                 autocomplete="off"
               />
             </div>
@@ -658,6 +704,6 @@
         <div id="modal-body"></div>
       </div>
     </div>
-    <script src="/app.js?v=20261217a"></script>
+    <script src="/app.js?v=20261218b"></script>
   </body>
 </html>

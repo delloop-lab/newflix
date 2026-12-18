@@ -13,7 +13,7 @@
       media="print"
       onload="this.media='all'"
     />
-    <link rel="stylesheet" href="/tv/styles.css?v=20261217i" />
+    <link rel="stylesheet" href="/tv/styles.css?v=20261218v" />
     <link rel="stylesheet" href="/tv/screensaver.css?v=20261214r" />
     <link rel="stylesheet" href="/glass-buttons.css?v=20261216v" />
     <link rel="stylesheet" href="/tv/vendor/leaflet/leaflet.css" />
@@ -48,6 +48,7 @@
           <button class="menu-item" data-nav="movies" tabindex="0">Movies</button>
           <button class="menu-item" data-nav="series" tabindex="0">Shows</button>
           <button class="menu-item" data-nav="trailers" tabindex="0">Trailers</button>
+          <button class="menu-item" data-nav="streaming" tabindex="0">Streaming</button>
           <button class="menu-item" data-nav="weather" tabindex="0">Live Weather</button>
         </nav>
         <div class="topnav-right">
@@ -366,6 +367,7 @@
             <button id="trailer-play-toggle" class="btn btn-primary glass-btn glass-btn--primary glass-btn--sm trailer-modal-action--primary" type="button" tabindex="0" aria-label="Pause">Pause</button>
             <button id="trailer-next" class="btn btn-secondary glass-btn glass-btn--sm trailer-modal-action--icon" type="button" tabindex="0" aria-label="Next Trailer" title="Next Trailer" hidden></button>
             <button id="trailer-mute-toggle" class="btn btn-secondary glass-btn glass-btn--sm trailer-modal-action--icon" type="button" tabindex="0" aria-label="Mute" title="Mute"></button>
+            <button id="trailer-wishlist-btn" class="btn btn-secondary glass-btn glass-btn--sm trailer-modal-action--wishlist" type="button" tabindex="0" aria-label="Add to download wishlist" title="Add to download wishlist" hidden>Add to Downloads</button>
             <button id="trailer-fullscreen-toggle" class="btn btn-secondary glass-btn glass-btn--sm trailer-modal-action--icon" type="button" tabindex="0" aria-label="Full Screen" title="Full Screen"></button>
           </div>
         </div>
@@ -392,16 +394,18 @@
               hidden
             />
             <h2 id="sports-ticker-modal-title">Sports</h2>
+          </div>
+          <div class="sports-ticker-modal-head-actions">
             <img
               id="sports-ticker-favorite-logo"
               class="sports-ticker-favorite-logo"
               alt=""
               hidden
             />
+            <button id="sports-ticker-modal-close" class="category-overlay-control" type="button" tabindex="0">
+              Close
+            </button>
           </div>
-          <button id="sports-ticker-modal-close" class="category-overlay-control" type="button" tabindex="0">
-            Close
-          </button>
         </div>
         <div id="sports-ticker-modal-body" class="sports-ticker-modal-body">Loading…</div>
       </div>
@@ -479,6 +483,6 @@
     <script src="/tv/weather-regions.js?v=20261214s"></script>
     <script src="/tv/weather.js?v=20261217a"></script>
     <script src="/tv/screensaver.js?v=20261217a"></script>
-    <script src="/tv/app.js?v=20261217i"></script>
+    <script src="/tv/app.js?v=20261218w"></script>
   </body>
 </html>

@@ -3,6 +3,7 @@ package com.newflix.tv
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -177,7 +178,9 @@ class MainActivity : FragmentActivity() {
     private fun loadTvUi() {
         val coldStart = !startupOpenerRequested
         startupOpenerRequested = true
-        loadingLogo.visibility = if (coldStart) View.GONE else View.VISIBLE
+        // Never show the static wordmark loader — cold start uses the animated
+        // WebView opener, and overlapping the two looks like a double logo.
+        loadingLogo.visibility = View.GONE
         loading.visibility = View.VISIBLE
         errorView.visibility = View.GONE
         val opener = if (coldStart) "&opener=1" else ""
@@ -316,6 +319,177 @@ class MainActivity : FragmentActivity() {
             runOnUiThread {
                 startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
             }
+        }
+
+        /**
+         * Open a streaming app on the Fire Stick (Netflix, Prime, etc.).
+         * [providerOrPackage] may be a provider key (`prime`) or a package name.
+         * Never falls through to bare https VIEW — that opens Silk instead of Netflix/Prime.
+         */
+        @JavascriptInterface
+        fun launchStreamingApp(providerOrPackage: String, deepLinkUrl: String) {
+            runOnUiThread {
+                val key = providerOrPackage.trim()
+                if (key.isEmpty()) return@runOnUiThread
+                val packages = streamingPackagesFor(key)
+                if (packages.isEmpty()) {
+                    Toast
+                        .makeText(
+                            this@MainActivity,
+                            "That streaming app is not supported",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    return@runOnUiThread
+                }
+
+                val link = deepLinkUrl.trim()
+                if (link.isNotEmpty() && tryOpenStreamingDeepLink(key, packages, link)) {
+                    return@runOnUiThread
+                }
+
+                if (launchStreamingPackages(packages)) return@runOnUiThread
+
+                Toast
+                    .makeText(
+                        this@MainActivity,
+                        "That streaming app is not installed",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+            }
+        }
+
+        private fun tryOpenStreamingDeepLink(
+            providerOrPackage: String,
+            packages: List<String>,
+            link: String,
+        ): Boolean {
+            val key = providerOrPackage.trim().lowercase()
+            val provider =
+                when {
+                    key == "netflix" || packages.any { it.contains("netflix") } -> "netflix"
+                    key == "prime" ||
+                        key == "primevideo" ||
+                        key == "amazon" ||
+                        packages.any { it.contains("avod") || it.contains("amazonvideo") } -> "prime"
+                    else -> key
+                }
+
+            // Netflix: force ninja MainActivity so Fire OS never offers Silk for https://
+            if (provider == "netflix") {
+                for (pkg in packages) {
+                    try {
+                        val intent =
+                            Intent(Intent.ACTION_VIEW, Uri.parse(link)).apply {
+                                setClassName(pkg, "com.netflix.ninja.MainActivity")
+                                putExtra("source", "30")
+                                addFlags(
+                                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK,
+                                )
+                            }
+                        startActivity(intent)
+                        return true
+                    } catch (_: Exception) {
+                        // Try next package / generic package-scoped VIEW.
+                    }
+                }
+            }
+
+            // Prime: prefer aiv:// / amzn:// with the Prime package — never unrestricted https.
+            for (pkg in packages) {
+                try {
+                    val intent =
+                        Intent(Intent.ACTION_VIEW, Uri.parse(link)).apply {
+                            setPackage(pkg)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    // Confirm something in this package can handle it before starting.
+                    if (intent.resolveActivity(packageManager) == null) continue
+                    startActivity(intent)
+                    return true
+                } catch (_: Exception) {
+                    // Try next.
+                }
+            }
+
+            // Intent URI form: intent://...#Intent;package=...;end
+            if (link.startsWith("intent:", ignoreCase = true)) {
+                try {
+                    val intent =
+                        Intent.parseUri(link, Intent.URI_INTENT_SCHEME).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    if (intent.resolveActivity(packageManager) != null) {
+                        startActivity(intent)
+                        return true
+                    }
+                } catch (_: Exception) {
+                    // Fall through.
+                }
+            }
+
+            // Never start bare https/http without a package — that is what opens Silk.
+            return false
+        }
+
+        private fun launchStreamingPackages(packages: List<String>): Boolean {
+            for (pkg in packages) {
+                val launchIntent = packageManager.getLaunchIntentForPackage(pkg) ?: continue
+                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                try {
+                    startActivity(launchIntent)
+                    return true
+                } catch (_: Exception) {
+                    // Try next package.
+                }
+            }
+            // Netflix Fire TV often needs an explicit component when getLaunchIntent is null.
+            for (pkg in packages) {
+                if (!pkg.contains("netflix")) continue
+                try {
+                    val intent =
+                        Intent(Intent.ACTION_MAIN).apply {
+                            setClassName(pkg, "com.netflix.ninja.MainActivity")
+                            addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    startActivity(intent)
+                    return true
+                } catch (_: Exception) {
+                    try {
+                        val intent =
+                            Intent(Intent.ACTION_MAIN).apply {
+                                setClassName(pkg, "com.netflix.ninja.MainActivity")
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                        startActivity(intent)
+                        return true
+                    } catch (_: Exception) {
+                        // Continue.
+                    }
+                }
+            }
+            return false
+        }
+
+        private fun streamingPackagesFor(providerOrPackage: String): List<String> {
+            val key = providerOrPackage.trim().lowercase()
+            val byProvider =
+                when (key) {
+                    "netflix" -> listOf("com.netflix.ninja", "com.netflix.mediaclient")
+                    "prime", "primevideo", "amazon" ->
+                        listOf(
+                            "com.amazon.avod.thirdpartyclient",
+                            "com.amazon.amazonvideo.livingroom",
+                            "com.amazon.avod",
+                        )
+                    "disney", "disneyplus" -> listOf("com.disney.disneyplus")
+                    "apple", "appletv" -> listOf("com.apple.atve.amazon.appletv")
+                    "max", "hbomax" -> listOf("com.wbd.stream", "com.hbo.hbonow")
+                    else -> emptyList()
+                }
+            if (byProvider.isNotEmpty()) return byProvider
+            // Already a package name from the web client.
+            return if (key.contains('.')) listOf(providerOrPackage.trim()) else emptyList()
         }
 
         @JavascriptInterface

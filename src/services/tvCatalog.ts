@@ -2,6 +2,10 @@ import path from 'node:path';
 import type { AppPaths } from '../config/loadPaths.js';
 import { getDb } from '../db/database.js';
 import { getCachedActiveDownloads } from './activeDownloads.js';
+import {
+  getReadyWishlistHomeCards,
+  getWatchingWishlistHomeCards,
+} from './downloadWishlist.js';
 import { getDefaultProfileId } from './profiles.js';
 import {
   getCachedStreamProbe,
@@ -504,158 +508,6 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
       .all(pid) as MovieRow[]
   ).map((m) => mapMovie(m, paths));
 
-  // Top Rated Movies rail (for libraries with >= 12 movies, surfaces classics cleanly without NEW noise)
-  const topRatedMovies =
-    totalMovieCount >= 12
-      ? (
-          db
-            .prepare(
-              `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
-                      m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds, m.import_source,
-                      COALESCE(w.watched, 0) AS watched,
-                      COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds
-               FROM movies m
-               LEFT JOIN profile_watch_state w
-                 ON w.profile_id = ? AND w.media_type = 'movie' AND w.media_id = m.id
-               WHERE m.rating IS NOT NULL AND m.rating >= 6.8
-               ORDER BY m.rating DESC, m.year DESC
-               LIMIT 16`,
-            )
-            .all(pid) as MovieRow[]
-        ).map((m) => mapMovie(m, paths))
-      : [];
-
-  // Mood rail: "Under 100 Minutes" (unwatched quick weeknight watches)
-  const shortUnwatched = (
-    db
-      .prepare(
-        `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
-                m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds, m.import_source,
-                COALESCE(w.watched, 0) AS watched,
-                COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds
-         FROM movies m
-         LEFT JOIN profile_watch_state w
-           ON w.profile_id = ? AND w.media_type = 'movie' AND w.media_id = m.id
-         WHERE COALESCE(w.watched, 0) = 0
-           AND m.runtime_minutes IS NOT NULL
-           AND m.runtime_minutes > 40
-           AND m.runtime_minutes <= 100
-         ORDER BY COALESCE(m.rating, 0) DESC, datetime(m.date_added) DESC
-         LIMIT 15`,
-      )
-      .all(pid) as MovieRow[]
-  ).map((m) => mapMovie(m, paths));
-  const under100Minutes = shortUnwatched.length >= 4 ? shortUnwatched : [];
-
-  // Mood rail: "From the Vault" (older acclaimed unwatched gems, rotated daily for 1,000-movie catalogs)
-  const vaultCutoffYear = new Date().getFullYear() - 8;
-  const vaultCandidates =
-    totalMovieCount >= 20
-      ? (
-          db
-            .prepare(
-              `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
-                      m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds, m.import_source,
-                      COALESCE(w.watched, 0) AS watched,
-                      COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds
-               FROM movies m
-               LEFT JOIN profile_watch_state w
-                 ON w.profile_id = ? AND w.media_type = 'movie' AND w.media_id = m.id
-               WHERE COALESCE(w.watched, 0) = 0
-                 AND m.year IS NOT NULL
-                 AND m.year <= ?
-               ORDER BY COALESCE(m.rating, 0) DESC, m.year ASC
-               LIMIT 45`,
-            )
-            .all(pid, vaultCutoffYear) as MovieRow[]
-        ).map((m) => mapMovie(m, paths))
-      : [];
-  const daySeed = Math.floor(
-    Date.UTC(new Date().getFullYear(), new Date().getMonth(), new Date().getDate()) / 86_400_000,
-  );
-  const fromTheVault =
-    vaultCandidates.length >= 4
-      ? (() => {
-          const start = (daySeed * 7) % vaultCandidates.length;
-          const rotated = [
-            ...vaultCandidates.slice(start),
-            ...vaultCandidates.slice(0, start),
-          ];
-          return rotated.slice(0, 15);
-        })()
-      : [];
-
-  // Dynamic Genre Spotlight rails for large libraries (>= 40 movies): daily-rotated pair of top genres
-  const genreSpotlightRows: Array<{ id: string; title: string; items: ReturnType<typeof mapMovie>[] }> = [];
-  if (totalMovieCount >= 40) {
-    const genreCounts = new Map<string, number>();
-    const rawGenres = db
-      .prepare(`SELECT genres FROM movies WHERE genres IS NOT NULL AND genres != ''`)
-      .all() as Array<{ genres: string }>;
-    for (const row of rawGenres) {
-      for (const g of row.genres.split(',')) {
-        const clean = g.trim();
-        if (clean) genreCounts.set(clean, (genreCounts.get(clean) ?? 0) + 1);
-      }
-    }
-    const topGenres = [...genreCounts.entries()]
-      .filter(([, count]) => count >= 8)
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 8)
-      .map(([name]) => name);
-
-    if (topGenres.length) {
-      const chosen: string[] = [];
-      for (let i = 0; i < Math.min(2, topGenres.length); i += 1) {
-        chosen.push(topGenres[(daySeed * 2 + i) % topGenres.length]);
-      }
-      for (const genreName of chosen) {
-        const genreItems = (
-          db
-            .prepare(
-              `SELECT m.id, m.title, m.year, m.overview, m.genres, m.runtime_minutes, m.rating,
-                      m.poster_path, m.backdrop_path, m.date_added, m.file_path, m.duration_seconds, m.import_source,
-                      COALESCE(w.watched, 0) AS watched,
-                      COALESCE(w.resume_position_seconds, 0) AS resume_position_seconds
-               FROM movies m
-               LEFT JOIN profile_watch_state w
-                 ON w.profile_id = ? AND w.media_type = 'movie' AND w.media_id = m.id
-               WHERE m.genres LIKE ?
-               ORDER BY COALESCE(m.rating, 0) DESC, datetime(m.date_added) DESC
-               LIMIT 15`,
-            )
-            .all(pid, `%${genreName}%`) as MovieRow[]
-        ).map((m) => mapMovie(m, paths));
-        if (genreItems.length) {
-          genreSpotlightRows.push({
-            id: `genre-${genreName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
-            title: `${genreName} Movies`,
-            items: genreItems,
-          });
-        }
-      }
-    }
-  }
-
-  // Newest episode first so just-finished downloads land at the front of this row.
-  const series = (
-    db
-      .prepare(
-        `SELECT s.id, s.title, s.year, s.overview, s.genres, s.poster_path, s.backdrop_path,
-                COALESCE(
-                  (SELECT e.date_added FROM episodes e
-                   WHERE e.series_id = s.id
-                   ORDER BY datetime(e.date_added) DESC LIMIT 1),
-                  s.date_added
-                ) AS date_added,
-                s.watched
-         FROM series s
-         ORDER BY datetime(date_added) DESC, s.sort_title COLLATE NOCASE ASC
-         LIMIT 16`,
-      )
-      .all() as SeriesRow[]
-  ).map(mapSeries);
-
   // Featured Hero: always the most recently downloaded movie from this calendar year.
   // Prefer a backdrop; fall back to any year if nothing from this year is in the library yet.
   const currentYear = new Date().getFullYear();
@@ -711,8 +563,13 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
     null;
 
   // Cache-only: never walk download NAS folders on the Fire TV home request path.
-  const downloading = paths ? getCachedActiveDownloads() : [];
+  const activeDownloads = paths ? getCachedActiveDownloads() : [];
+  const readyWishlist = getReadyWishlistHomeCards();
+  const downloading = [...readyWishlist, ...activeDownloads];
   const watchlist = getWatchlistItems(pid, paths);
+  // Download-for-me titles still waiting for a proper release sit on My List (not Downloading).
+  const watchingWishlist = getWatchingWishlistHomeCards();
+  const myListItems = [...watchingWishlist, ...watchlist];
 
   // Mark hero carousel membership for My List toggles on Home.
   const watchlistKeys = new Set(watchlist.map((item) => `${item.type}:${item.id}`));
@@ -750,17 +607,11 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
       {
         id: 'watchlist',
         title: 'My List',
-        items: watchlist,
+        items: myListItems,
       },
-      { id: 'vault', title: 'From the Vault', items: fromTheVault },
-      { id: 'under-100', title: 'Under 100 Minutes', items: under100Minutes },
-      { id: 'top-rated', title: 'Top Rated', items: topRatedMovies },
-      { id: 'movies', title: totalMovieCount >= 40 ? 'Recently Added Movies' : 'Movies', items: movies },
-      { id: 'series', title: 'Television Series', items: series },
-      ...genreSpotlightRows,
       {
         id: 'downloading',
-        title: 'Downloading',
+        title: readyWishlist.length && !activeDownloads.length ? 'Ready to Download' : 'Downloading',
         items: downloading,
         emphasis: true,
       },

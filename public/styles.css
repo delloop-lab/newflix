@@ -1346,6 +1346,87 @@ select:focus {
   font-size: 0.82rem;
 }
 
+.torlnk-wishlist-list .torlnk-wishlist-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  grid-template-columns: none;
+}
+
+.torlnk-wishlist-poster {
+  width: 40px;
+  height: 60px;
+  object-fit: cover;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  flex: 0 0 auto;
+}
+
+.torlnk-wishlist-poster.is-empty {
+  display: grid;
+  place-items: center;
+  font-size: 0.75rem;
+  color: var(--muted, #a1a1aa);
+}
+
+.torlnk-wishlist-copy {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.torlnk-wishlist-copy strong {
+  display: block;
+  margin-bottom: 2px;
+}
+
+.torlnk-wishlist-meta {
+  color: var(--muted, #a1a1aa);
+  font-size: 0.82rem;
+}
+
+.torlnk-wishlist-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  border: 1px solid transparent;
+}
+
+.torlnk-wishlist-status.is-finding {
+  color: #bfdbfe;
+  background: rgba(37, 99, 235, 0.16);
+  border-color: rgba(96, 165, 250, 0.35);
+}
+
+.torlnk-wishlist-status.is-ready {
+  color: #a7f3d0;
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.4);
+}
+
+.torlnk-wishlist-status.is-queued {
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(251, 191, 36, 0.35);
+}
+
+.torlnk-wishlist-status.is-library {
+  color: #d4d4d8;
+  background: rgba(113, 113, 122, 0.18);
+  border-color: rgba(161, 161, 170, 0.35);
+}
+
+.torlnk-wishlist-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
 /* torlnk Headless Search & Selection Table */
 .torlnk-head-row {
   display: flex;

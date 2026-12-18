@@ -5,8 +5,13 @@ export const SPORTS_TICKER_SPORTS = [
   'motogp',
   'premier-league',
   'ucl',
+  'la-liga',
+  'liga-portugal',
   'nba',
   'nfl',
+  'nhl',
+  'mlb',
+  'espn-custom',
   'ical',
   'none',
 ] as const;
@@ -16,9 +21,39 @@ export type SportsTickerSport = (typeof SPORTS_TICKER_SPORTS)[number];
 export type SportsTickerSettings = {
   enabled: boolean;
   sport: SportsTickerSport;
+  /** Favorite for the active sport (mirrors `favorites[sport]`). */
   favorite: string;
+  /** Favorites remembered per sport so switching feeds never loses them. */
+  favorites: Partial<Record<SportsTickerSport, string>>;
   spoilerProtection: boolean;
   icalUrl: string;
+  /** ESPN league path for "Other league", e.g. `basketball/wnba` or `soccer/ita.1`. */
+  customLeague: string;
+  customLabel: string;
+};
+
+export type SportsTickerTeam = {
+  name: string;
+  short?: string | null;
+  logoUrl?: string | null;
+  score?: string | null;
+  record?: string | null;
+  winner?: boolean;
+};
+
+export type SportsTickerDisplay = {
+  /** race = sessions per weekend (F1), matchup = team vs team, schedule = plain event list. */
+  layout: 'race' | 'matchup' | 'schedule';
+  accent: string;
+  upcomingTitle: string;
+  recentTitle: string;
+};
+
+export type SportsTickerStandingGroup = {
+  id: string;
+  label: string;
+  title: string;
+  rows: SportsTickerStanding[];
 };
 
 export type SportsTickerSession = {
@@ -38,6 +73,11 @@ export type SportsTickerEvent = {
   live?: boolean;
   iconUrl?: string | null;
   sessions?: SportsTickerSession[];
+  /** Compact title for the pill, e.g. `NYK @ WAS`. */
+  shortTitle?: string | null;
+  home?: SportsTickerTeam | null;
+  away?: SportsTickerTeam | null;
+  broadcast?: string | null;
 };
 
 export type SportsTickerStanding = {
@@ -46,13 +86,22 @@ export type SportsTickerStanding = {
   name: string;
   detail?: string | null;
   points?: string | null;
+  /** Right-hand value when it is not points, e.g. a `12-5` win/loss record. */
+  sideText?: string | null;
   highlighted?: boolean;
   iconUrl?: string | null;
 };
 
+export type SportsTickerOption = {
+  id: SportsTickerSport;
+  label: string;
+  hint: string;
+  favoriteHint: string;
+};
+
 export type SportsTickerPayload = {
   settings: SportsTickerSettings;
-  available: Array<{ id: SportsTickerSport; label: string }>;
+  available: SportsTickerOption[];
   visible: boolean;
   pill: {
     label: string;
@@ -74,6 +123,8 @@ export type SportsTickerPayload = {
     driverStandings?: SportsTickerStanding[];
     constructorStandings?: SportsTickerStanding[];
     championshipSeason?: number | null;
+    display: SportsTickerDisplay;
+    standingGroups: SportsTickerStandingGroup[];
     note?: string | null;
   } | null;
 };
@@ -91,24 +142,222 @@ const CACHE_TTL_MS = 20 * 60 * 1000;
 const LIVE_CACHE_TTL_MS = 2 * 60 * 1000;
 const SPOILER_WINDOW_MS = 48 * 60 * 60 * 1000;
 
-const SPORT_LABELS: Record<SportsTickerSport, string> = {
-  f1: 'Formula 1',
-  motogp: 'MotoGP',
-  'premier-league': 'Premier League',
-  ucl: 'UEFA Champions League',
-  nba: 'NBA',
-  nfl: 'NFL',
-  ical: 'Custom Calendar',
-  none: 'None',
+const ESPN_BASE = 'https://site.api.espn.com';
+/** The old free key `3` is permanently disabled; `123` is TheSportsDB's public test key. */
+const SPORTSDB_BASE = 'https://www.thesportsdb.com/api/v1/json/123';
+
+type SportProfile = {
+  label: string;
+  short: string;
+  source: 'f1' | 'espn' | 'sportsdb' | 'ical' | 'none';
+  espnPath?: string;
+  sportsDbLeague?: string;
+  accent: string;
+  favoriteHint: string;
+  hint: string;
+  layout: SportsTickerDisplay['layout'];
+  upcomingTitle: string;
+  recentTitle: string;
+  /** Days of scoreboard fetched either side of today (ESPN has no date-range query). */
+  lookBackDays?: number;
+  lookAheadDays?: number;
 };
 
-const SPORTSDB_LEAGUES: Partial<Record<SportsTickerSport, string>> = {
-  motogp: '4407',
-  'premier-league': '4328',
-  ucl: '4480',
-  nba: '4387',
-  nfl: '4391',
+const ESPN_HINT =
+  'Live fixtures, scores, team badges and standings from ESPN. Prefer your own schedule? Choose Custom iCal.';
+
+/**
+ * One entry per sport. Adding a sport = adding an entry here (and to SPORTS_TICKER_SPORTS);
+ * the TV modal renders any profile from the `display` + `standingGroups` it receives.
+ */
+const SPORT_PROFILES: Record<SportsTickerSport, SportProfile> = {
+  f1: {
+    label: 'Formula 1',
+    short: 'F1',
+    source: 'f1',
+    accent: '#e10600',
+    favoriteHint: 'e.g. Ferrari, Verstappen',
+    hint: 'Formula 1 includes a built-in session calendar (NextRaceF1) for FP / quali / sprint / race times. Prefer your own schedule? Choose Custom iCal and paste a public .ics URL.',
+    layout: 'race',
+    upcomingTitle: 'Next sessions',
+    recentTitle: 'Recent results',
+  },
+  motogp: {
+    label: 'MotoGP',
+    short: 'MotoGP',
+    source: 'sportsdb',
+    sportsDbLeague: '4407',
+    accent: '#ff6a00',
+    favoriteHint: 'e.g. Ducati, Bagnaia',
+    hint: 'MotoGP uses TheSportsDB for race weekends and results. For a custom calendar instead, choose Custom iCal.',
+    layout: 'schedule',
+    upcomingTitle: 'Next races',
+    recentTitle: 'Recent results',
+  },
+  'premier-league': {
+    label: 'Premier League',
+    short: 'EPL',
+    source: 'espn',
+    espnPath: 'soccer/eng.1',
+    accent: '#7b2cbf',
+    favoriteHint: 'e.g. Arsenal, Liverpool',
+    hint: ESPN_HINT,
+    layout: 'matchup',
+    upcomingTitle: 'Upcoming fixtures',
+    recentTitle: 'Recent results',
+    lookBackDays: 4,
+    lookAheadDays: 10,
+  },
+  ucl: {
+    label: 'UEFA Champions League',
+    short: 'UCL',
+    source: 'espn',
+    espnPath: 'soccer/uefa.champions',
+    accent: '#1e3a8a',
+    favoriteHint: 'e.g. Real Madrid, Benfica',
+    hint: ESPN_HINT,
+    layout: 'matchup',
+    upcomingTitle: 'Upcoming fixtures',
+    recentTitle: 'Recent results',
+    lookBackDays: 7,
+    lookAheadDays: 14,
+  },
+  'la-liga': {
+    label: 'LaLiga',
+    short: 'LaLiga',
+    source: 'espn',
+    espnPath: 'soccer/esp.1',
+    accent: '#ff4b44',
+    favoriteHint: 'e.g. Barcelona, Real Madrid',
+    hint: ESPN_HINT,
+    layout: 'matchup',
+    upcomingTitle: 'Upcoming fixtures',
+    recentTitle: 'Recent results',
+    lookBackDays: 4,
+    lookAheadDays: 10,
+  },
+  'liga-portugal': {
+    label: 'Liga Portugal',
+    short: 'Liga PT',
+    source: 'espn',
+    espnPath: 'soccer/por.1',
+    accent: '#00a651',
+    favoriteHint: 'e.g. Benfica, Porto, Sporting',
+    hint: ESPN_HINT,
+    layout: 'matchup',
+    upcomingTitle: 'Upcoming fixtures',
+    recentTitle: 'Recent results',
+    lookBackDays: 4,
+    lookAheadDays: 10,
+  },
+  nba: {
+    label: 'NBA',
+    short: 'NBA',
+    source: 'espn',
+    espnPath: 'basketball/nba',
+    accent: '#1d428a',
+    favoriteHint: 'e.g. Lakers, Celtics',
+    hint: ESPN_HINT,
+    layout: 'matchup',
+    upcomingTitle: 'Upcoming games',
+    recentTitle: 'Recent scores',
+    lookBackDays: 2,
+    lookAheadDays: 4,
+  },
+  nfl: {
+    label: 'NFL',
+    short: 'NFL',
+    source: 'espn',
+    espnPath: 'football/nfl',
+    accent: '#013369',
+    favoriteHint: 'e.g. Chiefs, Eagles',
+    hint: ESPN_HINT,
+    layout: 'matchup',
+    upcomingTitle: 'Upcoming games',
+    recentTitle: 'Recent scores',
+    lookBackDays: 4,
+    lookAheadDays: 7,
+  },
+  nhl: {
+    label: 'NHL',
+    short: 'NHL',
+    source: 'espn',
+    espnPath: 'hockey/nhl',
+    accent: '#0b5cad',
+    favoriteHint: 'e.g. Maple Leafs, Bruins',
+    hint: ESPN_HINT,
+    layout: 'matchup',
+    upcomingTitle: 'Upcoming games',
+    recentTitle: 'Recent scores',
+    lookBackDays: 2,
+    lookAheadDays: 4,
+  },
+  mlb: {
+    label: 'MLB',
+    short: 'MLB',
+    source: 'espn',
+    espnPath: 'baseball/mlb',
+    accent: '#bf0d3e',
+    favoriteHint: 'e.g. Yankees, Dodgers',
+    hint: ESPN_HINT,
+    layout: 'matchup',
+    upcomingTitle: 'Upcoming games',
+    recentTitle: 'Recent scores',
+    lookBackDays: 2,
+    lookAheadDays: 4,
+  },
+  'espn-custom': {
+    label: 'Other league (ESPN)',
+    short: 'Sports',
+    source: 'espn',
+    accent: '#2563eb',
+    favoriteHint: 'Any team in that league',
+    hint: 'Any league ESPN covers. Enter its path, e.g. basketball/wnba, soccer/ita.1 (Serie A), soccer/ger.1 (Bundesliga), soccer/usa.1 (MLS), football/college-football.',
+    layout: 'matchup',
+    upcomingTitle: 'Upcoming',
+    recentTitle: 'Recent results',
+    lookBackDays: 3,
+    lookAheadDays: 7,
+  },
+  ical: {
+    label: 'Custom iCal (.ics) Feed',
+    short: 'Cal',
+    source: 'ical',
+    accent: '#64748b',
+    favoriteHint: 'Any word in the event titles',
+    hint: 'Paste any public .ics calendar URL below — team schedules, race calendars, or your own export. PicSee will show upcoming events from that feed.',
+    layout: 'schedule',
+    upcomingTitle: 'Upcoming',
+    recentTitle: 'Recent',
+  },
+  none: {
+    label: 'None',
+    short: 'Sports',
+    source: 'none',
+    accent: '#64748b',
+    favoriteHint: '',
+    hint: 'Sports pill stays hidden on Home.',
+    layout: 'schedule',
+    upcomingTitle: 'Upcoming',
+    recentTitle: 'Recent',
+  },
 };
+
+function sportProfile(settings: Pick<SportsTickerSettings, 'sport' | 'customLabel' | 'customLeague'>): SportProfile {
+  const base = SPORT_PROFILES[settings.sport] || SPORT_PROFILES.none;
+  if (settings.sport !== 'espn-custom') return base;
+  const label = settings.customLabel.trim() || settings.customLeague.trim() || base.label;
+  return { ...base, label, short: label.length <= 10 ? label : base.short, espnPath: settings.customLeague.trim() };
+}
+
+function displayFor(profile: SportProfile): SportsTickerDisplay {
+  return {
+    layout: profile.layout,
+    accent: profile.accent,
+    upcomingTitle: profile.upcomingTitle,
+    recentTitle: profile.recentTitle,
+  };
+}
 
 /** Local constructor marks with white badge fills stripped (transparent PNGs). */
 const F1_TEAM_LOGO_BY_ID: Record<string, string> = {
@@ -149,14 +398,12 @@ function f1TeamLogoUrl(constructorId?: string | null, constructorName?: string |
     else if (name.includes('haas')) slug = 'haas';
   }
   if (!slug) return null;
-  // Ferrari uses a crisp SVG shield; other constructors stay on transparent PNGs.
-  if (slug === 'ferrari') return `/f1-teams/ferrari.svg?v=20261216a`;
-  return `/f1-teams/${slug}.png?v=20261216c`;
+  return `/f1-teams/${slug}.png?v=20261218a`;
 }
 
-function sportBrandLogoUrl(sport: SportsTickerSport): string | null {
+function sportBrandLogoUrl(sport: SportsTickerSport, feed?: BuiltFeed): string | null {
   if (sport === 'f1') return '/f1-logo.svg?v=20261216a';
-  return null;
+  return feed?.brandLogoUrl || null;
 }
 
 function resolveFavoriteLogoUrl(
@@ -164,8 +411,21 @@ function resolveFavoriteLogoUrl(
   favorite: string,
   driverStandings: SportsTickerStanding[] = [],
   constructorStandings: SportsTickerStanding[] = [],
+  feed?: BuiltFeed,
 ): string | null {
-  if (sport !== 'f1' || !favorite.trim()) return null;
+  if (!favorite.trim()) return null;
+  if (sport !== 'f1') {
+    for (const group of feed?.standingGroups || []) {
+      const row = group.rows.find((item) => item.iconUrl && matchesFavorite(item.name, favorite));
+      if (row?.iconUrl) return row.iconUrl;
+    }
+    for (const event of [...(feed?.upcoming || []), ...(feed?.recent || [])]) {
+      for (const team of [event.home, event.away]) {
+        if (team?.logoUrl && matchesFavorite(team.name, favorite)) return team.logoUrl;
+      }
+    }
+    return null;
+  }
   const direct = f1TeamLogoUrl(null, favorite);
   if (direct) return direct;
   const driver = driverStandings.find((row) => matchesFavorite(row.name, favorite));
@@ -182,16 +442,43 @@ const DEFAULT_SETTINGS: SportsTickerSettings = {
   enabled: true,
   sport: 'f1',
   favorite: '',
+  favorites: {},
   spoilerProtection: false,
   icalUrl: '',
+  customLeague: '',
+  customLabel: '',
 };
 
 let cache: CacheEntry | null = null;
 
-export function listSportsTickerOptions(): Array<{ id: SportsTickerSport; label: string }> {
+export function listSportsTickerOptions(): SportsTickerOption[] {
   return (SPORTS_TICKER_SPORTS as readonly SportsTickerSport[])
     .filter((id) => id !== 'none')
-    .map((id) => ({ id, label: SPORT_LABELS[id] }));
+    .map((id) => ({
+      id,
+      label: SPORT_PROFILES[id].label,
+      hint: SPORT_PROFILES[id].hint,
+      favoriteHint: SPORT_PROFILES[id].favoriteHint,
+    }));
+}
+
+function sanitizeFavorites(value: unknown): Partial<Record<SportsTickerSport, string>> {
+  const out: Partial<Record<SportsTickerSport, string>> = {};
+  if (!value || typeof value !== 'object') return out;
+  for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (!(SPORTS_TICKER_SPORTS as readonly string[]).includes(key)) continue;
+    const text = String(raw ?? '').trim().slice(0, 64);
+    out[key as SportsTickerSport] = text;
+  }
+  return out;
+}
+
+function sanitizeLeaguePath(value: unknown): string {
+  const raw = String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/^\/+|\/+$/g, '');
+  return /^[a-z-]+\/[a-z0-9.-]+$/.test(raw) ? raw : '';
 }
 
 function normalizeSport(value: unknown): SportsTickerSport {
@@ -208,12 +495,20 @@ export function getSportsTickerSettings(): SportsTickerSettings {
     const raw = getSetting(SETTING_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<SportsTickerSettings>;
+    const sport = normalizeSport(parsed.sport);
+    const favorites = sanitizeFavorites(parsed.favorites);
+    // Settings saved before per-sport favorites kept a single value for the active sport.
+    const legacy = String(parsed.favorite || '').trim();
+    if (legacy && favorites[sport] === undefined) favorites[sport] = legacy;
     return {
       enabled: parsed.enabled !== false,
-      sport: normalizeSport(parsed.sport),
-      favorite: String(parsed.favorite || '').trim(),
+      sport,
+      favorite: favorites[sport] || '',
+      favorites,
       spoilerProtection: Boolean(parsed.spoilerProtection),
       icalUrl: String(parsed.icalUrl || '').trim(),
+      customLeague: sanitizeLeaguePath(parsed.customLeague),
+      customLabel: String(parsed.customLabel || '').trim().slice(0, 40),
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -224,16 +519,27 @@ export function setSportsTickerSettings(
   patch: Partial<SportsTickerSettings>,
 ): SportsTickerSettings {
   const current = getSportsTickerSettings();
+  const sport = patch.sport === undefined ? current.sport : normalizeSport(patch.sport);
+  const favorites = { ...current.favorites, ...sanitizeFavorites(patch.favorites) };
+  if (patch.favorite !== undefined) {
+    favorites[sport] = String(patch.favorite || '').trim().slice(0, 64);
+  }
   const next: SportsTickerSettings = {
     enabled: patch.enabled === undefined ? current.enabled : Boolean(patch.enabled),
-    sport: patch.sport === undefined ? current.sport : normalizeSport(patch.sport),
-    favorite:
-      patch.favorite === undefined ? current.favorite : String(patch.favorite || '').trim(),
+    sport,
+    favorite: favorites[sport] || '',
+    favorites,
     spoilerProtection:
       patch.spoilerProtection === undefined
         ? current.spoilerProtection
         : Boolean(patch.spoilerProtection),
     icalUrl: patch.icalUrl === undefined ? current.icalUrl : String(patch.icalUrl || '').trim(),
+    customLeague:
+      patch.customLeague === undefined ? current.customLeague : sanitizeLeaguePath(patch.customLeague),
+    customLabel:
+      patch.customLabel === undefined
+        ? current.customLabel
+        : String(patch.customLabel || '').trim().slice(0, 40),
   };
   if (next.sport === 'none') next.enabled = false;
   setSetting(SETTING_KEY, JSON.stringify(next));
@@ -241,16 +547,12 @@ export function setSportsTickerSettings(
   return next;
 }
 
-function sportLabel(sport: SportsTickerSport): string {
-  return SPORT_LABELS[sport] || 'Sports';
+function sportLabel(settings: SportsTickerSettings): string {
+  return sportProfile(settings).label || 'Sports';
 }
 
-function shortSportLabel(sport: SportsTickerSport): string {
-  if (sport === 'f1') return 'F1';
-  if (sport === 'premier-league') return 'EPL';
-  if (sport === 'ucl') return 'UCL';
-  if (sport === 'ical') return 'Cal';
-  return sportLabel(sport);
+function shortSportLabel(settings: SportsTickerSettings): string {
+  return sportProfile(settings).short || 'Sports';
 }
 
 async function fetchJson(url: string): Promise<unknown> {
@@ -357,23 +659,25 @@ function emptyPayload(
     visible,
     pill: visible
       ? {
-          label: `${shortSportLabel(settings.sport)} • Unavailable`,
+          label: `${shortSportLabel(settings)} • Unavailable`,
           state: 'idle',
           live: false,
           raceWeek: false,
-          sportLabel: sportLabel(settings.sport),
+          sportLabel: sportLabel(settings),
         }
       : null,
     details: visible
       ? {
           sport: settings.sport,
-          sportLabel: sportLabel(settings.sport),
+          sportLabel: sportLabel(settings),
           brandLogoUrl: sportBrandLogoUrl(settings.sport),
           favorite: settings.favorite || null,
           upcoming: [],
           recent: [],
           standings: [],
           standingsTitle: 'Standings',
+          display: displayFor(sportProfile(settings)),
+          standingGroups: [],
           note: note || 'No sports data available right now.',
         }
       : null,
@@ -385,6 +689,8 @@ type BuiltFeed = {
   recent: SportsTickerEvent[];
   standings: SportsTickerStanding[];
   standingsTitle: string;
+  standingGroups?: SportsTickerStandingGroup[];
+  brandLogoUrl?: string | null;
   driverStandings?: SportsTickerStanding[];
   constructorStandings?: SportsTickerStanding[];
   championshipSeason?: number | null;
@@ -415,21 +721,23 @@ function decorateEvents(
 }
 
 function buildPill(settings: SportsTickerSettings, feed: BuiltFeed): SportsTickerPayload['pill'] {
-  const short = shortSportLabel(settings.sport);
+  const short = shortSportLabel(settings);
   const now = Date.now();
   const next = feed.upcoming[0] || null;
   const liveEvent = feed.upcoming.find((event) => event.live) || feed.recent.find((event) => event.live);
 
   if (liveEvent || feed.liveLabel) {
     const detail = liveEvent
-      ? `${liveEvent.title}${liveEvent.subtitle ? ` • ${liveEvent.subtitle}` : ''}`
+      ? `${liveEvent.shortTitle || liveEvent.title}${
+          liveEvent.subtitle && !liveEvent.shortTitle ? ` • ${liveEvent.subtitle}` : ''
+        }`
       : String(feed.liveLabel);
     return {
       label: `● LIVE • ${short} • ${detail}`,
       state: 'live',
       live: true,
       raceWeek: true,
-      sportLabel: sportLabel(settings.sport),
+      sportLabel: sportLabel(settings),
     };
   }
 
@@ -439,7 +747,7 @@ function buildPill(settings: SportsTickerSettings, feed: BuiltFeed): SportsTicke
       state: 'off-season',
       live: false,
       raceWeek: false,
-      sportLabel: sportLabel(settings.sport),
+      sportLabel: sportLabel(settings),
     };
   }
 
@@ -449,7 +757,7 @@ function buildPill(settings: SportsTickerSettings, feed: BuiltFeed): SportsTicke
       state: 'race-week',
       live: false,
       raceWeek: true,
-      sportLabel: sportLabel(settings.sport),
+      sportLabel: sportLabel(settings),
     };
   }
 
@@ -461,15 +769,15 @@ function buildPill(settings: SportsTickerSettings, feed: BuiltFeed): SportsTicke
         state: 'race-week',
         live: false,
         raceWeek: true,
-        sportLabel: sportLabel(settings.sport),
+        sportLabel: sportLabel(settings),
       };
     }
     return {
-      label: `${short} • Next: ${next.title} • ${formatCompactWhen(next.startsAt)}`,
+      label: `${short} • Next: ${next.shortTitle || next.title} • ${formatCompactWhen(next.startsAt)}`,
       state: 'upcoming',
       live: false,
       raceWeek: false,
-      sportLabel: sportLabel(settings.sport),
+      sportLabel: sportLabel(settings),
     };
   }
 
@@ -478,7 +786,7 @@ function buildPill(settings: SportsTickerSettings, feed: BuiltFeed): SportsTicke
     state: 'idle',
     live: false,
     raceWeek: false,
-    sportLabel: sportLabel(settings.sport),
+    sportLabel: sportLabel(settings),
   };
 }
 
@@ -877,16 +1185,353 @@ async function loadF1Feed(settings: SportsTickerSettings): Promise<BuiltFeed> {
   };
 }
 
+function espnDayKey(date: Date): string {
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(date.getUTCDate()).padStart(2, '0');
+  return `${y}${m}${d}`;
+}
+
+function espnStat(
+  stats: Array<{ name?: string; displayValue?: string; value?: number | string }> | undefined,
+  ...names: string[]
+): string | null {
+  if (!Array.isArray(stats)) return null;
+  for (const name of names) {
+    const row = stats.find((item) => String(item?.name || '').toLowerCase() === name.toLowerCase());
+    if (!row) continue;
+    if (row.displayValue != null && String(row.displayValue).trim()) return String(row.displayValue);
+    if (row.value != null && String(row.value).trim()) return String(row.value);
+  }
+  return null;
+}
+
+function mapEspnCompetitor(raw: any): SportsTickerTeam {
+  const team = raw?.team || {};
+  return {
+    name: String(team.displayName || team.name || 'Team'),
+    short: String(team.abbreviation || team.shortDisplayName || '').trim() || null,
+    logoUrl: team.logo || team.logos?.[0]?.href || null,
+    score: raw?.score != null && String(raw.score) !== '' ? String(raw.score) : null,
+    record: Array.isArray(raw?.records) && raw.records[0]?.summary ? String(raw.records[0].summary) : null,
+    winner: Boolean(raw?.winner),
+  };
+}
+
+function mapEspnEvent(raw: any, index: number): SportsTickerEvent | null {
+  const competition = Array.isArray(raw?.competitions) ? raw.competitions[0] : null;
+  if (!competition) return null;
+  const competitors = Array.isArray(competition.competitors) ? competition.competitors : [];
+  const homeRaw = competitors.find((row: any) => row?.homeAway === 'home') || competitors[0];
+  const awayRaw = competitors.find((row: any) => row?.homeAway === 'away') || competitors[1];
+  const home = homeRaw ? mapEspnCompetitor(homeRaw) : null;
+  const away = awayRaw ? mapEspnCompetitor(awayRaw) : null;
+  const statusType = raw?.status?.type || {};
+  const state = String(statusType.state || '').toLowerCase();
+  const status = String(statusType.shortDetail || statusType.description || statusType.name || '').trim();
+  const live = state === 'in' || /live|in progress|halftime|q\d|period/i.test(status);
+  const finished =
+    state === 'post' ||
+    /^(final|ft|aet|pen|full time)/i.test(status) ||
+    /\bfinal\b/i.test(status);
+  const startsAt = toIso(raw?.date ? new Date(raw.date) : null);
+  const broadcasts = Array.isArray(competition.broadcasts)
+    ? competition.broadcasts
+        .flatMap((row: any) => (Array.isArray(row?.names) ? row.names : []))
+        .filter(Boolean)
+    : [];
+  const venue = competition.venue?.fullName || competition.venue?.address?.city || null;
+  const shortAway = away?.short || away?.name || 'Away';
+  const shortHome = home?.short || home?.name || 'Home';
+  const title =
+    home && away
+      ? `${away.name} @ ${home.name}`
+      : String(raw?.name || raw?.shortName || `Event ${index + 1}`);
+  const shortTitle = home && away ? `${shortAway} @ ${shortHome}` : title;
+  const result =
+    finished && home?.score != null && away?.score != null ? `${away.score}–${home.score}` : null;
+  return {
+    id: String(raw?.id || competition?.id || `espn-${index}`),
+    title,
+    shortTitle,
+    subtitle: venue ? String(venue) : null,
+    startsAt,
+    endsAt: finished ? startsAt : null,
+    status: status || (live ? 'Live' : finished ? 'Final' : 'Scheduled'),
+    result,
+    live,
+    iconUrl: home?.logoUrl || away?.logoUrl || null,
+    home,
+    away,
+    broadcast: broadcasts.length ? broadcasts.join(' · ') : null,
+  };
+}
+
+async function loadEspnScoreboardDays(
+  path: string,
+  lookBackDays: number,
+  lookAheadDays: number,
+): Promise<{ events: SportsTickerEvent[]; brandLogoUrl: string | null }> {
+  const days: string[] = [];
+  const today = new Date();
+  for (let offset = -lookBackDays; offset <= lookAheadDays; offset += 1) {
+    const day = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + offset));
+    days.push(espnDayKey(day));
+  }
+  const results = await Promise.all(
+    days.map(async (day) => {
+      try {
+        return await fetchJson(`${ESPN_BASE}/apis/site/v2/sports/${path}/scoreboard?dates=${day}`);
+      } catch {
+        return null;
+      }
+    }),
+  );
+
+  const byId = new Map<string, SportsTickerEvent>();
+  let brandLogoUrl: string | null = null;
+  for (const raw of results) {
+    if (!raw || typeof raw !== 'object') continue;
+    const league = Array.isArray((raw as any).leagues) ? (raw as any).leagues[0] : null;
+    if (!brandLogoUrl && league?.logos?.[0]?.href) brandLogoUrl = String(league.logos[0].href);
+    const events = Array.isArray((raw as any).events) ? ((raw as any).events as any[]) : [];
+    events.forEach((event, index) => {
+      const mapped = mapEspnEvent(event, index);
+      if (mapped) byId.set(mapped.id, mapped);
+    });
+  }
+  return { events: [...byId.values()], brandLogoUrl };
+}
+
+function mapEspnStandingEntry(entry: any, index: number, favorite: string): SportsTickerStanding {
+  const team = entry?.team || {};
+  const stats = Array.isArray(entry?.stats) ? entry.stats : [];
+  const name = String(team.displayName || team.name || `Team ${index + 1}`);
+  const overall = espnStat(stats, 'overall', 'record');
+  const streak = espnStat(stats, 'streak');
+  const points = espnStat(stats, 'points');
+  const wins = espnStat(stats, 'wins');
+  const losses = espnStat(stats, 'losses');
+  const ties = espnStat(stats, 'ties');
+  const otLosses = espnStat(stats, 'otLosses', 'overtimeLosses');
+  const gamesBehind = espnStat(stats, 'gamesBehind');
+  const detailParts = [
+    streak ? `Streak ${streak}` : null,
+    gamesBehind && gamesBehind !== '-' ? `${gamesBehind} GB` : null,
+  ].filter(Boolean);
+  let sideText: string | null = null;
+  let pointsOut: string | null = null;
+  if (points != null && (ties != null || otLosses != null)) {
+    pointsOut = points;
+    sideText = null;
+  } else if (overall) {
+    sideText = overall;
+  } else if (wins != null && losses != null) {
+    sideText = ties != null ? `${wins}-${ties}-${losses}` : `${wins}-${losses}`;
+  } else if (points != null) {
+    pointsOut = points;
+  }
+  return {
+    id: String(team.id || `standing-${index}`),
+    rank: Number(espnStat(stats, 'rank', 'playoffSeed')) || index + 1,
+    name,
+    detail: detailParts.join(' · ') || null,
+    points: pointsOut,
+    sideText,
+    highlighted: matchesFavorite(name, favorite),
+    iconUrl: team.logos?.[0]?.href || team.logo || null,
+  };
+}
+
+async function loadEspnStandings(
+  path: string,
+  favorite: string,
+): Promise<{ groups: SportsTickerStandingGroup[]; flat: SportsTickerStanding[]; brandLogoUrl: string | null }> {
+  try {
+    const raw = await fetchJson(`${ESPN_BASE}/apis/v2/sports/${path}/standings`);
+    const children = Array.isArray((raw as any)?.children) ? ((raw as any).children as any[]) : [];
+    const groupsSource = children.length
+      ? children
+      : [
+          {
+            id: 'league',
+            name: (raw as any)?.name || 'Standings',
+            standings: (raw as any)?.standings,
+          },
+        ];
+    const groups: SportsTickerStandingGroup[] = [];
+    for (const group of groupsSource) {
+      const entries = Array.isArray(group?.standings?.entries) ? group.standings.entries : [];
+      if (!entries.length) continue;
+      const rows = entries
+        .map((entry: any, index: number) => mapEspnStandingEntry(entry, index, favorite))
+        .sort((a: SportsTickerStanding, b: SportsTickerStanding) => a.rank - b.rank || a.name.localeCompare(b.name));
+      const label = String(group?.name || group?.abbreviation || 'Standings');
+      groups.push({
+        id: String(group?.id || group?.uid || label.toLowerCase().replace(/\s+/g, '-')),
+        label: label.replace(/ Conference$/i, '').replace(/ League$/i, '') || label,
+        title: label,
+        rows,
+      });
+    }
+    return {
+      groups,
+      flat: groups.flatMap((group) => group.rows),
+      brandLogoUrl: null,
+    };
+  } catch {
+    return { groups: [], flat: [], brandLogoUrl: null };
+  }
+}
+
+async function loadEspnFeed(settings: SportsTickerSettings): Promise<BuiltFeed> {
+  const profile = sportProfile(settings);
+  const path = profile.espnPath;
+  if (!path) throw new Error('Choose an ESPN league path in Admin Settings.');
+
+  const lookBack = profile.lookBackDays ?? 2;
+  const lookAhead = profile.lookAheadDays ?? 5;
+  const [scoreboard, standings] = await Promise.all([
+    loadEspnScoreboardDays(path, lookBack, lookAhead),
+    loadEspnStandings(path, settings.favorite),
+  ]);
+
+  const now = Date.now();
+  const sorted = [...scoreboard.events].sort((a, b) =>
+    String(a.startsAt || '').localeCompare(String(b.startsAt || '')),
+  );
+  const upcoming = sorted
+    .filter((event) => {
+      if (event.live) return true;
+      const start = event.startsAt ? new Date(event.startsAt).getTime() : NaN;
+      return Number.isFinite(start) && start >= now - 15 * 60 * 1000 && !event.endsAt;
+    })
+    .slice(0, 8);
+  const recent = sorted
+    .filter((event) => event.endsAt || (event.startsAt && new Date(event.startsAt).getTime() < now && !event.live))
+    .filter((event) => !upcoming.some((row) => row.id === event.id))
+    .sort((a, b) => String(b.startsAt).localeCompare(String(a.startsAt)))
+    .slice(0, 8);
+
+  const liveEvent = upcoming.find((event) => event.live) || recent.find((event) => event.live);
+  return {
+    upcoming,
+    recent,
+    standings: standings.flat.slice(0, 30),
+    standingsTitle: standings.groups.length > 1 ? 'Standings' : standings.groups[0]?.title || 'Standings',
+    standingGroups: standings.groups,
+    brandLogoUrl: scoreboard.brandLogoUrl,
+    liveLabel: liveEvent ? liveEvent.shortTitle || liveEvent.title : null,
+    raceWeek: false,
+    offSeasonLabel: upcoming.length || recent.length ? null : 'Season break',
+    note: `${profile.label} · live scores & standings`,
+  };
+}
+
+/**
+ * TheSportsDB motorsport events often dump the full classification into `strResult`
+ * as slash-delimited lines. Never show that raw blob in the TV UI.
+ */
+function parseSportsDbClassification(raw: string | null | undefined): {
+  podium: string | null;
+  standings: SportsTickerStanding[];
+} {
+  const text = String(raw || '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/\r/g, '')
+    .trim();
+  if (!text) return { podium: null, standings: [] };
+
+  const lines = text
+    .split('\n')
+    .map((line) => line.replace(/\t+/g, '/').replace(/\s*\/\s*/g, '/').replace(/\/+/g, '/').trim())
+    .filter(Boolean);
+
+  const raceRows: Array<{ rank: number; name: string; team?: string; gap?: string }> = [];
+  const champRows: SportsTickerStanding[] = [];
+  let inChampionship = false;
+
+  for (const line of lines) {
+    if (/championship standings|final championship/i.test(line)) {
+      inChampionship = true;
+      continue;
+    }
+    if (/^pos\b|^---+/.test(line.toLowerCase())) continue;
+    const parts = line.split('/').map((part) => part.trim()).filter(Boolean);
+    if (parts.length < 2) continue;
+    const rank = Number(String(parts[0]).replace(/\D/g, ''));
+    if (!Number.isFinite(rank) || rank <= 0) continue;
+    const name = parts[1];
+    if (!name || /^(rider|driver|team|points)$/i.test(name)) continue;
+    if (inChampionship) {
+      const points = parts.find((part, index) => index >= 2 && /\d/.test(part)) || null;
+      champRows.push({
+        id: `motorsport-champ-${rank}`,
+        rank,
+        name,
+        detail: parts[2] && !/^\d/.test(parts[2]) ? parts[2] : null,
+        points: points ? String(points).replace(/[^\d.]/g, '') || null : null,
+        sideText: points ? String(points).replace(/\s*\(.*?\)\s*/g, '').trim() : null,
+      });
+      continue;
+    }
+    raceRows.push({
+      rank,
+      name,
+      team: parts[2] && !/^[+\d]/.test(parts[2]) ? parts[2] : undefined,
+      gap:
+        parts.find(
+          (part) => part.startsWith('+') || (/^\d/.test(part) && part.includes(':')),
+        ) || undefined,
+    });
+  }
+
+  const top = raceRows.filter((row) => row.rank <= 3).sort((a, b) => a.rank - b.rank);
+  const podium = top.length
+    ? top.map((row) => `P${row.rank} ${row.name}`).join(' · ')
+    : null;
+
+  return {
+    podium,
+    standings: champRows
+      .sort((a, b) => a.rank - b.rank)
+      .slice(0, 15)
+      .map((row) => ({
+        ...row,
+        points: row.points,
+        sideText: row.sideText || (row.points != null ? `${row.points} pts` : null),
+      })),
+  };
+}
+
+function sanitizeSportsDbResult(
+  homeScore: unknown,
+  awayScore: unknown,
+  rawResult: unknown,
+): { result: string | null; standings: SportsTickerStanding[] } {
+  if (homeScore != null && awayScore != null) {
+    return { result: `${awayScore}–${homeScore}`, standings: [] };
+  }
+  const raw = String(rawResult || '').trim();
+  if (!raw) return { result: null, standings: [] };
+  // Short score-like strings can pass through.
+  if (raw.length <= 24 && !raw.includes('/')) {
+    return { result: raw, standings: [] };
+  }
+  const parsed = parseSportsDbClassification(raw);
+  return { result: parsed.podium, standings: parsed.standings };
+}
+
 async function loadSportsDbFeed(settings: SportsTickerSettings): Promise<BuiltFeed> {
-  const leagueId = SPORTSDB_LEAGUES[settings.sport];
+  const profile = sportProfile(settings);
+  const leagueId = profile.sportsDbLeague;
   if (!leagueId) throw new Error('Unsupported league');
 
   const [nextRaw, pastRaw, tableRaw] = await Promise.all([
-    fetchJson(`https://www.thesportsdb.com/api/v1/json/3/eventsnextleague.php?id=${leagueId}`),
-    fetchJson(`https://www.thesportsdb.com/api/v1/json/3/eventspastleague.php?id=${leagueId}`),
-    fetchJson(`https://www.thesportsdb.com/api/v1/json/3/lookuptable.php?l=${leagueId}`).catch(
-      () => null,
-    ),
+    fetchJson(`${SPORTSDB_BASE}/eventsnextleague.php?id=${leagueId}`),
+    fetchJson(`${SPORTSDB_BASE}/eventspastleague.php?id=${leagueId}`),
+    fetchJson(`${SPORTSDB_BASE}/lookuptable.php?l=${leagueId}`).catch(() => null),
   ]);
 
   const nextEvents = Array.isArray((nextRaw as any)?.events) ? ((nextRaw as any).events as any[]) : [];
@@ -903,13 +1548,27 @@ async function loadSportsDbFeed(settings: SportsTickerSettings): Promise<BuiltFe
     return {
       id: String(event.idEvent || `next-${index}`),
       title: String(title),
-      subtitle: event.strLeague || null,
+      subtitle: event.strVenue || event.strLeague || null,
       startsAt: toIso(starts),
       status: event.strStatus || event.strProgress || 'Scheduled',
       live,
+      iconUrl: event.strHomeTeamBadge || event.strAwayTeamBadge || null,
+      home: event.strHomeTeam
+        ? {
+            name: String(event.strHomeTeam),
+            logoUrl: event.strHomeTeamBadge || null,
+          }
+        : null,
+      away: event.strAwayTeam
+        ? {
+            name: String(event.strAwayTeam),
+            logoUrl: event.strAwayTeamBadge || null,
+          }
+        : null,
     };
   });
 
+  let parsedChampStandings: SportsTickerStanding[] = [];
   const recent: SportsTickerEvent[] = pastEvents.slice(0, 8).map((event, index) => {
     const starts = parseMaybeDate(event.dateEvent, event.strTime);
     const title =
@@ -917,20 +1576,40 @@ async function loadSportsDbFeed(settings: SportsTickerSettings): Promise<BuiltFe
       `${event.strHomeTeam || 'Home'} vs ${event.strAwayTeam || 'Away'}`;
     const home = event.intHomeScore;
     const away = event.intAwayScore;
-    const result =
-      home != null && away != null ? `${home}–${away}` : event.strResult || null;
+    const sanitized = sanitizeSportsDbResult(home, away, event.strResult);
+    if (!parsedChampStandings.length && sanitized.standings.length) {
+      parsedChampStandings = sanitized.standings.map((row) => ({
+        ...row,
+        highlighted: matchesFavorite(row.name, settings.favorite),
+      }));
+    }
     return {
       id: String(event.idEvent || `past-${index}`),
       title: String(title),
-      subtitle: event.strLeague || null,
+      subtitle: event.strVenue || event.strLeague || null,
       startsAt: toIso(starts),
       endsAt: toIso(starts),
-      result: result ? String(result) : null,
+      result: sanitized.result,
       status: 'Final',
+      iconUrl: event.strHomeTeamBadge || event.strAwayTeamBadge || null,
+      home: event.strHomeTeam
+        ? {
+            name: String(event.strHomeTeam),
+            logoUrl: event.strHomeTeamBadge || null,
+            score: home != null ? String(home) : null,
+          }
+        : null,
+      away: event.strAwayTeam
+        ? {
+            name: String(event.strAwayTeam),
+            logoUrl: event.strAwayTeamBadge || null,
+            score: away != null ? String(away) : null,
+          }
+        : null,
     };
   });
 
-  const standings: SportsTickerStanding[] = table.slice(0, 12).map((row, index) => {
+  const standings: SportsTickerStanding[] = table.slice(0, 16).map((row, index) => {
     const name = String(row.strTeam || row.name || `Team ${index + 1}`);
     return {
       id: String(row.idTeam || `table-${index}`),
@@ -939,19 +1618,36 @@ async function loadSportsDbFeed(settings: SportsTickerSettings): Promise<BuiltFe
       detail: row.strForm ? `Form ${row.strForm}` : null,
       points: row.intPoints != null ? String(row.intPoints) : null,
       highlighted: matchesFavorite(name, settings.favorite),
+      iconUrl: row.strBadge || row.strTeamBadge || null,
     };
   });
   standings.sort((a, b) => Number(b.highlighted) - Number(a.highlighted) || a.rank - b.rank);
 
+  const effectiveStandings = standings.length ? standings : parsedChampStandings;
   const liveEvent = upcoming.find((event) => event.live);
   return {
     upcoming,
     recent,
-    standings,
-    standingsTitle: 'League table',
+    standings: effectiveStandings,
+    standingsTitle: standings.length ? 'Standings' : 'Championship',
+    standingGroups: effectiveStandings.length
+      ? [
+          {
+            id: 'table',
+            label: standings.length ? 'Table' : 'Riders',
+            title: standings.length ? 'Standings' : 'Championship',
+            rows: effectiveStandings,
+          },
+        ]
+      : [],
     liveLabel: liveEvent ? liveEvent.title : null,
     raceWeek: false,
     offSeasonLabel: upcoming.length ? null : 'Season break',
+    note: standings.length
+      ? null
+      : parsedChampStandings.length
+        ? `${profile.label} · podium + championship from race reports`
+        : `${profile.label} · limited standings on this feed`,
   };
 }
 
@@ -1061,14 +1757,17 @@ async function loadIcalFeed(settings: SportsTickerSettings): Promise<BuiltFeed> 
 }
 
 async function loadFeed(settings: SportsTickerSettings): Promise<BuiltFeed> {
-  if (settings.sport === 'f1') return loadF1Feed(settings);
-  if (settings.sport === 'ical') return loadIcalFeed(settings);
-  if (SPORTSDB_LEAGUES[settings.sport]) return loadSportsDbFeed(settings);
+  const profile = sportProfile(settings);
+  if (profile.source === 'f1') return loadF1Feed(settings);
+  if (profile.source === 'ical') return loadIcalFeed(settings);
+  if (profile.source === 'espn') return loadEspnFeed(settings);
+  if (profile.source === 'sportsdb') return loadSportsDbFeed(settings);
   return {
     upcoming: [],
     recent: [],
     standings: [],
     standingsTitle: 'Standings',
+    standingGroups: [],
     note: 'Choose a sport feed in Admin Settings.',
   };
 }
@@ -1083,8 +1782,11 @@ function pinFavoriteUpcoming(
   for (const event of events) {
     if (
       matchesFavorite(event.title, favorite) ||
+      matchesFavorite(event.shortTitle, favorite) ||
       matchesFavorite(event.subtitle, favorite) ||
-      matchesFavorite(event.result, favorite)
+      matchesFavorite(event.result, favorite) ||
+      matchesFavorite(event.home?.name, favorite) ||
+      matchesFavorite(event.away?.name, favorite)
     ) {
       matched.push(event);
     } else {
@@ -1101,13 +1803,19 @@ export async function getSportsTickerPayload(force = false): Promise<SportsTicke
   }
 
   const now = Date.now();
-  if (!force && cache && cache.payload.settings.sport === settings.sport) {
+  if (
+    !force &&
+    cache &&
+    cache.payload.settings.sport === settings.sport &&
+    cache.payload.settings.customLeague === settings.customLeague
+  ) {
     const age = now - cache.at;
     if (age < cache.ttlMs) return cache.payload;
   }
 
   try {
     const feed = await loadFeed(settings);
+    const profile = sportProfile(settings);
     const upcoming = decorateEvents(
       pinFavoriteUpcoming(feed.upcoming, settings.favorite).slice(0, 5),
       settings,
@@ -1127,11 +1835,20 @@ export async function getSportsTickerPayload(force = false): Promise<SportsTicke
       return event;
     });
 
+    const standingGroups = (feed.standingGroups || []).map((group) => ({
+      ...group,
+      rows: group.rows.map((row) => ({
+        ...row,
+        highlighted: matchesFavorite(row.name, settings.favorite),
+      })),
+    }));
+
     const built: BuiltFeed = {
       ...feed,
       upcoming,
       recent,
       standings: feed.standings,
+      standingGroups,
     };
 
     const payload: SportsTickerPayload = {
@@ -1141,13 +1858,14 @@ export async function getSportsTickerPayload(force = false): Promise<SportsTicke
       pill: buildPill(settings, built),
       details: {
         sport: settings.sport,
-        sportLabel: sportLabel(settings.sport),
-        brandLogoUrl: sportBrandLogoUrl(settings.sport),
+        sportLabel: sportLabel(settings),
+        brandLogoUrl: sportBrandLogoUrl(settings.sport, built),
         favoriteLogoUrl: resolveFavoriteLogoUrl(
           settings.sport,
           settings.favorite,
           built.driverStandings || [],
           built.constructorStandings || [],
+          built,
         ),
         favorite: settings.favorite || null,
         upcoming,
@@ -1157,6 +1875,8 @@ export async function getSportsTickerPayload(force = false): Promise<SportsTicke
         driverStandings: built.driverStandings || [],
         constructorStandings: built.constructorStandings || [],
         championshipSeason: built.championshipSeason ?? null,
+        display: displayFor(profile),
+        standingGroups,
         note: built.note || null,
       },
     };

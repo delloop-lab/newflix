@@ -238,6 +238,31 @@ CREATE TABLE IF NOT EXISTS library_exclusions (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Titles wanted from trailers / discovery; Ready when a proper WEB-DL/WEBRip/BluRay appears.
+CREATE TABLE IF NOT EXISTS download_wishlist (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  media_type TEXT NOT NULL CHECK (media_type IN ('movie', 'series')),
+  tmdb_id INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  year INTEGER,
+  poster_url TEXT,
+  library_id INTEGER,
+  status TEXT NOT NULL DEFAULT 'watching' CHECK (status IN ('watching', 'ready', 'queued')),
+  match_name TEXT,
+  match_magnet TEXT,
+  match_info_hash TEXT,
+  match_size_bytes INTEGER,
+  match_seeders INTEGER,
+  match_source TEXT,
+  last_checked_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(media_type, tmdb_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_download_wishlist_status
+  ON download_wishlist(status, updated_at DESC);
+
 CREATE INDEX IF NOT EXISTS idx_movies_title ON movies(sort_title, title);
 CREATE INDEX IF NOT EXISTS idx_movies_year ON movies(year);
 CREATE INDEX IF NOT EXISTS idx_episodes_series ON episodes(series_id, season_number, episode_number);

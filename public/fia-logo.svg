@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 40" role="img" aria-label="FIA">
+  <!-- Simple FIA identification mark for PicSee dark UI (not an official trademark reproduction). -->
+  <rect width="128" height="40" rx="6" fill="#ffffff"/>
+  <text
+    x="64"
+    y="27"
+    text-anchor="middle"
+    font-family="Arial Black, Helvetica Neue, Helvetica, Arial, sans-serif"
+    font-size="22"
+    font-weight="900"
+    letter-spacing="3.5"
+    fill="#e10600"
+  >FIA</text>
+</svg>
