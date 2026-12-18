@@ -234,9 +234,70 @@ function mapSeries(series: SeriesRow) {
   };
 }
 
+function dismissedContinueKeys(profileId: number): Set<string> {
+  const rows = getDb()
+    .prepare(
+      `SELECT media_type, media_id FROM continue_watching_dismissed WHERE profile_id = ?`,
+    )
+    .all(profileId) as Array<{ media_type: string; media_id: number }>;
+  return new Set(rows.map((row) => `${row.media_type}:${row.media_id}`));
+}
+
+function clearContinueWatchingDismiss(
+  profileId: number,
+  mediaType: 'movie' | 'episode',
+  mediaId: number,
+) {
+  getDb()
+    .prepare(
+      `DELETE FROM continue_watching_dismissed
+       WHERE profile_id = ? AND media_type = ? AND media_id = ?`,
+    )
+    .run(profileId, mediaType, mediaId);
+}
+
+/** Hide a title from Continue Watching without marking it watched. */
+export function dismissContinueWatching(
+  mediaType: 'movie' | 'episode',
+  mediaId: number,
+  profileId?: number,
+): { ok: true } {
+  const pid = effectiveProfileId(profileId);
+  const db = getDb();
+  if (mediaType === 'movie') {
+    const movie = db.prepare(`SELECT id FROM movies WHERE id = ?`).get(mediaId) as
+      | { id: number }
+      | undefined;
+    if (!movie) throw new Error('Movie not found');
+  } else {
+    const episode = db.prepare(`SELECT id FROM episodes WHERE id = ?`).get(mediaId) as
+      | { id: number }
+      | undefined;
+    if (!episode) throw new Error('Episode not found');
+  }
+
+  db.prepare(
+    `INSERT INTO profile_watch_state (profile_id, media_type, media_id, watched, resume_position_seconds, updated_at)
+     VALUES (?, ?, ?, 0, 0, datetime('now'))
+     ON CONFLICT(profile_id, media_type, media_id) DO UPDATE SET
+       resume_position_seconds = 0,
+       updated_at = datetime('now')`,
+  ).run(pid, mediaType, mediaId);
+
+  db.prepare(
+    `INSERT INTO continue_watching_dismissed (profile_id, media_type, media_id, dismissed_at)
+     VALUES (?, ?, ?, datetime('now'))
+     ON CONFLICT(profile_id, media_type, media_id) DO UPDATE SET
+       dismissed_at = datetime('now')`,
+  ).run(pid, mediaType, mediaId);
+
+  return { ok: true };
+}
+
 export async function getTvHome(paths?: AppPaths, profileId?: number) {
   const db = getDb();
   const pid = effectiveProfileId(profileId);
+  const dismissed = dismissedContinueKeys(pid);
 
   const continueMovies = (
     db
@@ -254,7 +315,9 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
          LIMIT 20`,
       )
       .all(pid) as MovieRow[]
-  ).map((m) => mapMovie(m, paths));
+  )
+    .filter((m) => !dismissed.has(`movie:${m.id}`))
+    .map((m) => mapMovie(m, paths));
 
   const continueEpisodes = (
     db
@@ -294,7 +357,9 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
         poster_path: string | null;
         backdrop_path: string | null;
       }>
-  ).map((row) => {
+  )
+    .filter((row) => !dismissed.has(`episode:${row.episode_id}`))
+    .map((row) => {
     const container = fastContainer(row.file_path);
     const code = `S${String(row.season_number).padStart(2, '0')}E${String(row.episode_number).padStart(2, '0')}`;
     const runtimeMinutes = row.runtime_minutes;
@@ -382,6 +447,7 @@ export async function getTvHome(paths?: AppPaths, profileId?: number) {
         }
       | undefined;
     if (!nextRow) continue;
+    if (dismissed.has(`episode:${nextRow.episode_id}`)) continue;
     const container = fastContainer(nextRow.file_path);
     const code = `S${String(nextRow.season_number).padStart(2, '0')}E${String(nextRow.episode_number).padStart(2, '0')}`;
     const runtimeMinutes = nextRow.runtime_minutes;
@@ -1055,6 +1121,10 @@ function upsertWatchProgress(
          updated_at = datetime('now')`,
     )
     .run(profileId, mediaType, mediaId, watched, position);
+  // Watching again should bring the title back onto Continue Watching.
+  if (position > 0 || watched) {
+    clearContinueWatchingDismiss(profileId, mediaType, mediaId);
+  }
 }
 
 function upsertWatchedFlag(
@@ -1074,6 +1144,7 @@ function upsertWatchedFlag(
          updated_at = datetime('now')`,
     )
     .run(profileId, mediaType, mediaId, flag);
+  if (watched) clearContinueWatchingDismiss(profileId, mediaType, mediaId);
 }
 
 export function updateMovieProgress(

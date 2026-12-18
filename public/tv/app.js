@@ -460,13 +460,6 @@ function posterMarkup(item) {
   return `<div class="poster-fallback">${escapeHtml(title)}</div>`;
 }
 
-function primaryGenre(item) {
-  return String(item.genres || '')
-    .split(',')
-    .map((part) => part.trim())
-    .filter(Boolean)[0] || null;
-}
-
 function collectGenres(items) {
   const set = new Set();
   for (const item of items) {
@@ -489,33 +482,6 @@ function filterByGenre(items, genre) {
   );
 }
 
-function heroRecommendBadge(item) {
-  if ((item.resumePositionSeconds || 0) > 0 && !item.watched) {
-    return { className: 'hero-meta-badge hero-meta-badge--continue', label: 'CONTINUE' };
-  }
-  if (item.isNew) {
-    return { className: 'hero-meta-badge hero-meta-badge--new', label: 'NEW' };
-  }
-  return { className: 'hero-meta-badge hero-meta-badge--recommended', label: 'RECOMMENDED' };
-}
-
-function heroMetaLine(item) {
-  const kind = item.type === 'series' ? 'TV Series' : 'Movie';
-  const bits = [
-    primaryGenre(item),
-    item.year,
-    kind,
-    item.runtimeMinutes ? `${item.runtimeMinutes} min` : null,
-    item.rating != null ? `★ ${Number(item.rating).toFixed(1).replace(/\.0$/, '')}` : null,
-  ].filter(Boolean);
-  return bits.join(' • ');
-}
-
-function heroMetaMarkup(item) {
-  const badge = heroRecommendBadge(item);
-  return `<div class="hero-meta"><span class="${badge.className}">${escapeHtml(badge.label)}</span><span class="hero-meta-sep" aria-hidden="true">•</span><span class="hero-meta-text">${escapeHtml(heroMetaLine(item))}</span></div>`;
-}
-
 function heroCastMarkup(cast) {
   const names = (Array.isArray(cast) ? cast : [])
     .map((c) => (c && c.name ? String(c.name).trim() : ''))
@@ -535,9 +501,24 @@ function heroLogoMarkup(logoUrl) {
 function applyHeroLogoSlot(host, logoUrl) {
   const slot = host?.querySelector?.('.hero-logo-slot');
   if (!slot) return;
+  slot.classList.remove('is-pending');
   slot.innerHTML = heroLogoMarkup(logoUrl);
   const title = host?.querySelector?.('.hero-copy h1');
   if (title) title.hidden = Boolean(logoUrl);
+}
+
+function heroLogoPending(item) {
+  if (!item || Object.prototype.hasOwnProperty.call(item, 'logoUrl')) return false;
+  if (item.tmdbId) return true;
+  return Boolean(item.id && (item.type === 'movie' || item.type === 'series'));
+}
+
+function heroBrandMarkup(item, title) {
+  const pending = heroLogoPending(item);
+  const logoUrl = typeof item?.logoUrl === 'string' ? item.logoUrl.trim() : '';
+  return `
+        <div class="hero-logo-slot${pending ? ' is-pending' : ''}">${heroLogoMarkup(logoUrl)}</div>
+        <h1${logoUrl || pending ? ' hidden' : ''}>${escapeHtml(title)}</h1>`;
 }
 
 function heroTagsMarkup() {
@@ -552,7 +533,11 @@ function heroTagsMarkup() {
 async function enrichHeroBranding(item, host, { isStillCurrent } = {}) {
   if (!item || !item.id) return;
   const kind = item.type === 'series' ? 'series' : item.type === 'movie' ? 'movie' : null;
-  if (!kind) return;
+  if (!kind) {
+    item.logoUrl = null;
+    if (host?.isConnected) applyHeroLogoSlot(host, null);
+    return;
+  }
 
   const castReady = Object.prototype.hasOwnProperty.call(item, 'cast');
   const logoReady = Object.prototype.hasOwnProperty.call(item, 'logoUrl');
@@ -585,9 +570,64 @@ async function enrichHeroBranding(item, host, { isStillCurrent } = {}) {
   } catch {
     item.cast = item.cast || [];
     if (!Object.prototype.hasOwnProperty.call(item, 'logoUrl')) item.logoUrl = null;
+    const liveHost = host?.isConnected
+      ? host
+      : screen?.querySelector('.home-hero-slide-host, .category-hero-stage') || screen;
+    if (liveHost && (!isStillCurrent || isStillCurrent())) applyHeroLogoSlot(liveHost, null);
   } finally {
     item._castLoading = false;
   }
+}
+
+async function enrichTmdbHeroBranding(item, host, { mediaType = 'movie', isStillCurrent } = {}) {
+  if (!item?.tmdbId) return;
+  const apply = (target) => {
+    if (!target?.isConnected) return;
+    applyHeroLogoSlot(target, item.logoUrl);
+    const slot = target.querySelector('.hero-cast-slot');
+    if (slot) slot.innerHTML = heroCastMarkup(item.cast);
+  };
+  if (Object.prototype.hasOwnProperty.call(item, 'logoUrl')) {
+    apply(host);
+    return;
+  }
+  if (item._brandingLoading) return;
+  item._brandingLoading = true;
+  try {
+    const kind = mediaType === 'series' ? 'series' : 'movie';
+    const data = await fetchJson(`/api/tv/tmdb/${kind}/${item.tmdbId}/branding`);
+    item.cast = Array.isArray(data?.cast) ? data.cast.slice(0, 3) : [];
+    item.logoUrl = typeof data?.logoUrl === 'string' && data.logoUrl.trim() ? data.logoUrl.trim() : null;
+    if (typeof isStillCurrent === 'function' && !isStillCurrent()) return;
+    // Prefetch calls pass host=null. Never paint that result onto whichever hero is currently on screen.
+    if (!host?.isConnected) return;
+    apply(host);
+  } catch {
+    item.cast = item.cast || [];
+    item.logoUrl = null;
+    if (typeof isStillCurrent === 'function' && !isStillCurrent()) return;
+    if (host?.isConnected) apply(host);
+  } finally {
+    item._brandingLoading = false;
+  }
+}
+
+function findTmdbCatalogItem(tmdbId, mediaType = 'movie') {
+  const id = Number(tmdbId);
+  if (!Number.isFinite(id) || id <= 0) return null;
+  const wantSeries = mediaType === 'series';
+  const pools = [
+    ...(cachedCinema.rails || []).flatMap((rail) => rail.items || []),
+    ...(cachedStreaming.rails || []).flatMap((rail) => rail.items || []),
+    ...(cachedLatestTrailers || []),
+  ];
+  return (
+    pools.find((item) => {
+      if (Number(item?.tmdbId) !== id) return false;
+      const itemSeries = item.mediaType === 'series' || item.type === 'series';
+      return wantSeries ? itemSeries || item.mediaType !== 'movie' : !itemSeries || item.mediaType === 'movie';
+    }) || null
+  );
 }
 
 /** @deprecated use enrichHeroBranding */
@@ -653,9 +693,7 @@ function renderHero(item, { showOverview = true, showPickForMe = false, libraryC
       }
       ${countOverlay}
       <div class="hero-copy">
-        <div class="hero-logo-slot">${heroLogoMarkup(item.logoUrl)}</div>
-        <h1${item.logoUrl ? ' hidden' : ''}>${escapeHtml(displayTitle(item.title))}</h1>
-        ${heroMetaMarkup(item)}
+        ${heroBrandMarkup(item, displayTitle(item.title))}
         <div class="hero-cast-slot">${heroCastMarkup(item.cast)}</div>
         ${
           showOverview
@@ -753,7 +791,7 @@ function playFromStartButton(attrs = '') {
     </button>`;
 }
 
-function landscapeCard(item) {
+function landscapeCard(item, { continueWatching = false } = {}) {
   const title = displayTitle(item.title);
   const artUrl =
     item.type === 'episode'
@@ -777,7 +815,7 @@ function landscapeCard(item) {
     !isUpNext && duration > 0 && pos > 0
       ? Math.max(2, Math.min(98, Math.round((pos / duration) * 100)))
       : 0;
-  return `
+  const card = `
     <button
       class="billboard ${item.watched ? 'is-watched' : ''}"
       type="button"
@@ -812,11 +850,25 @@ function landscapeCard(item) {
         ${meta ? `<div class="billboard-meta">${escapeHtml(meta)}</div>` : ''}
       </div>
     </button>`;
+  if (!continueWatching) return card;
+  const mediaType = item.type === 'episode' ? 'episode' : 'movie';
+  return `
+    <div class="billboard-continue">
+      ${card}
+      <button
+        class="billboard-remove"
+        type="button"
+        tabindex="0"
+        data-continue-dismiss-type="${mediaType}"
+        data-continue-dismiss-id="${item.id}"
+        aria-label="Remove ${escapeHtml(title)} from Continue Watching"
+      >Remove</button>
+    </div>`;
 }
 
-function posterButton(item, { showNewBadge = false, layout = 'poster' } = {}) {
+function posterButton(item, { showNewBadge = false, layout = 'poster', continueWatching = false } = {}) {
   if (layout === 'landscape' || item.cardStyle === 'landscape') {
-    return landscapeCard(item);
+    return landscapeCard(item, { continueWatching });
   }
 
   const title = displayTitle(item.title);
@@ -869,6 +921,7 @@ function posterButton(item, { showNewBadge = false, layout = 'poster' } = {}) {
         data-trailer-title="${escapeHtml(title)}"
         data-trailer-year="${escapeHtml(yearLabel)}"
         data-trailer-poster="${escapeHtml(item.posterUrl || '')}"
+        data-trailer-overview="${escapeHtml(item.overview || '')}"
         tabindex="0" title="${escapeHtml(item.providerName || 'Streaming')} · ${escapeHtml(title)}">
         <div class="poster-frame">
           <span class="poster-streaming-badge">${escapeHtml(item.rank ? `#${item.rank}` : item.providerName || 'Stream')}</span>
@@ -877,6 +930,31 @@ function posterButton(item, { showNewBadge = false, layout = 'poster' } = {}) {
         <div class="poster-caption">
           <strong class="poster-caption-title">${escapeHtml(title)}</strong>
           ${yearLabel ? `<span>${escapeHtml(yearLabel)}</span>` : '<span>&nbsp;</span>'}
+        </div>
+      </button>`;
+  }
+
+  if (item.isCinema) {
+    const yearLabel = item.year ? String(item.year) : '';
+    const synopsis = truncateHeroOverview(item.overview || '', 92);
+    const badge = item.railKey === 'soon' ? 'Soon' : '';
+    return `
+      <button class="poster is-cinema" type="button"
+        data-trailer-tmdb-type="movie"
+        data-trailer-tmdb-id="${escapeHtml(String(item.tmdbId || ''))}"
+        data-trailer-title="${escapeHtml(title)}"
+        data-trailer-year="${escapeHtml(yearLabel)}"
+        data-trailer-poster="${escapeHtml(item.posterUrl || '')}"
+        data-trailer-overview="${escapeHtml(item.overview || '')}"
+        tabindex="0" title="${escapeHtml(item.railName || 'Cinema')} · ${escapeHtml(title)}">
+        <div class="poster-frame">
+          ${badge ? `<span class="poster-cinema-badge">${escapeHtml(badge)}</span>` : ''}
+          ${posterMarkup(item)}
+        </div>
+        <div class="poster-caption">
+          <strong class="poster-caption-title">${escapeHtml(title)}</strong>
+          ${yearLabel ? `<span>${escapeHtml(yearLabel)}</span>` : '<span>&nbsp;</span>'}
+          ${synopsis ? `<span class="poster-caption-overview">${escapeHtml(synopsis)}</span>` : ''}
         </div>
       </button>`;
   }
@@ -1797,6 +1875,54 @@ function bindPosterClicks(root) {
   });
 }
 
+function bindContinueWatchingRemove(root) {
+  root?.querySelectorAll('[data-continue-dismiss-id]').forEach((button) => {
+    if (button.dataset.clickBound) return;
+    button.dataset.clickBound = '1';
+    button.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      void dismissContinueWatchingCard(button);
+    });
+  });
+}
+
+async function dismissContinueWatchingCard(button) {
+  if (!(button instanceof HTMLElement) || button.disabled) return;
+  const mediaType = button.dataset.continueDismissType === 'episode' ? 'episode' : 'movie';
+  const mediaId = Number(button.dataset.continueDismissId);
+  if (!Number.isFinite(mediaId) || mediaId <= 0) return;
+
+  const wrap = button.closest('.billboard-continue');
+  const rail = button.closest('.rail');
+  const wraps = rail ? [...rail.querySelectorAll('.billboard-continue')] : [];
+  const idx = wrap ? wraps.indexOf(wrap) : -1;
+  const focusId =
+    wraps[idx + 1]?.querySelector('.billboard')?.dataset.openId ||
+    wraps[idx - 1]?.querySelector('.billboard')?.dataset.openId ||
+    '';
+
+  button.disabled = true;
+  try {
+    await tvMutatingFetch('/api/tv/continue-watching/dismiss', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mediaType, mediaId }),
+    });
+    await showHome();
+    const next =
+      (focusId &&
+        screen.querySelector(`.row .billboard[data-open-id="${CSS.escape(String(focusId))}"]`)) ||
+      screen.querySelector('.row-next-watch .billboard') ||
+      screen.querySelector('.home-hero-slide-host .btn-primary');
+    if (next instanceof HTMLElement) next.focus({ preventScroll: true });
+    showToast('Removed from Continue Watching');
+  } catch (error) {
+    button.disabled = false;
+    showToast(error instanceof Error ? error.message : 'Could not remove');
+  }
+}
+
 let downloadRefreshTimer = null;
 
 function stopDownloadRefresh() {
@@ -2403,7 +2529,7 @@ function renderCategoryPage({
     sort,
     showSearchJump: nav === 'movies' || nav === 'series',
     showMovieFilters: isMovies,
-    hideCountChip: false,
+    hideCountChip: useOverlayHero,
     overlay: useOverlayHero,
     filters,
     decades,
@@ -2622,6 +2748,7 @@ function renderRows(rows) {
                     posterButton(item, {
                       showNewBadge: false,
                       layout: isLandscape ? 'landscape' : 'poster',
+                      continueWatching: row.id === 'continue',
                     }),
                   )
                   .join('')
@@ -3882,6 +4009,7 @@ async function showHome() {
 
   screen.innerHTML = heroHtml + renderRows(data.rows);
   bindHeroActions(screen);
+  bindContinueWatchingRemove(screen);
   bindHomeHeroCarousel(screen);
   syncHomeHeroChrome();
   if (homeHeroItems[0]) {
@@ -4009,6 +4137,10 @@ function teardownTrailerHeroBillboard() {
   host?.classList.remove('is-visible');
 }
 
+function heroBillboardNavActive() {
+  return currentNav === 'trailers' || currentNav === 'streaming' || currentNav === 'cinema';
+}
+
 function mountTrailerHeroBillboard(clip) {
   teardownTrailerHeroBillboard();
   if (prefersReducedMotion()) return;
@@ -4020,10 +4152,10 @@ function mountTrailerHeroBillboard(clip) {
   // Defer iframe load so the trailers page paints first (backdrop + UI stay snappy).
   trailerHeroBillboardTimer = window.setTimeout(() => {
     trailerHeroBillboardTimer = null;
-    if (!host.isConnected || currentNav !== 'trailers') return;
+    if (!host.isConnected || !heroBillboardNavActive()) return;
     frame.src = url;
     const reveal = () => {
-      if (trailerHeroBillboardRevealed || !host.isConnected || currentNav !== 'trailers') return;
+      if (trailerHeroBillboardRevealed || !host.isConnected || !heroBillboardNavActive()) return;
       trailerHeroBillboardRevealed = true;
       host.classList.add('is-visible');
       // Apply remembered speaker setting after YouTube accepts the player.
@@ -4031,7 +4163,7 @@ function mountTrailerHeroBillboard(clip) {
       // Match Home/Movies hero preview length — then fade back to the still.
       trailerHeroBillboardEndTimer = window.setTimeout(() => {
         trailerHeroBillboardEndTimer = null;
-        if (!host.isConnected || currentNav !== 'trailers') return;
+        if (!host.isConnected || !heroBillboardNavActive()) return;
         sendTrailerHeroCommand('mute');
         sendTrailerHeroCommand('pauseVideo');
         host.classList.remove('is-visible');
@@ -4549,12 +4681,15 @@ async function playTrailerForTmdbCard(button) {
     button.disabled = false;
     if (caption) caption.textContent = originalCaption;
     const yearRaw = Number(button.dataset.trailerYear);
+    const catalogItem = findTmdbCatalogItem(tmdbId, mediaType);
     openTrailerClips(title, clips, {
       mediaType,
       tmdbId,
       libraryId: null,
-      posterUrl: button.dataset.trailerPoster || null,
-      year: Number.isFinite(yearRaw) && yearRaw > 0 ? yearRaw : null,
+      posterUrl: button.dataset.trailerPoster || catalogItem?.posterUrl || null,
+      year: Number.isFinite(yearRaw) && yearRaw > 0 ? yearRaw : catalogItem?.year || null,
+      overview: button.dataset.trailerOverview || catalogItem?.overview || null,
+      cast: catalogItem?.cast,
     });
   } catch {
     if (caption) caption.textContent = 'Trailer unavailable';
@@ -4593,20 +4728,6 @@ let streamingHeroPendingIndex = null;
 let streamingHeroSwapTimer = 0;
 let streamingHeroMeta = { providerKey: 'netflix', providerName: 'Netflix' };
 
-const STREAMING_REGION_NAMES = {
-  PT: 'Portugal',
-  US: 'United States',
-  GB: 'United Kingdom',
-  AU: 'Australia',
-  CA: 'Canada',
-  IE: 'Ireland',
-  ES: 'Spain',
-  FR: 'France',
-  DE: 'Germany',
-  BR: 'Brazil',
-  NZ: 'New Zealand',
-};
-
 const STREAMING_SHORT_NAMES = {
   netflix: 'Netflix',
   prime: 'Prime',
@@ -4632,11 +4753,6 @@ async function ensureStreamingCache({ force = false } = {}) {
     rails: Array.isArray(data.rails) ? data.rails : [],
   };
   return cachedStreaming;
-}
-
-function streamingRegionLabel(code) {
-  const region = String(code || '').toUpperCase();
-  return STREAMING_REGION_NAMES[region] || region || 'your region';
 }
 
 function streamingShortName(railOrKey) {
@@ -4719,21 +4835,23 @@ function streamingServicePillHtml(rail, { active = false } = {}) {
   const key = String(rail.providerKey || '');
   const name = streamingShortName(rail);
   return `
-    <button class="streaming-pill${active ? ' is-active' : ''}" type="button"
+    <button class="category-overlay-control category-overlay-toggle${active ? ' is-active' : ''}" type="button"
       data-streaming-focus="${escapeHtml(key)}" tabindex="0"
       aria-pressed="${active ? 'true' : 'false'}"
       title="${escapeHtml(name)} Top 10">
-      ${escapeHtml(name)}
+      <span class="category-overlay-dot" aria-hidden="true"></span>
+      <span>${escapeHtml(name)}</span>
     </button>`;
 }
 
 function streamingAllServicesPillHtml({ active = false } = {}) {
   return `
-    <button class="streaming-pill streaming-pill--all${active ? ' is-active' : ''}" type="button"
+    <button class="category-overlay-control category-overlay-toggle${active ? ' is-active' : ''}" type="button"
       data-streaming-focus="all" tabindex="0"
       aria-pressed="${active ? 'true' : 'false'}"
       title="All streaming Top 10 rails">
-      All Services
+      <span class="category-overlay-dot" aria-hidden="true"></span>
+      <span>All Services</span>
     </button>`;
 }
 
@@ -4775,7 +4893,7 @@ function renderStreamingHero(item, providerKey, providerName) {
     : null;
   const soundOn = isIntroSoundEnabled();
   const watchLabel = `Watch on ${providerName}`;
-  const metaBits = [providerName, item.year, item.rank ? `#${item.rank}` : null].filter(Boolean).join(' · ');
+  const title = displayTitle(item.title);
   return `
     <section class="hero ${heroArtUrl ? 'has-backdrop' : 'poster-only'} streaming-hero">
       ${
@@ -4788,12 +4906,8 @@ function renderStreamingHero(item, providerKey, providerName) {
         <iframe id="hero-trailer-frame" title="Trailer preview" allow="autoplay; encrypted-media" allowfullscreen tabindex="-1"></iframe>
       </div>
       <div class="hero-copy">
-        <h1>${escapeHtml(displayTitle(item.title))}</h1>
-        <div class="hero-meta">
-          <span class="hero-meta-badge hero-meta-badge--new">${escapeHtml(providerName)}</span>
-          <span class="hero-meta-sep" aria-hidden="true">•</span>
-          <span class="hero-meta-text">${escapeHtml(metaBits)}</span>
-        </div>
+        ${heroBrandMarkup(item, title)}
+        <div class="hero-cast-slot">${heroCastMarkup(item.cast)}</div>
         ${
           item.overview
             ? `<p class="hero-overview">${escapeHtml(truncateHeroOverview(item.overview))}</p>`
@@ -4802,7 +4916,7 @@ function renderStreamingHero(item, providerKey, providerName) {
         <div class="hero-actions">
           <button class="btn btn-primary" type="button"
             data-streaming-launch="${escapeHtml(providerKey)}"
-            data-streaming-title="${escapeHtml(displayTitle(item.title))}"
+            data-streaming-title="${escapeHtml(title)}"
             data-streaming-tmdb="${escapeHtml(String(item.tmdbId || ''))}"
             data-streaming-year="${escapeHtml(String(item.year || ''))}"
             tabindex="0">
@@ -4812,16 +4926,17 @@ function renderStreamingHero(item, providerKey, providerName) {
           <button class="btn btn-secondary" type="button"
             data-trailer-tmdb-type="movie"
             data-trailer-tmdb-id="${escapeHtml(String(item.tmdbId || ''))}"
-            data-trailer-title="${escapeHtml(displayTitle(item.title))}"
+            data-trailer-title="${escapeHtml(title)}"
             data-trailer-year="${escapeHtml(String(item.year || ''))}"
             data-trailer-poster="${escapeHtml(item.posterUrl || '')}"
+            data-trailer-overview="${escapeHtml(item.overview || '')}"
             tabindex="0">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V4h-4z"/></svg>
             Trailer
           </button>
           <button class="btn btn-secondary" type="button"
             data-streaming-wishlist-tmdb="${escapeHtml(String(item.tmdbId || ''))}"
-            data-streaming-wishlist-title="${escapeHtml(displayTitle(item.title))}"
+            data-streaming-wishlist-title="${escapeHtml(title)}"
             data-streaming-wishlist-year="${escapeHtml(String(item.year || ''))}"
             data-streaming-wishlist-poster="${escapeHtml(item.posterUrl || '')}"
             tabindex="0">
@@ -4919,6 +5034,17 @@ function setStreamingHeroIndex(nextIndex, { focusPlay = false } = {}) {
     host.classList.remove('is-out');
     host.classList.add('is-in');
     if (focusPlay) focusStreamingHeroPlay();
+    void enrichTmdbHeroBranding(item, host, {
+      mediaType: item?.mediaType === 'series' ? 'series' : 'movie',
+      isStillCurrent: () => streamingHeroItems[streamingHeroIndex] === item,
+    });
+    const neighbor = streamingHeroItems[(streamingHeroIndex + 1) % count];
+    if (neighbor) {
+      void enrichTmdbHeroBranding(neighbor, null, {
+        mediaType: neighbor.mediaType === 'series' ? 'series' : 'movie',
+        isStillCurrent: () => streamingHeroItems[streamingHeroIndex] === neighbor,
+      });
+    }
     streamingHeroSwapTimer = 0;
   }, 140);
 }
@@ -5051,7 +5177,7 @@ async function addStreamingTitleToWishlist(button) {
   }
 }
 
-function renderStreamingHubScreen(region, rails, focusProvider) {
+function renderStreamingHubScreen(rails, focusProvider) {
   const focus = resolveStreamingFocus(rails, focusProvider);
   const visible =
     focus === 'all' ? rails : rails.filter((rail) => rail.providerKey === focus);
@@ -5062,16 +5188,12 @@ function renderStreamingHubScreen(region, rails, focusProvider) {
   streamingHeroIndex = 0;
   streamingHeroPendingIndex = null;
   streamingHeroMeta = { providerKey, providerName };
-  const regionCode = String(region || '').toUpperCase();
-  const regionName = streamingRegionLabel(regionCode);
   const overlayBar = `
     <div class="category-overlay-bar streaming-overlay-bar">
-      <div class="category-overlay-left">
+      <div class="category-overlay-left" role="tablist" aria-label="Streaming services">
         <h1>Streaming</h1>
-        <span class="row-pill row-pill-soft">${escapeHtml(regionCode || 'US')}</span>
-      </div>
-      <div class="category-overlay-right">
-        <span class="streaming-hub-sub-inline">Top 10 in ${escapeHtml(regionName)}</span>
+        ${streamingAllServicesPillHtml({ active: focus === 'all' })}
+        ${rails.map((rail) => streamingServicePillHtml(rail, { active: focus === rail.providerKey })).join('')}
       </div>
     </div>`;
 
@@ -5084,10 +5206,6 @@ function renderStreamingHubScreen(region, rails, focusProvider) {
             ? renderStreamingHeroCarousel(streamingHeroItems, providerKey, providerName, 0)
             : `<section class="hero poster-only"><div class="hero-copy"><h1>Streaming</h1><p class="hero-overview">No titles for this service right now.</p></div></section>`
         }
-      </div>
-      <div class="streaming-service-pills" role="tablist" aria-label="Streaming services">
-        ${streamingAllServicesPillHtml({ active: focus === 'all' })}
-        ${rails.map((rail) => streamingServicePillHtml(rail, { active: focus === rail.providerKey })).join('')}
       </div>
       ${
         visible.length
@@ -5103,7 +5221,7 @@ async function showStreamingHub(options = {}) {
   setActiveNav('streaming');
 
   try {
-    const { region, rails } = await ensureStreamingCache();
+    const { rails } = await ensureStreamingCache();
     if (!rails.length) {
       screen.innerHTML = `
         <div class="streaming-hub">
@@ -5121,7 +5239,7 @@ async function showStreamingHub(options = {}) {
     );
     streamingFocusProvider = focusProvider;
 
-    screen.innerHTML = renderStreamingHubScreen(region, rails, focusProvider);
+    screen.innerHTML = renderStreamingHubScreen(rails, focusProvider);
     bindStreamingServiceCards(screen);
     bindStreamingHeroActions(screen);
     bindStreamingHeroCarousel(screen);
@@ -5130,6 +5248,23 @@ async function showStreamingHub(options = {}) {
     bindHeroActions(screen);
     syncSoundToggle();
     window.scrollTo(0, 0);
+    const streamingLead = streamingHeroItems[0];
+    if (streamingLead) {
+      void enrichTmdbHeroBranding(
+        streamingLead,
+        screen.querySelector('.streaming-hero-slide-host'),
+        {
+          mediaType: streamingLead.mediaType === 'series' ? 'series' : 'movie',
+          isStillCurrent: () => streamingHeroItems[streamingHeroIndex] === streamingLead,
+        },
+      );
+      if (streamingHeroItems[1]) {
+        void enrichTmdbHeroBranding(streamingHeroItems[1], null, {
+          mediaType: streamingHeroItems[1].mediaType === 'series' ? 'series' : 'movie',
+          isStillCurrent: () => streamingHeroItems[streamingHeroIndex] === streamingHeroItems[1],
+        });
+      }
+    }
 
     const focusKey = options.restoreFocusKey || focusProvider;
     const preferHero = !options.restoreFocusKey;
@@ -5174,6 +5309,462 @@ async function showStreamingHub(options = {}) {
   }
 }
 
+let cachedCinema = { region: '', rails: [] };
+let cinemaFocusRail = 'now';
+let cinemaHeroItems = [];
+let cinemaHeroIndex = 0;
+let cinemaHeroPendingIndex = null;
+let cinemaHeroSwapTimer = 0;
+let cinemaHeroMeta = { railKey: 'now', railName: 'Now in Cinemas' };
+
+async function ensureCinemaCache({ force = false } = {}) {
+  if (!force && cachedCinema.rails.length) return cachedCinema;
+  const data = await fetchJson('/api/tv/cinema');
+  cachedCinema = {
+    region: String(data.region || 'US'),
+    rails: Array.isArray(data.rails) ? data.rails : [],
+  };
+  return cachedCinema;
+}
+
+function resolveCinemaFocus(rails, requested) {
+  const keys = (rails || []).map((rail) => rail.railKey);
+  if (requested === 'all') return 'all';
+  if (requested && keys.includes(requested)) return requested;
+  if (keys.includes('now')) return 'now';
+  return keys[0] || 'all';
+}
+
+function pickCinemaHeroRail(rails, focus) {
+  if (!rails?.length) return null;
+  if (focus === 'all') {
+    return rails.find((rail) => rail.railKey === 'now') || rails[0];
+  }
+  return rails.find((rail) => rail.railKey === focus) || rails[0];
+}
+
+function cinemaRailPillHtml(rail, { active = false } = {}) {
+  const key = String(rail.railKey || '');
+  const name = String(rail.railName || key || 'Cinema');
+  return `
+    <button class="category-overlay-control category-overlay-toggle${active ? ' is-active' : ''}" type="button"
+      data-cinema-focus="${escapeHtml(key)}" tabindex="0"
+      aria-pressed="${active ? 'true' : 'false'}"
+      title="${escapeHtml(name)}">
+      <span class="category-overlay-dot" aria-hidden="true"></span>
+      <span>${escapeHtml(name)}</span>
+    </button>`;
+}
+
+function cinemaAllRailsPillHtml({ active = false } = {}) {
+  return `
+    <button class="category-overlay-control category-overlay-toggle${active ? ' is-active' : ''}" type="button"
+      data-cinema-focus="all" tabindex="0"
+      aria-pressed="${active ? 'true' : 'false'}"
+      title="Now in Cinemas and Coming Soon">
+      <span class="category-overlay-dot" aria-hidden="true"></span>
+      <span>All Cinema</span>
+    </button>`;
+}
+
+function bindCinemaRailCards(root) {
+  root?.querySelectorAll('[data-cinema-focus]').forEach((button) => {
+    if (button.dataset.clickBound) return;
+    button.dataset.clickBound = '1';
+    button.addEventListener('click', () => {
+      const focus = button.dataset.cinemaFocus || 'now';
+      void showCinemaHub({ focusRail: focus, restoreFocusKey: focus });
+    });
+  });
+}
+
+function renderCinemaRows(rails) {
+  return (rails || [])
+    .filter((rail) => rail?.items?.length)
+    .map((rail) => {
+      const slug = String(rail.railKey || 'cinema').replace(/[^a-z0-9-]/gi, '');
+      return `
+        <section class="row row-streaming row-cinema-${slug}" data-cinema-rail="${escapeHtml(rail.railKey || '')}">
+          <div class="row-heading">
+            <h2 class="row-title">${escapeHtml(rail.railName || 'Cinema')}</h2>
+            <span class="row-pill row-pill-soft">${escapeHtml(String(rail.items.length))}</span>
+          </div>
+          <div class="rail rail-streaming-top10">
+            ${rail.items.map((item) => posterButton(item)).join('')}
+          </div>
+        </section>`;
+    })
+    .join('');
+}
+
+function renderCinemaHero(item, railName) {
+  if (!item) return '';
+  const heroArtUrl = item.backdropUrl
+    ? String(item.backdropUrl).replace('/t/p/w780/', '/t/p/w1280/')
+    : null;
+  const soundOn = isIntroSoundEnabled();
+  const title = displayTitle(item.title);
+  return `
+    <section class="hero ${heroArtUrl ? 'has-backdrop' : 'poster-only'} streaming-hero cinema-hero">
+      ${
+        heroArtUrl
+          ? `<div class="hero-art" style="background-image:url('${escapeHtml(heroArtUrl)}')"></div>`
+          : `<div class="hero-art hero-art-fallback"></div>
+             <div class="hero-side-poster">${posterMarkup(item)}</div>`
+      }
+      <div id="hero-trailer-billboard" class="hero-trailer-billboard" aria-hidden="true">
+        <iframe id="hero-trailer-frame" title="Trailer preview" allow="autoplay; encrypted-media" allowfullscreen tabindex="-1"></iframe>
+      </div>
+      <div class="hero-copy">
+        ${heroBrandMarkup(item, title)}
+        <div class="hero-cast-slot">${heroCastMarkup(item.cast)}</div>
+        ${
+          item.overview
+            ? `<p class="hero-overview">${escapeHtml(truncateHeroOverview(item.overview))}</p>`
+            : '<p class="hero-overview">No plot summary available yet.</p>'
+        }
+        <div class="hero-actions">
+          <button class="btn btn-primary" type="button"
+            data-trailer-tmdb-type="movie"
+            data-trailer-tmdb-id="${escapeHtml(String(item.tmdbId || ''))}"
+            data-trailer-title="${escapeHtml(title)}"
+            data-trailer-year="${escapeHtml(String(item.year || ''))}"
+            data-trailer-poster="${escapeHtml(item.posterUrl || '')}"
+            data-trailer-overview="${escapeHtml(item.overview || '')}"
+            tabindex="0">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V4h-4z"/></svg>
+            Trailer
+          </button>
+          <button class="btn btn-secondary" type="button"
+            data-streaming-wishlist-tmdb="${escapeHtml(String(item.tmdbId || ''))}"
+            data-streaming-wishlist-title="${escapeHtml(title)}"
+            data-streaming-wishlist-year="${escapeHtml(String(item.year || ''))}"
+            data-streaming-wishlist-poster="${escapeHtml(item.posterUrl || '')}"
+            tabindex="0">
+            Add to Downloads
+          </button>
+          ${heroMuteButtonHtml(soundOn)}
+        </div>
+      </div>
+    </section>`;
+}
+
+function renderCinemaHeroCarousel(items, railName, startIndex = 0) {
+  if (!items.length) return '';
+  const multi = items.length > 1;
+  const safeIndex = Math.max(0, Math.min(startIndex, items.length - 1));
+  const dots = multi
+    ? `<div class="streaming-hero-dots" role="tablist" tabindex="0" aria-label="Cinema titles — Left and Right to browse">
+        ${items
+          .map(
+            (_, i) =>
+              `<button type="button" class="streaming-hero-dot${i === safeIndex ? ' is-active' : ''}" data-cinema-hero-index="${i}" role="tab" aria-selected="${i === safeIndex ? 'true' : 'false'}" tabindex="-1" aria-label="Title ${i + 1} of ${items.length}"></button>`,
+          )
+          .join('')}
+      </div>`
+    : '';
+  const nav = multi
+    ? `<button type="button" class="streaming-hero-nav streaming-hero-prev" data-cinema-hero-dir="-1" tabindex="-1" aria-label="Previous cinema title">
+         <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>
+       </button>
+       <button type="button" class="streaming-hero-nav streaming-hero-next" data-cinema-hero-dir="1" tabindex="-1" aria-label="Next cinema title">
+         <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
+       </button>`
+    : '';
+  return `
+    <div class="streaming-hero-carousel${multi ? ' is-multi' : ''}" data-cinema-hero-count="${items.length}">
+      <div class="streaming-hero-slide-host">
+        ${renderCinemaHero(items[safeIndex], railName)}
+      </div>
+      ${nav}
+      ${dots}
+    </div>`;
+}
+
+function syncCinemaHeroChrome() {
+  const carousel = screen?.querySelector('.streaming-hero-carousel');
+  if (!carousel || !cinemaHeroItems.length) return;
+  const displayIdx = cinemaHeroPendingIndex ?? cinemaHeroIndex;
+  carousel.querySelectorAll('.streaming-hero-dot').forEach((dot, i) => {
+    const active = i === displayIdx;
+    dot.classList.toggle('is-active', active);
+    dot.setAttribute('aria-selected', active ? 'true' : 'false');
+    dot.tabIndex = -1;
+  });
+  const prev = carousel.querySelector('.streaming-hero-prev');
+  const next = carousel.querySelector('.streaming-hero-next');
+  if (prev) prev.disabled = cinemaHeroItems.length < 2;
+  if (next) next.disabled = cinemaHeroItems.length < 2;
+}
+
+function focusCinemaHeroPlay() {
+  const play = screen?.querySelector('.streaming-hero-slide-host .hero .btn-primary');
+  if (play instanceof HTMLElement) play.focus({ preventScroll: true });
+}
+
+async function enrichCinemaHeroBranding(item, host) {
+  if (!item?.tmdbId) return;
+  const apply = (target) => {
+    if (!target?.isConnected) return;
+    applyHeroLogoSlot(target, item.logoUrl);
+    const slot = target.querySelector('.hero-cast-slot');
+    if (slot) slot.innerHTML = heroCastMarkup(item.cast);
+  };
+  if (Object.prototype.hasOwnProperty.call(item, 'logoUrl')) {
+    apply(host);
+    return;
+  }
+  try {
+    const data = await fetchJson(`/api/tv/cinema/${item.tmdbId}/branding`);
+    item.cast = Array.isArray(data?.cast) ? data.cast.slice(0, 3) : [];
+    item.logoUrl = typeof data?.logoUrl === 'string' && data.logoUrl.trim() ? data.logoUrl.trim() : null;
+    const liveHost =
+      host?.isConnected
+        ? host
+        : screen?.querySelector('.cinema-hub .streaming-hero-slide-host') || null;
+    if (currentNav !== 'cinema') return;
+    if (cinemaHeroItems[cinemaHeroIndex] !== item) return;
+    apply(liveHost);
+  } catch {
+    item.cast = item.cast || [];
+    item.logoUrl = null;
+    if (currentNav !== 'cinema') return;
+    if (cinemaHeroItems[cinemaHeroIndex] !== item) return;
+    apply(
+      host?.isConnected
+        ? host
+        : screen?.querySelector('.cinema-hub .streaming-hero-slide-host') || null,
+    );
+  }
+}
+
+function bindCinemaHeroSlide(host) {
+  bindStreamingHeroActions(host);
+  bindHeroActions(host);
+  bindPosterClicks(host);
+  const item = cinemaHeroItems[cinemaHeroPendingIndex ?? cinemaHeroIndex];
+  void enrichCinemaHeroBranding(item, host);
+}
+
+function setCinemaHeroIndex(nextIndex, { focusPlay = false } = {}) {
+  if (!cinemaHeroItems.length) return;
+  const count = cinemaHeroItems.length;
+  const index = ((Number(nextIndex) % count) + count) % count;
+  cinemaHeroPendingIndex = index;
+  syncCinemaHeroChrome();
+
+  if (index === cinemaHeroIndex && screen?.querySelector('.streaming-hero-slide-host .hero')) {
+    if (focusPlay) focusCinemaHeroPlay();
+    return;
+  }
+
+  const host = screen?.querySelector('.streaming-hero-slide-host');
+  if (!host) return;
+
+  host.classList.remove('is-in');
+  host.classList.add('is-out');
+  window.clearTimeout(cinemaHeroSwapTimer);
+
+  cinemaHeroSwapTimer = window.setTimeout(() => {
+    const applied = cinemaHeroPendingIndex ?? index;
+    cinemaHeroIndex = applied;
+    const item = cinemaHeroItems[cinemaHeroIndex];
+    host.innerHTML = renderCinemaHero(item, cinemaHeroMeta.railName);
+    bindCinemaHeroSlide(host);
+    syncSoundToggle();
+    syncCinemaHeroChrome();
+    host.classList.remove('is-out');
+    host.classList.add('is-in');
+    if (focusPlay) focusCinemaHeroPlay();
+    cinemaHeroSwapTimer = 0;
+    if (item?.tmdbId) {
+      void fetchJson(`/api/tv/trailers/tmdb/movie/${item.tmdbId}`)
+        .then((data) => {
+          if (currentNav !== 'cinema') return;
+          const clip = (data.items || [])[0];
+          if (clip?.key) mountTrailerHeroBillboard(clip);
+        })
+        .catch(() => {});
+    }
+  }, 140);
+}
+
+function shiftCinemaHero(delta, opts) {
+  if (cinemaHeroItems.length < 2) return false;
+  const base = cinemaHeroPendingIndex ?? cinemaHeroIndex;
+  setCinemaHeroIndex(base + delta, opts);
+  return true;
+}
+
+function bindCinemaHeroCarousel(root) {
+  const carousel = root?.querySelector('.streaming-hero-carousel');
+  if (!carousel || cinemaHeroItems.length < 2) return;
+
+  carousel.querySelectorAll('[data-cinema-hero-dir]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      shiftCinemaHero(Number(btn.dataset.cinemaHeroDir) || 1, { focusPlay: false });
+    });
+  });
+
+  carousel.querySelectorAll('[data-cinema-hero-index]').forEach((dot) => {
+    dot.addEventListener('click', () => {
+      setCinemaHeroIndex(Number(dot.dataset.cinemaHeroIndex) || 0, { focusPlay: true });
+    });
+  });
+
+  const pager = carousel.querySelector('.streaming-hero-dots');
+  if (pager instanceof HTMLElement) {
+    pager.addEventListener('keydown', (event) => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      shiftCinemaHero(event.key === 'ArrowRight' ? 1 : -1, { focusPlay: false });
+      pager.focus({ preventScroll: true });
+    });
+  }
+
+  let pointerId = null;
+  let startX = 0;
+  let tracking = false;
+  const onDown = (event) => {
+    if (event.button != null && event.button !== 0) return;
+    if (event.target instanceof Element && event.target.closest('button, a, input')) return;
+    pointerId = event.pointerId;
+    startX = event.clientX;
+    tracking = true;
+    try {
+      carousel.setPointerCapture(pointerId);
+    } catch {
+      /* ignore */
+    }
+  };
+  const onUp = (event) => {
+    if (!tracking || (pointerId != null && event.pointerId !== pointerId)) return;
+    tracking = false;
+    const dx = event.clientX - startX;
+    if (Math.abs(dx) > 56) shiftCinemaHero(dx < 0 ? 1 : -1, { focusPlay: false });
+    pointerId = null;
+  };
+  const onCancel = () => {
+    tracking = false;
+    pointerId = null;
+  };
+  carousel.addEventListener('pointerdown', onDown);
+  carousel.addEventListener('pointerup', onUp);
+  carousel.addEventListener('pointercancel', onCancel);
+}
+
+function renderCinemaHubScreen(rails, focusRail) {
+  const focus = resolveCinemaFocus(rails, focusRail);
+  const visible = focus === 'all' ? rails : rails.filter((rail) => rail.railKey === focus);
+  const heroRail = pickCinemaHeroRail(rails, focus);
+  const railName = heroRail?.railName || 'Cinema';
+  cinemaHeroItems = Array.isArray(heroRail?.items) ? heroRail.items.slice(0, 10) : [];
+  cinemaHeroIndex = 0;
+  cinemaHeroPendingIndex = null;
+  cinemaHeroMeta = { railKey: heroRail?.railKey || focus || 'now', railName };
+  const overlayBar = `
+    <div class="category-overlay-bar streaming-overlay-bar">
+      <div class="category-overlay-left" role="tablist" aria-label="Cinema lists">
+        <h1>Cinema</h1>
+        ${cinemaAllRailsPillHtml({ active: focus === 'all' })}
+        ${rails.map((rail) => cinemaRailPillHtml(rail, { active: focus === rail.railKey })).join('')}
+      </div>
+    </div>`;
+
+  return `
+    <div class="streaming-hub cinema-hub">
+      <div class="category-hero-stage">
+        ${overlayBar}
+        ${
+          cinemaHeroItems.length
+            ? renderCinemaHeroCarousel(cinemaHeroItems, railName, 0)
+            : `<section class="hero poster-only"><div class="hero-copy"><h1>Cinema</h1><p class="hero-overview">No cinema titles for this country right now.</p></div></section>`
+        }
+      </div>
+      ${
+        visible.length
+          ? renderCinemaRows(visible)
+          : `<div class="empty">No cinema titles for this list right now.</div>`
+      }
+    </div>`;
+}
+
+async function showCinemaHub(options = {}) {
+  stopDownloadRefresh();
+  teardownHeroPreview();
+  setActiveNav('cinema');
+
+  try {
+    const { rails } = await ensureCinemaCache();
+    if (!rails.length) {
+      screen.innerHTML = `
+        <div class="streaming-hub cinema-hub">
+          <div class="category-bar streaming-hub-bar">
+            <h1>Cinema</h1>
+          </div>
+          <div class="empty">No cinema listings available for your region yet. Check your TMDB API key and weather home country in Admin.</div>
+        </div>`;
+      return;
+    }
+
+    const focusRail = resolveCinemaFocus(rails, options.focusRail || cinemaFocusRail || 'now');
+    cinemaFocusRail = focusRail;
+
+    screen.innerHTML = renderCinemaHubScreen(rails, focusRail);
+    bindCinemaRailCards(screen);
+    bindCinemaHeroCarousel(screen);
+    syncCinemaHeroChrome();
+    bindPosterClicks(screen);
+    bindStreamingHeroActions(screen);
+    bindHeroActions(screen);
+    syncSoundToggle();
+    window.scrollTo(0, 0);
+    void enrichCinemaHeroBranding(
+      cinemaHeroItems[0],
+      screen.querySelector('.cinema-hub .streaming-hero-slide-host'),
+    );
+
+    const focusKey = options.restoreFocusKey || focusRail;
+    const preferHero = !options.restoreFocusKey;
+    if (preferHero) {
+      const heroPlay = screen.querySelector('.streaming-hero-slide-host .hero .btn-primary');
+      if (heroPlay instanceof HTMLElement) {
+        heroPlay.focus({ preventScroll: true });
+      } else {
+        focusFirst();
+      }
+    } else {
+      const railBtn =
+        screen.querySelector(`[data-cinema-focus="${focusKey}"]`) ||
+        screen.querySelector('[data-cinema-focus="now"]');
+      if (railBtn instanceof HTMLElement) {
+        railBtn.focus({ preventScroll: true });
+      } else {
+        focusFirst();
+      }
+    }
+
+    const lead = cinemaHeroItems[0];
+    if (lead?.tmdbId) {
+      void fetchJson(`/api/tv/trailers/tmdb/movie/${lead.tmdbId}`)
+        .then((data) => {
+          if (currentNav !== 'cinema') return;
+          const clip = (data.items || [])[0];
+          if (clip?.key) mountTrailerHeroBillboard(clip);
+        })
+        .catch(() => {});
+    }
+  } catch {
+    screen.innerHTML = `
+      <div class="streaming-hub cinema-hub">
+        <div class="category-bar streaming-hub-bar">
+          <h1>Cinema</h1>
+        </div>
+        <div class="empty">Could not load cinema listings right now.</div>
+      </div>`;
+  }
+}
+
 /** Latest Trailers hero carousel (same slide UX as Home Movies). */
 let trailerHeroItems = [];
 let trailerHeroIndex = 0;
@@ -5184,13 +5775,6 @@ function renderLatestTrailerHero(item, index) {
     ? item.backdropUrl.replace('/t/p/w780/', '/t/p/w1280/')
     : null;
   const soundOn = isIntroSoundEnabled();
-  const leadMeta = [
-    item.mediaType === 'series' ? 'TV Series' : 'Movie',
-    item.year,
-    item.trailer?.name || 'Official Trailer',
-  ]
-    .filter(Boolean)
-    .join(' · ');
   const libraryId = Number(item.libraryId);
   const hasLibrary = Number.isFinite(libraryId) && libraryId > 0;
   const moreInfoBtn = hasLibrary
@@ -5215,25 +5799,13 @@ function renderLatestTrailerHero(item, index) {
       <div id="hero-trailer-billboard" class="hero-trailer-billboard" aria-hidden="true">
         <iframe id="hero-trailer-frame" title="Trailer preview" allow="autoplay; encrypted-media" allowfullscreen tabindex="-1"></iframe>
       </div>
-      <button
-        class="hero-mute"
-        type="button"
-        tabindex="0"
-        aria-pressed="${soundOn ? 'true' : 'false'}"
-        title="${soundOn ? 'Mute sound' : 'Unmute sound'}"
-      >
-        <svg class="icon-sound-on" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4zm11.5 3a3.5 3.5 0 0 0-1.5-2.9v5.8A3.5 3.5 0 0 0 15.5 12z"/></svg>
-        <svg class="icon-sound-off" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4zm12.5 3l2.1-2.1 1.4 1.4L18 13.4l2 2-1.4 1.4-2.1-2.1-2.1 2.1-1.4-1.4 2.1-2 2.1-2.1-1.4-1.4z"/></svg>
-      </button>
       <div class="hero-copy">
-        <div class="hero-logo-slot">${heroLogoMarkup(item.logoUrl)}</div>
-        <h1${item.logoUrl ? ' hidden' : ''}>${escapeHtml(item.title)}</h1>
-        <div class="hero-meta"><span class="hero-meta-badge hero-meta-badge--new">TRAILER</span><span class="hero-meta-sep" aria-hidden="true">•</span><span class="hero-meta-text">${escapeHtml(leadMeta)}</span></div>
-        ${heroCastMarkup(item.cast)}
+        ${heroBrandMarkup(item, item.title)}
+        <div class="hero-cast-slot">${heroCastMarkup(item.cast)}</div>
         ${
           item.overview
             ? `<p class="hero-overview">${escapeHtml(truncateHeroOverview(item.overview))}</p>`
-            : ''
+            : '<p class="hero-overview">No plot summary available yet.</p>'
         }
         <div class="hero-actions">
           <button class="btn btn-primary" type="button" data-latest-trailer-idx="${index}" tabindex="0">
@@ -5241,6 +5813,7 @@ function renderLatestTrailerHero(item, index) {
             Watch Trailer
           </button>
           ${moreInfoBtn}
+          ${heroMuteButtonHtml(soundOn)}
         </div>
       </div>
     </section>`;
@@ -7783,6 +8356,9 @@ function goNav(name) {
   if (name === 'streaming') {
     return showStreamingHub({ focusProvider: streamingFocusProvider || 'netflix' });
   }
+  if (name === 'cinema') {
+    return showCinemaHub({ focusRail: cinemaFocusRail || 'now' });
+  }
   if (name === 'search') return showSearch();
   return showHome();
 }
@@ -8223,6 +8799,19 @@ function handleTopnavDownToContent(el, event) {
     }
   }
 
+  if (currentNav === 'streaming' || currentNav === 'cinema') {
+    const first =
+      screen?.querySelector('.category-overlay-bar button, .category-overlay-bar [tabindex="0"]') ||
+      screen?.querySelector('.hero .btn-primary') ||
+      screen?.querySelector('.row .rail button');
+    if (first instanceof HTMLElement) {
+      event.preventDefault();
+      focusDpadTarget(first);
+      lastDpadNavAt = performance.now();
+      return true;
+    }
+  }
+
   if (currentNav === 'trailers') {
     const first =
       screen?.querySelector('.hero .btn-primary') ||
@@ -8576,6 +9165,27 @@ function handleHomeScreenDpad(current, event) {
     return true;
   }
 
+  if (el.classList.contains('billboard-remove')) {
+    const rows = homeContentRows();
+    const row = el.closest('.row');
+    const rowIdx = rows.indexOf(row);
+    const wrap = el.closest('.billboard-continue');
+    const card = wrap?.querySelector('.billboard');
+    if (rowIdx < 0) return false;
+    event.preventDefault();
+    if (horizontal) {
+      const cards = homeRowCards(row);
+      const cardIdx = card instanceof HTMLElement ? cards.indexOf(card) : -1;
+      const neighbor = goingRight ? cards[cardIdx + 1] : cards[cardIdx - 1];
+      if (neighbor) focusHomeEl(neighbor, event);
+    } else if (key === 'ArrowUp') {
+      if (card instanceof HTMLElement) focusHomeEl(card, event);
+    } else if (rowIdx < rows.length - 1) {
+      focusHomeRow(rows[rowIdx + 1], anchorX, event);
+    }
+    return true;
+  }
+
   if (el.matches(HOME_CARD_SELECTOR)) {
     const rows = homeContentRows();
     const row = el.closest('.row');
@@ -8587,8 +9197,13 @@ function handleHomeScreenDpad(current, event) {
     } else if (key === 'ArrowUp') {
       if (rowIdx > 0) focusHomeRow(rows[rowIdx - 1], anchorX, event);
       else if (!focusHomeBelowHeroUp(event)) focusHomeTopnav(event);
-    } else if (rowIdx < rows.length - 1) {
-      focusHomeRow(rows[rowIdx + 1], anchorX, event);
+    } else {
+      const removeBtn = el.closest('.billboard-continue')?.querySelector('.billboard-remove');
+      if (removeBtn instanceof HTMLElement && isElementVisibleForFocus(removeBtn)) {
+        focusHomeEl(removeBtn, event);
+      } else if (rowIdx < rows.length - 1) {
+        focusHomeRow(rows[rowIdx + 1], anchorX, event);
+      }
     }
     return true;
   }
@@ -8818,26 +9433,37 @@ document.addEventListener('keydown', (event) => {
         current.closest('.trailer-hero-carousel')) ||
       (currentNav === 'streaming' &&
         streamingHeroItems.length > 1 &&
+        current.closest('.streaming-hero-carousel')) ||
+      (currentNav === 'cinema' &&
+        cinemaHeroItems.length > 1 &&
         current.closest('.streaming-hero-carousel')))
   ) {
     const isTrailers = currentNav === 'trailers';
     const isStreaming = currentNav === 'streaming';
-    const slideHostSel = isStreaming
+    const isCinema = currentNav === 'cinema';
+    const usesStreamingChrome = isStreaming || isCinema;
+    const slideHostSel = usesStreamingChrome
       ? '.streaming-hero-slide-host'
       : isTrailers
         ? '.trailer-hero-slide-host'
         : '.home-hero-slide-host';
-    const prevClass = isStreaming
+    const prevClass = usesStreamingChrome
       ? 'streaming-hero-prev'
       : isTrailers
         ? 'trailer-hero-prev'
         : 'home-hero-prev';
-    const nextClass = isStreaming
+    const nextClass = usesStreamingChrome
       ? 'streaming-hero-next'
       : isTrailers
         ? 'trailer-hero-next'
         : 'home-hero-next';
-    const shift = isStreaming ? shiftStreamingHero : isTrailers ? shiftTrailerHero : shiftHomeHero;
+    const shift = isCinema
+      ? shiftCinemaHero
+      : isStreaming
+        ? shiftStreamingHero
+        : isTrailers
+          ? shiftTrailerHero
+          : shiftHomeHero;
     const actions = [
       ...screen.querySelectorAll(
         `${slideHostSel} .hero-actions [tabindex="0"], ${slideHostSel} .hero-actions button`,
@@ -8859,7 +9485,7 @@ document.addEventListener('keydown', (event) => {
       shift(1, { focusPlay: true });
       return;
     }
-    if (onPager && isStreaming) {
+    if (onPager && usesStreamingChrome) {
       event.preventDefault();
       shift(event.key === 'ArrowRight' ? 1 : -1, { focusPlay: false });
       const pager = screen.querySelector('.streaming-hero-dots');

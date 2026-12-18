@@ -168,6 +168,14 @@ CREATE TABLE IF NOT EXISTS profile_watchlist (
 CREATE INDEX IF NOT EXISTS idx_watchlist_profile_added
   ON profile_watchlist(profile_id, created_at DESC);
 
+CREATE TABLE IF NOT EXISTS continue_watching_dismissed (
+  profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  media_type TEXT NOT NULL CHECK (media_type IN ('movie', 'episode')),
+  media_id INTEGER NOT NULL,
+  dismissed_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (profile_id, media_type, media_id)
+);
+
 CREATE TABLE IF NOT EXISTS trailers_cache (
   media_type TEXT NOT NULL CHECK (media_type IN ('movie', 'series')),
   media_id INTEGER NOT NULL,

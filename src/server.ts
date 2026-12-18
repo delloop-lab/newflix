@@ -30,6 +30,7 @@ import {
 } from './services/serverLifecycleLog.js';
 import { getLatestTrailers, getTrailersForMedia, getTrailersForTmdbId } from './services/trailers.js';
 import { getStreamingProviderRails } from './services/streamingCatalog.js';
+import { getCinemaBranding, getCinemaRails, getCinemaWatchProviders } from './services/cinemaCatalog.js';
 import { getEpisodeSkipSegments, getMovieSkipSegments } from './services/introSkip.js';
 import { getRichMovieInfo, getTitleLogoUrl, getTopCast } from './services/tmdb.js';
 import { probeDetailedMediaInfo, probeMediaFile } from './services/mediaCompat.js';
@@ -147,6 +148,7 @@ import {
   updateEpisodeProgress,
   setMovieWatched,
   setEpisodeWatched,
+  dismissContinueWatching,
   setWatchlist,
   setMediaRating,
   type UserRatingValue,
@@ -1295,6 +1297,21 @@ async function main(): Promise<void> {
       return { ok: true };
     },
   );
+  app.post<{ Body: { mediaType?: string; mediaId?: number } }>(
+    '/api/tv/continue-watching/dismiss',
+    async (request, reply) => {
+      const mediaType = request.body?.mediaType === 'episode' ? 'episode' : 'movie';
+      const mediaId = Number(request.body?.mediaId);
+      if (!Number.isFinite(mediaId) || mediaId <= 0) {
+        return reply.code(400).send({ error: 'Invalid mediaId' });
+      }
+      try {
+        return dismissContinueWatching(mediaType, mediaId, reqProfileId(request));
+      } catch (error) {
+        return reply.code(404).send({ error: error instanceof Error ? error.message : String(error) });
+      }
+    },
+  );
   app.post<{ Params: { id: string }; Body: { watched?: boolean } }>(
     '/api/tv/movies/:id/watched',
     async (request, reply) => {
@@ -1519,6 +1536,42 @@ async function main(): Promise<void> {
   );
 
   app.get('/api/tv/streaming', async () => getStreamingProviderRails());
+
+  /** Title logo + top cast for a TMDB movie or series that is not in the library. */
+  app.get<{ Params: { mediaType: string; tmdbId: string } }>(
+    '/api/tv/tmdb/:mediaType/:tmdbId/branding',
+    async (request, reply) => {
+      const mediaType = String(request.params.mediaType || '') === 'series' ? 'series' : 'movie';
+      const tmdbId = Number(request.params.tmdbId);
+      if (!Number.isFinite(tmdbId) || tmdbId <= 0) {
+        return reply.code(400).send({ error: 'Invalid tmdbId' });
+      }
+      const kind = mediaType === 'series' ? 'tv' : 'movie';
+      const [cast, logoUrl] = await Promise.all([
+        getTopCast(kind, tmdbId, 3).catch(() => []),
+        getTitleLogoUrl(kind, tmdbId).catch(() => null),
+      ]);
+      return { cast, logoUrl };
+    },
+  );
+
+  app.get('/api/tv/cinema', async () => getCinemaRails());
+
+  app.get<{ Params: { tmdbId: string } }>('/api/tv/cinema/:tmdbId/providers', async (request, reply) => {
+    const tmdbId = Number(request.params.tmdbId);
+    if (!Number.isFinite(tmdbId) || tmdbId <= 0) {
+      return reply.code(400).send({ error: 'Invalid tmdbId' });
+    }
+    return getCinemaWatchProviders(tmdbId);
+  });
+
+  app.get<{ Params: { tmdbId: string } }>('/api/tv/cinema/:tmdbId/branding', async (request, reply) => {
+    const tmdbId = Number(request.params.tmdbId);
+    if (!Number.isFinite(tmdbId) || tmdbId <= 0) {
+      return reply.code(400).send({ error: 'Invalid tmdbId' });
+    }
+    return getCinemaBranding(tmdbId);
+  });
 
   /** Fire TV deep link for Watch on Netflix/Prime — content id when known, else null. */
   app.get<{

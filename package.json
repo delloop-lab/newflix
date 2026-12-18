@@ -1,6 +1,6 @@
 {
   "name": "newflix",
-  "version": "1.84.0",
+  "version": "1.94.0",
   "private": true,
   "description": "Self-hosted home movie management and playback system",
   "type": "module",
