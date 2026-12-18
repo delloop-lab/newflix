@@ -4587,6 +4587,11 @@ function bindLatestTrailerCards(root, items) {
 let cachedStreaming = { region: '', rails: [] };
 /** Default service on the Streaming page — Netflix when available. */
 let streamingFocusProvider = 'netflix';
+let streamingHeroItems = [];
+let streamingHeroIndex = 0;
+let streamingHeroPendingIndex = null;
+let streamingHeroSwapTimer = 0;
+let streamingHeroMeta = { providerKey: 'netflix', providerName: 'Netflix' };
 
 const STREAMING_REGION_NAMES = {
   PT: 'Portugal',
@@ -4828,6 +4833,160 @@ function renderStreamingHero(item, providerKey, providerName) {
     </section>`;
 }
 
+function renderStreamingHeroCarousel(items, providerKey, providerName, startIndex = 0) {
+  if (!items.length) return '';
+  const multi = items.length > 1;
+  const safeIndex = Math.max(0, Math.min(startIndex, items.length - 1));
+  const dots = multi
+    ? `<div class="streaming-hero-dots" role="tablist" tabindex="0" aria-label="Streaming titles — Left and Right to browse">
+        ${items
+          .map(
+            (_, i) =>
+              `<button type="button" class="streaming-hero-dot${i === safeIndex ? ' is-active' : ''}" data-streaming-hero-index="${i}" role="tab" aria-selected="${i === safeIndex ? 'true' : 'false'}" tabindex="-1" aria-label="Title ${i + 1} of ${items.length}"></button>`,
+          )
+          .join('')}
+      </div>`
+    : '';
+  const nav = multi
+    ? `<button type="button" class="streaming-hero-nav streaming-hero-prev" data-streaming-hero-dir="-1" tabindex="-1" aria-label="Previous streaming title">
+         <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>
+       </button>
+       <button type="button" class="streaming-hero-nav streaming-hero-next" data-streaming-hero-dir="1" tabindex="-1" aria-label="Next streaming title">
+         <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
+       </button>`
+    : '';
+  return `
+    <div class="streaming-hero-carousel${multi ? ' is-multi' : ''}" data-streaming-hero-count="${items.length}">
+      <div class="streaming-hero-slide-host">
+        ${renderStreamingHero(items[safeIndex], providerKey, providerName)}
+      </div>
+      ${nav}
+      ${dots}
+    </div>`;
+}
+
+function syncStreamingHeroChrome() {
+  const carousel = screen?.querySelector('.streaming-hero-carousel');
+  if (!carousel || !streamingHeroItems.length) return;
+  const displayIdx = streamingHeroPendingIndex ?? streamingHeroIndex;
+  carousel.querySelectorAll('.streaming-hero-dot').forEach((dot, i) => {
+    const active = i === displayIdx;
+    dot.classList.toggle('is-active', active);
+    dot.setAttribute('aria-selected', active ? 'true' : 'false');
+    dot.tabIndex = -1;
+  });
+  const prev = carousel.querySelector('.streaming-hero-prev');
+  const next = carousel.querySelector('.streaming-hero-next');
+  if (prev) prev.disabled = streamingHeroItems.length < 2;
+  if (next) next.disabled = streamingHeroItems.length < 2;
+}
+
+function focusStreamingHeroPlay() {
+  const play = screen?.querySelector('.streaming-hero-slide-host .hero .btn-primary');
+  if (play instanceof HTMLElement) play.focus({ preventScroll: true });
+}
+
+function setStreamingHeroIndex(nextIndex, { focusPlay = false } = {}) {
+  if (!streamingHeroItems.length) return;
+  const count = streamingHeroItems.length;
+  const index = ((Number(nextIndex) % count) + count) % count;
+  streamingHeroPendingIndex = index;
+  syncStreamingHeroChrome();
+
+  if (index === streamingHeroIndex && screen?.querySelector('.streaming-hero-slide-host .hero')) {
+    if (focusPlay) focusStreamingHeroPlay();
+    return;
+  }
+
+  const host = screen?.querySelector('.streaming-hero-slide-host');
+  if (!host) return;
+
+  host.classList.remove('is-in');
+  host.classList.add('is-out');
+  window.clearTimeout(streamingHeroSwapTimer);
+
+  streamingHeroSwapTimer = window.setTimeout(() => {
+    const applied = streamingHeroPendingIndex ?? index;
+    streamingHeroIndex = applied;
+    const item = streamingHeroItems[streamingHeroIndex];
+    const { providerKey, providerName } = streamingHeroMeta;
+    host.innerHTML = renderStreamingHero(item, providerKey, providerName);
+    bindStreamingHeroActions(host);
+    bindHeroActions(host);
+    bindPosterClicks(host);
+    syncSoundToggle();
+    syncStreamingHeroChrome();
+    host.classList.remove('is-out');
+    host.classList.add('is-in');
+    if (focusPlay) focusStreamingHeroPlay();
+    streamingHeroSwapTimer = 0;
+  }, 140);
+}
+
+function shiftStreamingHero(delta, opts) {
+  if (streamingHeroItems.length < 2) return false;
+  const base = streamingHeroPendingIndex ?? streamingHeroIndex;
+  setStreamingHeroIndex(base + delta, opts);
+  return true;
+}
+
+function bindStreamingHeroCarousel(root) {
+  const carousel = root?.querySelector('.streaming-hero-carousel');
+  if (!carousel || streamingHeroItems.length < 2) return;
+
+  carousel.querySelectorAll('[data-streaming-hero-dir]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      shiftStreamingHero(Number(btn.dataset.streamingHeroDir) || 1, { focusPlay: false });
+    });
+  });
+
+  carousel.querySelectorAll('[data-streaming-hero-index]').forEach((dot) => {
+    dot.addEventListener('click', () => {
+      setStreamingHeroIndex(Number(dot.dataset.streamingHeroIndex) || 0, { focusPlay: true });
+    });
+  });
+
+  const pager = carousel.querySelector('.streaming-hero-dots');
+  if (pager instanceof HTMLElement) {
+    pager.addEventListener('keydown', (event) => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      shiftStreamingHero(event.key === 'ArrowRight' ? 1 : -1, { focusPlay: false });
+      pager.focus({ preventScroll: true });
+    });
+  }
+
+  let pointerId = null;
+  let startX = 0;
+  let tracking = false;
+  const onDown = (event) => {
+    if (event.button != null && event.button !== 0) return;
+    if (event.target instanceof Element && event.target.closest('button, a, input')) return;
+    pointerId = event.pointerId;
+    startX = event.clientX;
+    tracking = true;
+    try {
+      carousel.setPointerCapture(pointerId);
+    } catch {
+      /* ignore */
+    }
+  };
+  const onUp = (event) => {
+    if (!tracking || (pointerId != null && event.pointerId !== pointerId)) return;
+    tracking = false;
+    const dx = event.clientX - startX;
+    if (Math.abs(dx) > 56) shiftStreamingHero(dx < 0 ? 1 : -1, { focusPlay: false });
+    pointerId = null;
+  };
+  const onCancel = () => {
+    tracking = false;
+    pointerId = null;
+  };
+  carousel.addEventListener('pointerdown', onDown);
+  carousel.addEventListener('pointerup', onUp);
+  carousel.addEventListener('pointercancel', onCancel);
+}
+
 function bindStreamingHeroActions(root) {
   root?.querySelectorAll('[data-streaming-launch]').forEach((button) => {
     if (button.dataset.clickBound) return;
@@ -4897,9 +5056,12 @@ function renderStreamingHubScreen(region, rails, focusProvider) {
   const visible =
     focus === 'all' ? rails : rails.filter((rail) => rail.providerKey === focus);
   const heroRail = pickStreamingHeroRail(rails, focus);
-  const heroItem = heroRail?.items?.[0] || null;
   const providerKey = heroRail?.providerKey || focus || 'netflix';
   const providerName = streamingShortName(heroRail || providerKey);
+  streamingHeroItems = Array.isArray(heroRail?.items) ? heroRail.items.slice(0, 10) : [];
+  streamingHeroIndex = 0;
+  streamingHeroPendingIndex = null;
+  streamingHeroMeta = { providerKey, providerName };
   const regionCode = String(region || '').toUpperCase();
   const regionName = streamingRegionLabel(regionCode);
   const overlayBar = `
@@ -4918,8 +5080,8 @@ function renderStreamingHubScreen(region, rails, focusProvider) {
       <div class="category-hero-stage">
         ${overlayBar}
         ${
-          heroItem
-            ? renderStreamingHero(heroItem, providerKey, providerName)
+          streamingHeroItems.length
+            ? renderStreamingHeroCarousel(streamingHeroItems, providerKey, providerName, 0)
             : `<section class="hero poster-only"><div class="hero-copy"><h1>Streaming</h1><p class="hero-overview">No titles for this service right now.</p></div></section>`
         }
       </div>
@@ -4962,6 +5124,8 @@ async function showStreamingHub(options = {}) {
     screen.innerHTML = renderStreamingHubScreen(region, rails, focusProvider);
     bindStreamingServiceCards(screen);
     bindStreamingHeroActions(screen);
+    bindStreamingHeroCarousel(screen);
+    syncStreamingHeroChrome();
     bindPosterClicks(screen);
     bindHeroActions(screen);
     syncSoundToggle();
@@ -4970,7 +5134,7 @@ async function showStreamingHub(options = {}) {
     const focusKey = options.restoreFocusKey || focusProvider;
     const preferHero = !options.restoreFocusKey;
     if (preferHero) {
-      const heroPlay = screen.querySelector('.streaming-hero .btn-primary');
+      const heroPlay = screen.querySelector('.streaming-hero-slide-host .hero .btn-primary');
       if (heroPlay instanceof HTMLElement) {
         heroPlay.focus({ preventScroll: true });
       } else {
@@ -8643,7 +8807,7 @@ document.addEventListener('keydown', (event) => {
     return;
   }
 
-  // Home / Trailers hero carousel: Left/Right on edge actions (or nav chevrons) slides titles.
+  // Home / Trailers / Streaming hero carousel: Left/Right on edge actions (or nav chevrons) slides titles.
   if (
     (event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
     ((currentNav === 'home' &&
@@ -8651,13 +8815,29 @@ document.addEventListener('keydown', (event) => {
       current.closest('.home-hero-carousel')) ||
       (currentNav === 'trailers' &&
         trailerHeroItems.length > 1 &&
-        current.closest('.trailer-hero-carousel')))
+        current.closest('.trailer-hero-carousel')) ||
+      (currentNav === 'streaming' &&
+        streamingHeroItems.length > 1 &&
+        current.closest('.streaming-hero-carousel')))
   ) {
     const isTrailers = currentNav === 'trailers';
-    const slideHostSel = isTrailers ? '.trailer-hero-slide-host' : '.home-hero-slide-host';
-    const prevClass = isTrailers ? 'trailer-hero-prev' : 'home-hero-prev';
-    const nextClass = isTrailers ? 'trailer-hero-next' : 'home-hero-next';
-    const shift = isTrailers ? shiftTrailerHero : shiftHomeHero;
+    const isStreaming = currentNav === 'streaming';
+    const slideHostSel = isStreaming
+      ? '.streaming-hero-slide-host'
+      : isTrailers
+        ? '.trailer-hero-slide-host'
+        : '.home-hero-slide-host';
+    const prevClass = isStreaming
+      ? 'streaming-hero-prev'
+      : isTrailers
+        ? 'trailer-hero-prev'
+        : 'home-hero-prev';
+    const nextClass = isStreaming
+      ? 'streaming-hero-next'
+      : isTrailers
+        ? 'trailer-hero-next'
+        : 'home-hero-next';
+    const shift = isStreaming ? shiftStreamingHero : isTrailers ? shiftTrailerHero : shiftHomeHero;
     const actions = [
       ...screen.querySelectorAll(
         `${slideHostSel} .hero-actions [tabindex="0"], ${slideHostSel} .hero-actions button`,
@@ -8666,6 +8846,9 @@ document.addEventListener('keydown', (event) => {
     const inActions = current.closest('.hero-actions');
     const onPrev = current.classList.contains(prevClass);
     const onNext = current.classList.contains(nextClass);
+    const onPager =
+      current.classList.contains('streaming-hero-dots') ||
+      current.closest('.streaming-hero-dots');
     if (onPrev && event.key === 'ArrowLeft') {
       event.preventDefault();
       shift(-1, { focusPlay: true });
@@ -8674,6 +8857,13 @@ document.addEventListener('keydown', (event) => {
     if (onNext && event.key === 'ArrowRight') {
       event.preventDefault();
       shift(1, { focusPlay: true });
+      return;
+    }
+    if (onPager && isStreaming) {
+      event.preventDefault();
+      shift(event.key === 'ArrowRight' ? 1 : -1, { focusPlay: false });
+      const pager = screen.querySelector('.streaming-hero-dots');
+      if (pager instanceof HTMLElement) pager.focus({ preventScroll: true });
       return;
     }
     if (inActions && event.key === 'ArrowLeft' && actions[0] === current) {

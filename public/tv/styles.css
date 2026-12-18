@@ -520,41 +520,48 @@ body.firetv .topnav-right [data-tooltip]::after {
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
 }
 
-/* Home / Trailers hero carousel — slide across featured titles */
+/* Home / Trailers / Streaming hero carousel — slide across featured titles */
 .home-hero-carousel,
-.trailer-hero-carousel {
+.trailer-hero-carousel,
+.streaming-hero-carousel {
   position: relative;
   margin-bottom: 28px;
 }
 
 .home-hero-carousel .hero,
-.trailer-hero-carousel .hero {
+.trailer-hero-carousel .hero,
+.streaming-hero-carousel .hero {
   margin-bottom: 0;
 }
 
-.category-hero-stage .trailer-hero-carousel {
+.category-hero-stage .trailer-hero-carousel,
+.category-hero-stage .streaming-hero-carousel {
   margin-bottom: 0;
   min-height: inherit;
 }
 
 .home-hero-slide-host,
-.trailer-hero-slide-host {
+.trailer-hero-slide-host,
+.streaming-hero-slide-host {
   transition: opacity 140ms ease, transform 140ms ease;
 }
 
 .home-hero-slide-host.is-out,
-.trailer-hero-slide-host.is-out {
+.trailer-hero-slide-host.is-out,
+.streaming-hero-slide-host.is-out {
   opacity: 0;
 }
 
 .home-hero-slide-host.is-in,
-.trailer-hero-slide-host.is-in {
+.trailer-hero-slide-host.is-in,
+.streaming-hero-slide-host.is-in {
   opacity: 1;
 }
 
 /* Plain mid-height chevrons — hidden until hover / d-pad focus */
 .home-hero-nav,
-.trailer-hero-nav {
+.trailer-hero-nav,
+.streaming-hero-nav {
   position: absolute;
   top: 50%;
   z-index: 12;
@@ -576,24 +583,28 @@ body.firetv .topnav-right [data-tooltip]::after {
 }
 
 .home-hero-nav svg,
-.trailer-hero-nav svg {
+.trailer-hero-nav svg,
+.streaming-hero-nav svg {
   width: 22px;
   height: 22px;
   filter: drop-shadow(0 1px 6px rgba(0, 0, 0, 0.65));
 }
 
 .home-hero-prev,
-.trailer-hero-prev {
+.trailer-hero-prev,
+.streaming-hero-prev {
   left: 10px;
 }
 
 .home-hero-next,
-.trailer-hero-next {
+.trailer-hero-next,
+.streaming-hero-next {
   right: 10px;
 }
 
 .home-hero-carousel.is-multi:hover .home-hero-nav,
-.trailer-hero-carousel.is-multi:hover .trailer-hero-nav {
+.trailer-hero-carousel.is-multi:hover .trailer-hero-nav,
+.streaming-hero-carousel.is-multi:hover .streaming-hero-nav {
   opacity: 0.55;
 }
 
@@ -602,7 +613,10 @@ body.firetv .topnav-right [data-tooltip]::after {
 .home-hero-nav:focus-visible,
 .trailer-hero-nav:hover,
 .trailer-hero-nav:focus,
-.trailer-hero-nav:focus-visible {
+.trailer-hero-nav:focus-visible,
+.streaming-hero-nav:hover,
+.streaming-hero-nav:focus,
+.streaming-hero-nav:focus-visible {
   opacity: 1;
   color: #ffffff;
   outline: none;
@@ -610,7 +624,8 @@ body.firetv .topnav-right [data-tooltip]::after {
 }
 
 .home-hero-dots,
-.trailer-hero-dots {
+.trailer-hero-dots,
+.streaming-hero-dots {
   position: absolute;
   left: 50%;
   bottom: 8px;
@@ -630,14 +645,17 @@ body.firetv .topnav-right [data-tooltip]::after {
 }
 
 .home-hero-dots:focus,
-.home-hero-dots:focus-visible {
+.home-hero-dots:focus-visible,
+.streaming-hero-dots:focus,
+.streaming-hero-dots:focus-visible {
   background-color: rgba(0, 0, 0, 0.6);
   box-shadow: 0 0 0 2px #ffffff;
   transform: translateX(-50%) scale(1.45);
 }
 
 .home-hero-dot,
-.trailer-hero-dot {
+.trailer-hero-dot,
+.streaming-hero-dot {
   width: 5px;
   height: 5px;
   padding: 0;
@@ -649,7 +667,8 @@ body.firetv .topnav-right [data-tooltip]::after {
 }
 
 .home-hero-dot.is-active,
-.trailer-hero-dot.is-active {
+.trailer-hero-dot.is-active,
+.streaming-hero-dot.is-active {
   width: 5px;
   background: #ffffff;
   transform: scale(1.15);
@@ -658,7 +677,9 @@ body.firetv .topnav-right [data-tooltip]::after {
 .home-hero-dot:focus,
 .home-hero-dot:focus-visible,
 .trailer-hero-dot:focus,
-.trailer-hero-dot:focus-visible {
+.trailer-hero-dot:focus-visible,
+.streaming-hero-dot:focus,
+.streaming-hero-dot:focus-visible {
   outline: 1px solid rgba(255, 255, 255, 0.9);
   outline-offset: 2px;
 }
@@ -666,7 +687,9 @@ body.firetv .topnav-right [data-tooltip]::after {
 html.firetv .home-hero-nav,
 body.firetv .home-hero-nav,
 html.firetv .trailer-hero-nav,
-body.firetv .trailer-hero-nav {
+body.firetv .trailer-hero-nav,
+html.firetv .streaming-hero-nav,
+body.firetv .streaming-hero-nav {
   width: 26px;
   height: 26px;
   margin-top: -13px;
@@ -675,14 +698,18 @@ body.firetv .trailer-hero-nav {
 html.firetv .home-hero-prev,
 body.firetv .home-hero-prev,
 html.firetv .trailer-hero-prev,
-body.firetv .trailer-hero-prev {
+body.firetv .trailer-hero-prev,
+html.firetv .streaming-hero-prev,
+body.firetv .streaming-hero-prev {
   left: 6px;
 }
 
 html.firetv .home-hero-next,
 body.firetv .home-hero-next,
 html.firetv .trailer-hero-next,
-body.firetv .trailer-hero-next {
+body.firetv .trailer-hero-next,
+html.firetv .streaming-hero-next,
+body.firetv .streaming-hero-next {
   right: 6px;
 }
 
